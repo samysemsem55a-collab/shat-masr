@@ -151,6 +151,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   // Modals: Calls, Coins Transfer, Wallpapers & Luxury Virtual Gifts
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
   const [isWallpapersModalOpen, setIsWallpapersModalOpen] = useState(false);
+  const [isLeavePrivateConfirmOpen, setIsLeavePrivateConfirmOpen] = useState(false);
   const [callModalState, setCallModalState] = useState<{
     isOpen: boolean;
     callType: 'audio' | 'video';
@@ -1690,10 +1691,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveContact(null);
-                      if (onClearTargetUser) onClearTargetUser();
-                    }}
+                    onClick={() => setIsLeavePrivateConfirmOpen(true)}
                     className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 active:scale-95 border border-sky-200/80 dark:border-slate-700 transition cursor-pointer"
                     title="الرجوع إلى القائمة"
                   >
@@ -2797,6 +2795,54 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         onUpdateUser={onUpdateUser}
         onOpenWallet={onOpenWallet}
       />
+
+      {isLeavePrivateConfirmOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setIsLeavePrivateConfirmOpen(false)}
+          className="fixed inset-0 z-[260] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 text-right"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-sky-100 dark:bg-sky-950/60 text-[#1E96E8] flex items-center justify-center shrink-0">
+                <ArrowRight className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">الخروج من المحادثة</h3>
+                {activeContact?.name && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">{activeContact.name}</p>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+              هل تريد الخروج من المحادثة الخاصة والعودة للقائمة فعلاً؟
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLeavePrivateConfirmOpen(false);
+                  setActiveContact(null);
+                  if (onClearTargetUser) onClearTargetUser();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"
+              >
+                نعم، خروج
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLeavePrivateConfirmOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+              >
+                إلغاء والبقاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

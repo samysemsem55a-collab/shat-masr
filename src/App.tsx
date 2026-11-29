@@ -2833,6 +2833,7 @@ export default function App() {
 
   // Logout Confirmation Modal & Safe State Purge
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [exitConfirmKind, setExitConfirmKind] = useState<'room' | 'private' | 'ludo' | null>(null);
 
   const handleLogout = useCallback(() => {
     setIsLogoutModalOpen(true);
@@ -3055,6 +3056,7 @@ export default function App() {
       window.history.pushState({ app: 'arab_egypt_chat' }, '');
 
       // 1. Close open modals first
+      if (exitConfirmKind) { setExitConfirmKind(null); return; }
       if (isAdminOpen) { setIsAdminOpen(false); return; }
       if (isWalletOpen) { setIsWalletOpen(false); return; }
       if (isVipOpen) { setIsVipOpen(false); return; }
@@ -3064,8 +3066,7 @@ export default function App() {
       if (isOnlineUsersOpen) { setIsOnlineUsersOpen(false); return; }
       if (isPrivateChatDrawerOpen) {
         if (isInsidePrivateChat) {
-          setIsInsidePrivateChat(false);
-          setTargetChatUser(null);
+          setExitConfirmKind('private');
         } else {
           setIsPrivateChatDrawerOpen(false);
         }
@@ -3081,22 +3082,21 @@ export default function App() {
       if (isSettingsOpen) { setIsSettingsOpen(false); return; }
       if (isWallpapersModalOpen) { setIsWallpapersModalOpen(false); return; }
 
-      // 1.5. Close active 1-on-1 private chat back to chats list
+      // 1.5. Confirm before leaving active 1-on-1 private chat
       if (isInsidePrivateChat) {
-        setIsInsidePrivateChat(false);
-        setTargetChatUser(null);
+        setExitConfirmKind('private');
         return;
       }
 
-      // 2. Exit active room back to main rooms feed
+      // 2. Confirm before leaving active room chat
       if (activeRoom) {
-        handleLeaveRoom(activeRoom);
+        setExitConfirmKind('room');
         return;
       }
 
-      // 2.5 Exit full-window Ludo back to Games/Home
+      // 2.5 Confirm before leaving full-window Ludo
       if (isLudoFullWindowOpen) {
-        setIsLudoFullWindowOpen(false);
+        setExitConfirmKind('ludo');
         return;
       }
 
@@ -3110,7 +3110,7 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, [
-    isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
+    exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
     isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
     isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
     isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
@@ -4150,6 +4150,58 @@ export default function App() {
           onClaimReward={handleClaimMissionReward}
           currentUser={currentUser}
         />
+      )}
+
+      {/* Back / Exit Confirmation Modal for Chat & Ludo */}
+      {exitConfirmKind && (
+        <div
+          dir="rtl"
+          onClick={() => setExitConfirmKind(null)}
+          className="fixed inset-0 z-[360] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 text-right"
+          >
+            <h3 className="text-sm font-black text-slate-900 dark:text-white">
+              {exitConfirmKind === 'ludo' ? 'تأكيد الخروج من اللعبة' : 'تأكيد الخروج من الدردشة'}
+            </h3>
+            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+              {exitConfirmKind === 'ludo'
+                ? 'هل تريد الخروج من اللعبة فعلاً؟'
+                : exitConfirmKind === 'room'
+                ? 'هل تريد الخروج من غرفة الدردشة فعلاً؟'
+                : 'هل تريد الخروج من المحادثة الخاصة فعلاً؟'}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const kind = exitConfirmKind;
+                  setExitConfirmKind(null);
+                  if (kind === 'room') {
+                    handleLeaveRoom(activeRoom);
+                  } else if (kind === 'private') {
+                    setIsInsidePrivateChat(false);
+                    setTargetChatUser(null);
+                  } else if (kind === 'ludo') {
+                    setIsLudoFullWindowOpen(false);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"
+              >
+                نعم، خروج
+              </button>
+              <button
+                type="button"
+                onClick={() => setExitConfirmKind(null)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+              >
+                إلغاء والبقاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Private Room Locked Prompt Modal (Requirement 7) */}

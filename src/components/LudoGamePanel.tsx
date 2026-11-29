@@ -17,7 +17,9 @@ import {
   MicOff,
   MessageCircle,
   Volume2,
-  VolumeX
+  VolumeX,
+  ShieldAlert,
+  X
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../types/chat';
@@ -269,6 +271,15 @@ const QUICK_EMOTIONS: Array<{ emoji: string; label: string }> = [
   { emoji: '🎯', label: 'قناص' },
 ];
 
+const QUICK_LUDO_PHRASES: Array<{ emoji: string; text: string }> = [
+  { emoji: '😎', text: 'العب هكسبك!' },
+  { emoji: '🔥', text: 'يلا بينا 🔥' },
+  { emoji: '😉', text: 'مفاجأة قريبة' },
+  { emoji: '🎲', text: 'دوري أنا' },
+  { emoji: '👏', text: 'عاش يا بطل' },
+  { emoji: '😂', text: 'حظك حلو!' },
+];
+
 function getSeatColorsForCount(count: 2 | 3 | 4): LudoColor[] {
   if (count === 2) return ['red', 'yellow'];
   if (count === 3) return ['red', 'green', 'yellow'];
@@ -376,24 +387,35 @@ const DICE_FACE_ROTATION: Record<number, string> = {
   6: 'rotateX(0deg) rotateY(180deg)',
 };
 
-const Dice3D: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling }) => {
+const Dice3D: React.FC<{ value: number; rolling: boolean; compact?: boolean }> = ({
+  value,
+  rolling,
+  compact = false,
+}) => {
+  const tz = compact ? 14 : 20;
   const faces: Array<{ num: number; transform: string }> = [
-    { num: 1, transform: 'rotateY(0deg) translateZ(20px)' },
-    { num: 2, transform: 'rotateY(90deg) translateZ(20px)' },
-    { num: 3, transform: 'rotateX(90deg) translateZ(20px)' },
-    { num: 4, transform: 'rotateX(-90deg) translateZ(20px)' },
-    { num: 5, transform: 'rotateY(-90deg) translateZ(20px)' },
-    { num: 6, transform: 'rotateY(180deg) translateZ(20px)' },
+    { num: 1, transform: `rotateY(0deg) translateZ(${tz}px)` },
+    { num: 2, transform: `rotateY(90deg) translateZ(${tz}px)` },
+    { num: 3, transform: `rotateX(90deg) translateZ(${tz}px)` },
+    { num: 4, transform: `rotateX(-90deg) translateZ(${tz}px)` },
+    { num: 5, transform: `rotateY(-90deg) translateZ(${tz}px)` },
+    { num: 6, transform: `rotateY(180deg) translateZ(${tz}px)` },
   ];
 
   return (
-    <div className="ludo-dice-scene relative z-20 w-14 h-14 p-2 flex items-center justify-center shrink-0 overflow-visible rounded-2xl bg-[#051a45]/90 border border-amber-300/45 shadow-inner">
+    <div
+      className={`ludo-dice-scene relative z-30 flex items-center justify-center shrink-0 overflow-visible bg-[#051a45]/95 border border-amber-300/70 shadow-inner ${
+        compact ? 'w-10 h-10 p-1.5 rounded-xl' : 'w-14 h-14 p-2 rounded-2xl'
+      }`}
+    >
       <div
-        className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 w-8 h-2 rounded-full bg-black/55 blur-[2px]"
+        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-full bg-black/55 blur-[2px] ${
+          compact ? 'bottom-1 w-6 h-1.5' : 'bottom-1.5 w-8 h-2'
+        }`}
         aria-hidden="true"
       />
       <div
-        className={`ludo-dice-cube relative w-10 h-10 ${rolling ? 'rolling' : ''}`}
+        className={`ludo-dice-cube relative ${compact ? 'w-7 h-7' : 'w-10 h-10'} ${rolling ? 'rolling' : ''}`}
         style={!rolling ? { transform: DICE_FACE_ROTATION[value] || DICE_FACE_ROTATION[6] } : undefined}
       >
         {faces.map((f) => {
@@ -402,13 +424,17 @@ const Dice3D: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling 
             <div
               key={f.num}
               style={{ transform: f.transform }}
-              className="ludo-dice-face absolute inset-0 rounded-[9px] bg-gradient-to-br from-white via-[#f8fafc] to-[#dce3ee] border-[1.5px] border-amber-400/95 shadow-[inset_0_2px_4px_rgba(255,255,255,0.95),inset_0_-2px_4px_rgba(100,116,139,0.22)] p-1.5 grid grid-cols-3 grid-rows-3 gap-0.5"
+              className={`ludo-dice-face absolute inset-0 bg-gradient-to-br from-white via-[#f8fafc] to-[#dce3ee] border-[1.5px] border-amber-400/95 shadow-[inset_0_2px_4px_rgba(255,255,255,0.95),inset_0_-2px_4px_rgba(100,116,139,0.22)] grid grid-cols-3 grid-rows-3 ${
+                compact ? 'rounded-[6px] p-1 gap-[1px]' : 'rounded-[9px] p-1.5 gap-0.5'
+              }`}
             >
               {Array.from({ length: 9 }).map((_, idx) => (
                 <div key={idx} className="flex items-center justify-center">
                   {dots.includes(idx) && (
                     <span
-                      className={`w-[7px] h-[7px] rounded-full shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.45)] ${
+                      className={`rounded-full shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.45)] ${
+                        compact ? 'w-[4.5px] h-[4.5px]' : 'w-[7px] h-[7px]'
+                      } ${
                         f.num === 6 || f.num === 1
                           ? 'bg-gradient-to-b from-rose-500 to-red-700'
                           : 'bg-gradient-to-b from-slate-700 to-slate-950'
@@ -422,6 +448,50 @@ const Dice3D: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling 
         })}
       </div>
     </div>
+  );
+};
+
+const LudoPortraitSvg: React.FC<{ isBot: boolean; color: LudoColor }> = ({ isBot, color }) => {
+  const bgStop: Record<LudoColor, [string, string]> = {
+    red: ['#fb7185', '#9f1239'],
+    green: ['#34d399', '#065f46'],
+    yellow: ['#fbbf24', '#92400e'],
+    blue: ['#38bdf8', '#075985'],
+  };
+  const [c1, c2] = bgStop[color];
+  if (isBot) {
+    return (
+      <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">
+        <defs>
+          <linearGradient id={`botbg_${color}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={c1} />
+            <stop offset="100%" stopColor={c2} />
+          </linearGradient>
+        </defs>
+        <rect width="40" height="40" fill={`url(#botbg_${color})`} />
+        <line x1="20" y1="5" x2="20" y2="10" stroke="#fde047" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx="20" cy="4.5" r="2.2" fill="#fde047" />
+        <rect x="9" y="10" width="22" height="17" rx="6" fill="#f8fafc" stroke="#1e293b" strokeWidth="1.4" />
+        <rect x="12" y="14" width="16" height="7" rx="3.2" fill="#0f172a" />
+        <circle cx="16.2" cy="17.5" r="1.8" fill="#38bdf8" />
+        <circle cx="23.8" cy="17.5" r="1.8" fill="#38bdf8" />
+        <path d="M16 23.5 Q20 25.5 24 23.5" fill="none" stroke="#475569" strokeWidth="1.6" strokeLinecap="round" />
+        <path d="M9 39 C9 32 14 29 20 29 C26 29 31 32 31 39 Z" fill="#e2e8f0" stroke="#1e293b" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 40 40" className="w-full h-full" aria-hidden="true">
+      <defs>
+        <linearGradient id={`usrbg_${color}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={c1} />
+          <stop offset="100%" stopColor={c2} />
+        </linearGradient>
+      </defs>
+      <rect width="40" height="40" fill={`url(#usrbg_${color})`} />
+      <circle cx="20" cy="15.5" r="6.8" fill="#fef3c7" stroke="#78350f" strokeWidth="1.1" />
+      <path d="M8.5 39 C9 30.5 14 26.5 20 26.5 C26 26.5 31 30.5 31.5 39 Z" fill="#f8fafc" stroke="#334155" strokeWidth="1.1" />
+    </svg>
   );
 };
 
@@ -453,6 +523,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [showInvitePicker, setShowInvitePicker] = useState(false);
   const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
   const [isLudoMicOn, setIsLudoMicOn] = useState(false);
+  const [exitConfirmMode, setExitConfirmMode] = useState<'close_window' | 'leave_match' | null>(null);
   const [boardBurst, setBoardBurst] = useState<{
     id: number;
     row: number;
@@ -506,6 +577,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastReactionIdRef = useRef<string>('');
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  const lastReactionSentAtRef = useRef<number>(0);
   const settledMatchIdRef = useRef<string>('');
   const botTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noMoveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -544,8 +617,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   }, []);
 
   const showFloatingReaction = (reaction: LudoReaction) => {
-    if (!reaction?.id || reaction.id === lastReactionIdRef.current) return;
+    if (!reaction?.id) return;
+    if (reaction.id === lastReactionIdRef.current || seenReactionIdsRef.current.has(reaction.id)) {
+      return;
+    }
     lastReactionIdRef.current = reaction.id;
+    seenReactionIdsRef.current.add(reaction.id);
+    if (seenReactionIdsRef.current.size > 80) {
+      const first = seenReactionIdsRef.current.values().next().value;
+      if (first) seenReactionIdsRef.current.delete(first);
+    }
     setVisibleReaction(reaction);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = setTimeout(() => {
@@ -681,7 +762,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const winningSeat = activeMatch.seats.find((s) => s.color === activeMatch.winnerColor);
     const didCurrentUserWin = winningSeat?.userId === currentUser.id;
     if (didCurrentUserWin) {
-      if (!isLudoSoundMutedRef.current) sounds.playGiftFanfare();
+      if (!isLudoSoundMutedRef.current) sounds.playLudoWinFanfare();
       try {
         confetti({ particleCount: 120, spread: 85, origin: { y: 0.58 } });
         setTimeout(() => {
@@ -1152,15 +1233,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
   const handleSendEmotion = (emoji: string, label: string) => {
     if (!activeMatch) return;
+    const now = Date.now();
+    if (now - lastReactionSentAtRef.current < 450) return;
+    lastReactionSentAtRef.current = now;
     const mySeat = activeMatch.seats.find((s) => s.userId === currentUser.id) || activeMatch.seats[0];
     const reaction: LudoReaction = {
-      id: `react_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `react_${now}_${currentUser.id.slice(0, 4)}_${Math.random().toString(36).slice(2, 6)}`,
       senderId: currentUser.id,
       senderName: currentUser.name,
       color: mySeat?.color || 'red',
       emoji,
       label,
-      createdAt: Date.now(),
+      createdAt: now,
     };
     showFloatingReaction(reaction);
     if (!isLudoSoundMutedRef.current) sounds.playMessageSent();
@@ -1274,97 +1358,64 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     return { type: 'track' as const, startColor, isStar };
   };
 
-  const fullWindowTopBar = fullWindow && (
-    <div className="bg-[#08245c]/95 border border-amber-300/40 rounded-2xl px-2.5 sm:px-3.5 py-2 shadow-md flex items-center justify-between gap-2 shrink-0 text-white">
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            if (activeMatch) handleExitMatch();
-            onCloseWindow?.();
-          }}
-          className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
-        >
-          <ArrowRight className="w-3.5 h-3.5" />
-          <span>رجوع</span>
-        </button>
-
-        {activeMatch && (
+  const exitConfirmModal = exitConfirmMode && (
+    <div
+      dir="rtl"
+      className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="تأكيد الخروج من اللعبة"
+    >
+      <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                تأكيد الخروج من اللعبة
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                هل تريد الخروج من اللعبة فعلاً؟
+              </p>
+            </div>
+          </div>
           <button
             type="button"
-            onClick={handleExitMatch}
-            className="px-2 py-1.5 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
-            title="خروج من الطاولة"
+            onClick={() => setExitConfirmMode(null)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label="إغلاق"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">خروج</span>
+            <X className="w-4 h-4" />
           </button>
-        )}
-      </div>
+        </div>
 
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-rose-500 via-amber-400 to-emerald-500 text-white flex items-center justify-center shadow-xs shrink-0">
-          <Dices className="w-3.5 h-3.5" />
-        </span>
-        <span className="text-xs sm:text-sm font-black text-amber-200 truncate">
-          {activeMatch ? `لودو (${activeMatch.playerCount} لاعبين)` : 'لعبة اللودو الملكية'}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={toggleLudoMic}
-          title={isLudoMicOn ? 'كتم المايك' : 'تشغيل المايك'}
-          className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition active:scale-95 ${
-            isLudoMicOn
-              ? 'bg-emerald-500 text-white border-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.7)]'
-              : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
-          }`}
-        >
-          {isLudoMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsLudoSoundMuted((m) => !m)}
-          title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
-          className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition active:scale-95 ${
-            isLudoSoundMuted
-              ? 'bg-rose-500/80 text-white border-rose-300'
-              : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
-          }`}
-        >
-          {isLudoSoundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-        </button>
-
-        {onOpenPrivateMessages && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onOpenPrivateMessages}
-            title="الرسائل الخاصة"
-            className="relative px-2 py-1.5 rounded-xl bg-indigo-500/85 hover:bg-indigo-500 text-white border border-indigo-300/50 text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+            onClick={() => {
+              const mode = exitConfirmMode;
+              setExitConfirmMode(null);
+              if (mode === 'leave_match') {
+                handleExitMatch();
+              } else {
+                if (activeMatch) handleExitMatch();
+                onCloseWindow?.();
+              }
+            }}
+            className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:brightness-110 text-white text-xs font-black shadow-md cursor-pointer transition active:scale-[0.98]"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline">الخاص</span>
-            {unreadPrivateCount > 0 && (
-              <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center border border-white/80">
-                {unreadPrivateCount > 99 ? '99+' : unreadPrivateCount}
-              </span>
-            )}
+            نعم، خروج
           </button>
-        )}
-
-        {!isStrictOwner && (
           <button
             type="button"
-            onClick={onOpenWallet}
-            className="hidden sm:flex px-2 py-1 rounded-xl bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[11px] font-black items-center gap-1 cursor-pointer"
+            onClick={() => setExitConfirmMode(null)}
+            className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-black border border-slate-200 dark:border-slate-700 cursor-pointer transition active:scale-[0.98]"
           >
-            <Coins className="w-3.5 h-3.5 text-amber-300" />
-            <span className="tabular-nums">{currentUser.coins.toLocaleString()}</span>
+            البقاء في اللعبة
           </button>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -1373,13 +1424,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     return (
       <div
         dir="rtl"
-        className={fullWindow ? 'w-full h-full overflow-y-auto overscroll-contain max-w-4xl mx-auto px-3 sm:px-5 pt-2.5 pb-6 space-y-3.5' : 'space-y-4'}
+        className={fullWindow ? 'w-full h-full overflow-y-auto overscroll-contain max-w-4xl mx-auto px-3 sm:px-5 pt-3 pb-6 space-y-3.5' : 'space-y-4'}
       >
-        {fullWindowTopBar}
+        {exitConfirmModal}
 
         {/* Setup & Lobby Header Card */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-500 via-amber-500 to-emerald-500 text-white flex items-center justify-center shadow-sm">
@@ -1391,6 +1442,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                 نرد ثلاثي الأبعاد، حركة خطوة بخطوة على المربعات، تحدي المتصلين أو اللعب ضد البوتات الذكية!
               </p>
             </div>
+            {fullWindow && onCloseWindow && (
+              <button
+                type="button"
+                onClick={() => setExitConfirmMode('close_window')}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>رجوع</span>
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1517,84 +1578,190 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const renderCornerSeatPod = (seatColor: LudoColor, align: 'left' | 'right') => {
     const seatIdx = activeMatch.seats.findIndex((s) => s.color === seatColor);
     if (seatIdx === -1) {
-      return <div key={`spacer_${seatColor}`} className="h-[48px] sm:h-[54px]" aria-hidden="true" />;
+      return <div key={`spacer_${seatColor}`} className="h-[64px] sm:h-[68px]" aria-hidden="true" />;
     }
     const seat = activeMatch.seats[seatIdx];
-    const meta = COLOR_META[seat.color];
     const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx;
+    const isSelfSeat = seat.userId === currentUser.id;
+    const isTopRow = seatColor === 'red' || seatColor === 'green';
     const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
     const isReacting = visibleReaction && visibleReaction.color === seat.color;
 
     const matchedAvatar =
       seat.avatar ||
-      (seat.userId === currentUser.id
+      (isSelfSeat
         ? currentUser.avatar
         : allOnlineUsers.find((u) => u.id === seat.userId)?.avatar) ||
       '';
 
-    const avatarBox = matchedAvatar ? (
-      <img
-        src={matchedAvatar}
-        alt={seat.name}
-        referrerPolicy="no-referrer"
-        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover border border-amber-200/90 shadow-md shrink-0 bg-slate-900"
-      />
-    ) : (
-      <div
-        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg ${meta.bg} border border-amber-200/90 text-white font-black text-xs flex items-center justify-center shadow-md shrink-0`}
-      >
-        {seat.playerType === 'bot' ? <Cpu className="w-4 h-4" /> : (seat.name || 'ل').trim().charAt(0)}
+    const avatarBox = (
+      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border-2 border-white/95 shadow-md shrink-0 overflow-hidden bg-slate-900">
+        {matchedAvatar ? (
+          <img
+            src={matchedAvatar}
+            alt={seat.name}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <LudoPortraitSvg isBot={seat.playerType === 'bot'} color={seat.color} />
+        )}
       </div>
     );
 
     const podBgMap: Record<LudoColor, string> = {
-      red: 'from-[#a61440] via-[#be123c] to-[#7f1030]',
-      green: 'from-[#05885e] via-[#059669] to-[#064e3b]',
-      yellow: 'from-[#c76408] via-[#d97706] to-[#7c370b]',
-      blue: 'from-[#0477b5] via-[#0284c7] to-[#0b456b]',
+      red: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
+      green: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
+      yellow: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
+      blue: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
     };
+
+    const seatAccentBar: Record<LudoColor, string> = {
+      red: 'bg-rose-500 border-rose-200',
+      green: 'bg-emerald-500 border-emerald-200',
+      yellow: 'bg-amber-400 border-yellow-100',
+      blue: 'bg-sky-500 border-sky-200',
+    };
+
+    const canRollThisSeat =
+      isTurn &&
+      isMyTurn &&
+      activeMatch.phase === 'roll' &&
+      !isRolling &&
+      !isStepping;
+
+    const diceSlot = isTurn ? (
+      canRollThisSeat ? (
+        <button
+          type="button"
+          onClick={() => performDiceRoll(activeMatch)}
+          className="relative group shrink-0 overflow-visible cursor-pointer active:scale-95 transition focus:outline-none"
+          title="رمي النرد"
+        >
+          <div className="rounded-xl ring-2 ring-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)] animate-pulse overflow-visible">
+            <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
+          </div>
+          <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md border border-white/80">
+            رمي
+          </span>
+        </button>
+      ) : (
+        <div className="relative shrink-0 overflow-visible">
+          <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
+          {isMyTurn && activeMatch.phase === 'move' && (
+            <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-emerald-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md">
+              حرّك
+            </span>
+          )}
+        </div>
+      )
+    ) : (
+      <div
+        className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-100/20 to-amber-100/15 border border-amber-200/45 flex items-center justify-center shrink-0 shadow-inner"
+        aria-hidden="true"
+      >
+        <div className="w-4 h-4 rounded-[4px] border border-white/25 bg-white/10 flex items-center justify-center">
+          <span className="w-1 h-1 rounded-full bg-white/60" />
+        </div>
+      </div>
+    );
+
+    const micBadgeNextToAvatar = isSelfSeat ? (
+      <button
+        type="button"
+        onClick={toggleLudoMic}
+        title={isLudoMicOn ? 'كتم المايك' : 'تشغيل المايك'}
+        className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition active:scale-90 ${
+          isLudoMicOn
+            ? 'bg-emerald-500 text-white border-emerald-200 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+            : 'bg-black/35 hover:bg-black/50 text-white/95 border-white/30'
+        }`}
+      >
+        {isLudoMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+      </button>
+    ) : seat.playerType === 'human' ? (
+      <span
+        className="w-5.5 h-5.5 rounded-lg bg-black/30 border border-white/20 text-white/80 flex items-center justify-center shrink-0"
+        title="مايك اللاعب"
+      >
+        <MicOff className="w-3 h-3" />
+      </span>
+    ) : null;
 
     return (
       <div
         key={seat.color}
-        dir="rtl"
-        className={`relative px-2 py-1.5 rounded-xl bg-gradient-to-b ${podBgMap[seat.color]} border-2 transition-all flex items-center justify-between gap-1.5 shadow-[0_8px_18px_rgba(0,0,0,0.4),inset_0_1px_1px_rgba(255,255,255,0.28)] ${
-          align === 'left' ? 'flex-row' : 'flex-row-reverse'
-        } ${
+        dir="ltr"
+        className={`relative px-1.5 py-1 rounded-xl bg-gradient-to-b ${podBgMap[seat.color]} border-2 transition-all flex flex-col gap-1 overflow-visible shadow-[0_8px_18px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.28)] ${
           isTurn
-            ? 'border-amber-300 ring-2 ring-amber-300/90 shadow-[0_0_18px_rgba(253,224,71,0.72)] scale-[1.02] z-10'
-            : 'border-amber-300/40 opacity-90'
+            ? 'border-amber-300 ring-2 ring-amber-300/95 shadow-[0_0_20px_rgba(253,224,71,0.75)] z-20'
+            : 'border-amber-300/50 opacity-95 z-10'
         }`}
       >
+        {/* Single Deduplicated Comic Speech Bubble (outside card margin, never covering name, mic, dice, or board) */}
         {isReacting && (
-          <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-40 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border border-amber-400 shadow-lg flex items-center gap-1 whitespace-nowrap animate-bounce">
+          <div
+            className={`absolute ${isTopRow ? '-top-6' : '-bottom-6'} ${
+              align === 'left' ? 'left-2' : 'right-2'
+            } z-50 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-1 whitespace-nowrap pointer-events-none animate-bounce`}
+          >
             <span className="text-sm leading-none">{visibleReaction.emoji}</span>
             {visibleReaction.label && <span className="text-[9.5px] font-black">{visibleReaction.label}</span>}
           </div>
         )}
 
-        <div className={`flex items-center gap-1.5 min-w-0 ${align === 'right' ? 'flex-row-reverse text-left' : 'text-right'}`}>
-          {avatarBox}
-          <div className="min-w-0 leading-tight">
-            <div className="text-[10.5px] sm:text-xs font-black text-white drop-shadow-xs truncate max-w-[92px] sm:max-w-[125px]">
-              {seat.name}
-            </div>
-            <div className={`flex items-center gap-1 mt-0.5 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
-              <span className="w-3 h-3.5 shrink-0 inline-flex">
-                <LudoTeardropPin color={seat.color} uid={`hud_${seat.color}`} />
-              </span>
-              <span className="text-[9.5px] font-black text-amber-100/95 tabular-nums">
-                {finishedCount}/4
-              </span>
+        {/* Main Row Matching Screenshot: [Avatar] + [Dice + Mic] */}
+        <div
+          className={`flex items-center justify-between gap-1.5 overflow-visible ${
+            align === 'left' ? 'flex-row' : 'flex-row-reverse'
+          }`}
+        >
+          {/* Outer Corner: Avatar with color dot */}
+          <div className="relative shrink-0">
+            {avatarBox}
+            <span
+              className={`absolute -top-1 ${
+                align === 'left' ? '-left-1' : '-right-1'
+              } w-3 h-3 rounded-full border ${seatAccentBar[seat.color]} shadow-xs`}
+            />
+          </div>
+
+          {/* Inner Side Next to Avatar: Integrated 3D Dice + Mic */}
+          <div
+            className={`flex items-center gap-1.5 overflow-visible ${
+              align === 'left' ? 'flex-row' : 'flex-row-reverse'
+            }`}
+          >
+            {diceSlot}
+            <div className="flex flex-col items-center justify-center gap-0.5 shrink-0">
+              {micBadgeNextToAvatar}
+              <div className="flex items-center gap-0.5 bg-black/30 rounded-md px-1 py-[1px] border border-white/15">
+                <span className="w-2.5 h-3 shrink-0 inline-flex">
+                  <LudoTeardropPin color={seat.color} uid={`hud_${seat.color}`} />
+                </span>
+                <span className="text-[8.5px] font-black text-amber-100 tabular-nums leading-none">
+                  {finishedCount}/4
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        {isTurn && (
-          <span className="px-1.5 py-0.5 rounded-md bg-amber-300 text-slate-950 text-[8.5px] font-black shrink-0 shadow-xs">
-            دوره
+        {/* Dedicated Clean Footer Strip: Full Uncovered Player Name */}
+        <div
+          className={`flex items-center justify-between gap-1 px-1.5 py-[2px] rounded-md bg-black/35 border border-white/10 ${
+            align === 'left' ? 'flex-row text-left' : 'flex-row-reverse text-right'
+          }`}
+        >
+          <span className="text-[10px] sm:text-[11px] font-black text-white drop-shadow-xs truncate flex-1">
+            {seat.name}
           </span>
-        )}
+          {isTurn && (
+            <span className="px-1 py-[0.5px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-tight">
+              {isMyTurn ? 'دورك' : 'يلعب'}
+            </span>
+          )}
+        </div>
       </div>
     );
   };
@@ -1604,11 +1771,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       dir="rtl"
       className={
         fullWindow
-          ? 'w-full h-full overflow-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 py-1.5 sm:py-2.5 gap-1.5 select-none'
+          ? 'w-full h-full overflow-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 py-1.5 sm:py-2 gap-1.5 select-none'
           : 'space-y-2.5 bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 rounded-2xl p-2.5 sm:p-3.5 shadow-xl'
       }
     >
-      {fullWindowTopBar}
+      {exitConfirmModal}
 
       {/* Embedded Match Control Strip (shown cleanly in tab mode or during lobby setup) */}
       {(!fullWindow || activeMatch.status === 'lobby') && (
@@ -1679,16 +1846,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               </>
             )}
 
-            {!fullWindow && (
-              <button
-                type="button"
-                onClick={handleExitMatch}
-                className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <LogOut className="w-3 h-3" />
-                <span>خروج</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setExitConfirmMode(fullWindow ? 'close_window' : 'leave_match')}
+              className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+            >
+              <LogOut className="w-3 h-3" />
+              <span>رجوع</span>
+            </button>
           </div>
         </div>
       )}
@@ -1728,15 +1893,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       )}
 
       {/* Ludo King Center Arena: Top 2 Corner HUDs -> 3D Beveled 15x15 Board -> Bottom 2 Corner HUDs */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 w-full max-w-[450px] mx-auto relative overflow-visible">
-        {visibleReaction && (
-          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-slate-950/95 text-white border border-amber-400/80 shadow-xl flex items-center gap-1.5 text-xs font-black animate-bounce pointer-events-none">
-            <span className="text-base leading-none">{visibleReaction.emoji}</span>
-            <span>{visibleReaction.senderName}</span>
-            {visibleReaction.label && <span className="text-amber-300">({visibleReaction.label})</span>}
-          </div>
-        )}
-
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 py-2.5 w-full max-w-[450px] mx-auto relative overflow-visible">
         {/* Top 2 Corner HUDs aligned directly above Red (Left) and Green (Right) yards */}
         <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
           {renderCornerSeatPod('red', 'left')}
@@ -1748,7 +1905,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           dir="ltr"
           style={
             fullWindow
-              ? { width: 'min(calc(100vw - 22px), calc(100dvh - 364px), 422px)' }
+              ? { width: 'min(calc(100vw - 20px), calc(100dvh - 332px), 430px)' }
               : undefined
           }
           className={`relative shrink-0 overflow-visible ${
@@ -2031,10 +2188,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
       </div>
 
-      {/* Bottom Dock: Unclipped 3D Dice Roll Bar + Compact Quick Emotion Strip */}
-      <div className="w-full max-w-[450px] mx-auto space-y-1.5 shrink-0 overflow-visible relative z-30">
-        {activeMatch.status === 'finished' ? (
-          <div className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-xl border border-amber-200/70">
+      {/* Bottom Quick Phrases ("عبارات للناس") + Utility & Quick Emotion Strip */}
+      <div className="w-full max-w-[450px] mx-auto space-y-1 shrink-0 overflow-visible relative z-30">
+        {activeMatch.status === 'finished' && (
+          <div className="w-full p-2 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-xl border border-amber-200/70">
             <div className="flex items-center gap-2 min-w-0">
               <Crown className="w-5 h-5 text-yellow-200 shrink-0" />
               <span className="text-xs sm:text-sm font-black truncate">
@@ -2044,67 +2201,74 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             <button
               type="button"
               onClick={handleExitMatch}
-              className="px-3 py-1.5 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
+              className="px-3 py-1 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>جولة جديدة</span>
             </button>
           </div>
-        ) : activeMatch.status === 'playing' ? (
-          <div className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl bg-[#08235a]/95 border-2 border-amber-300/65 shadow-[0_10px_28px_rgba(0,0,0,0.45)] text-white overflow-visible">
-            <div className="flex items-center gap-2.5 min-w-0 overflow-visible">
-              <Dice3D value={activeMatch.diceValue || 6} rolling={isRolling} />
-              <div className="min-w-0">
-                <div className="text-xs font-black text-amber-200 truncate">
-                  {isMyTurn
-                    ? isStepping
-                      ? 'جاري التحريك خطوة بخطوة...'
-                      : activeMatch.phase === 'roll'
-                      ? 'دورك الآن! ارمِ النرد 🎲'
-                      : 'اختر حجراً متوهجاً للتحريك 👆'
-                    : `دور ${currentSeat?.name || 'اللاعب'}...`}
-                </div>
-                <div className="text-[10px] font-bold text-sky-100/90 truncate">
-                  {activeMatch.diceValue
-                    ? `نتيجة النرد: ${activeMatch.diceValue}`
-                    : 'احصل على 6 لإخراج حجر أو دور إضافي'}
-                </div>
-              </div>
-            </div>
+        )}
 
-            <button
-              type="button"
-              disabled={!isMyTurn || activeMatch.phase !== 'roll' || isRolling || isStepping}
-              onClick={() => performDiceRoll(activeMatch)}
-              className={`px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition shrink-0 ${
-                isMyTurn && activeMatch.phase === 'roll' && !isRolling && !isStepping
-                  ? 'bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-500 hover:brightness-110 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] cursor-pointer active:scale-95'
-                  : 'bg-white/10 text-white/40 cursor-not-allowed border border-white/10'
-              }`}
-            >
-              <Dices className="w-4 h-4" />
-              <span>رمي النرد</span>
-            </button>
-          </div>
-        ) : null}
-
-        {/* Quick Emotion Reactions Bar ("إيموشن") */}
-        <div className="flex items-center justify-between gap-1 bg-[#08235a]/90 border border-amber-300/40 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none">
-          <span className="text-[10px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">
-            <Smile className="w-3.5 h-3.5 text-amber-300" />
+        {/* Quick Arabic Taunt & Chat Phrases ("عبارات للناس") */}
+        <div className="flex items-center gap-1.5 bg-[#08235a]/92 border border-amber-300/40 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none shadow-sm">
+          <span className="text-[9.5px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">
+            <MessageCircle className="w-3 h-3 text-amber-300" />
+            <span>عبارات:</span>
           </span>
-          {QUICK_EMOTIONS.map((em) => (
+          {QUICK_LUDO_PHRASES.map((ph) => (
             <button
-              key={em.emoji}
+              key={ph.text}
               type="button"
-              onClick={() => handleSendEmotion(em.emoji, em.label)}
-              title={em.label}
-              className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
+              onClick={() => handleSendEmotion(ph.emoji, ph.text)}
+              className="px-2 py-0.5 rounded-full bg-white/12 hover:bg-amber-400/25 border border-white/20 text-[10px] font-black text-white whitespace-nowrap active:scale-95 transition cursor-pointer shrink-0"
             >
-              <span className="text-base leading-none">{em.emoji}</span>
-              <span className="text-[9px] font-bold text-sky-100 hidden sm:inline">{em.label}</span>
+              {ph.text}
             </button>
           ))}
+        </div>
+
+        <div className="flex items-center justify-between gap-1.5 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 shadow-md">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setExitConfirmMode(fullWindow ? 'close_window' : 'leave_match')}
+              className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+              title="رجوع / خروج من اللعبة"
+            >
+              <ArrowRight className="w-3 h-3" />
+              <span>رجوع</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsLudoSoundMuted((m) => !m)}
+              title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition active:scale-95 ${
+                isLudoSoundMuted
+                  ? 'bg-rose-500/80 text-white border-rose-300'
+                  : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
+              }`}
+            >
+              {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 overflow-x-auto scrollbar-none min-w-0">
+            <span className="text-[10px] font-black text-amber-200 flex items-center px-1 shrink-0">
+              <Smile className="w-3.5 h-3.5 text-amber-300" />
+            </span>
+            {QUICK_EMOTIONS.map((em) => (
+              <button
+                key={em.emoji}
+                type="button"
+                onClick={() => handleSendEmotion(em.emoji, em.label)}
+                title={em.label}
+                className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
+              >
+                <span className="text-base leading-none">{em.emoji}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

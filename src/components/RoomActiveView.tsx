@@ -837,6 +837,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitedUserIds, setInvitedUserIds] = useState<Record<string, boolean>>({});
   const [isCloseRoomConfirmOpen, setIsCloseRoomConfirmOpen] = useState(false);
+  const [isLeaveRoomConfirmOpen, setIsLeaveRoomConfirmOpen] = useState(false);
   const [liveSpeakers, setLiveSpeakers] = useState<SpeakerSeat[]>(() =>
     room.speakers && room.speakers.length > 0
       ? room.speakers
@@ -2507,7 +2508,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         <div className="flex items-center gap-1.5 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1">
           <button
             type="button"
-            onClick={onBack}
+            onClick={() => setIsLeaveRoomConfirmOpen(true)}
             className="w-7.5 h-7.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer"
             title="الرجوع للغرف"
           >
@@ -4704,6 +4705,52 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
               >
                 إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Leave Chat Room Confirmation Modal */}
+      {isLeaveRoomConfirmOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setIsLeaveRoomConfirmOpen(false)}
+          className="fixed inset-0 z-[230] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 text-right"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-sky-100 dark:bg-sky-950/60 text-[#1E96E8] flex items-center justify-center shrink-0">
+                <ArrowRight className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">الخروج من الدردشة</h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">{room.title}</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+              هل تريد الخروج من غرفة الدردشة والعودة للقائمة الرئيسية فعلاً؟
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLeaveRoomConfirmOpen(false);
+                  onBack();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"
+              >
+                نعم، خروج
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsLeaveRoomConfirmOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+              >
+                إلغاء والبقاء
               </button>
             </div>
           </div>

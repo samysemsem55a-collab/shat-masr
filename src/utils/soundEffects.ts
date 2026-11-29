@@ -240,149 +240,218 @@ class SoundController {
     return buffer;
   }
 
-  // Ludo realistic dice rattle & wooden board bounce sound
+  // Natural wooden backgammon ("الطاولة") dice cup & board tumble sound
   playDiceRoll() {
     try {
       const ctx = this.getContext();
       const now = ctx.currentTime;
       const noiseBuf = this.getNoiseBuffer(ctx);
       const clacks = [
-        { t: 0.0, freq: 1450, vol: 0.22 },
-        { t: 0.055, freq: 1850, vol: 0.19 },
-        { t: 0.115, freq: 1250, vol: 0.2 },
-        { t: 0.18, freq: 2050, vol: 0.17 },
-        { t: 0.245, freq: 1550, vol: 0.15 },
-        { t: 0.315, freq: 1180, vol: 0.13 },
-        { t: 0.39, freq: 980, vol: 0.1 },
+        { t: 0.0, nFreq: 1620, woodFreq: 195, vol: 0.16 },
+        { t: 0.055, nFreq: 1980, woodFreq: 235, vol: 0.14 },
+        { t: 0.115, nFreq: 1420, woodFreq: 175, vol: 0.18 },
+        { t: 0.18, nFreq: 1580, woodFreq: 190, vol: 0.15 },
+        { t: 0.245, nFreq: 1280, woodFreq: 162, vol: 0.12 },
+        { t: 0.31, nFreq: 1120, woodFreq: 148, vol: 0.09 },
+        { t: 0.38, nFreq: 920, woodFreq: 132, vol: 0.07 },
       ];
-      clacks.forEach((hit, idx) => {
-        // Crispy wooden rattle transient
+      clacks.forEach((hit) => {
+        const start = now + hit.t;
+        // Dry hardwood surface clack
         const src = ctx.createBufferSource();
         src.buffer = noiseBuf;
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
-        filter.frequency.setValueAtTime(hit.freq, now + hit.t);
-        filter.Q.setValueAtTime(2.6, now + hit.t);
+        filter.frequency.setValueAtTime(hit.nFreq, start);
+        filter.Q.setValueAtTime(2.6, start);
         const nGain = ctx.createGain();
-        nGain.gain.setValueAtTime(hit.vol, now + hit.t);
-        nGain.gain.exponentialRampToValueAtTime(0.001, now + hit.t + 0.045);
+        nGain.gain.setValueAtTime(0.001, start);
+        nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.004);
+        nGain.gain.exponentialRampToValueAtTime(0.001, start + 0.028);
         src.connect(filter);
         filter.connect(nGain);
         nGain.connect(ctx.destination);
-        src.start(now + hit.t);
-        src.stop(now + hit.t + 0.05);
+        src.start(start);
+        src.stop(start + 0.032);
 
-        // Warm board body knock
+        // Warm hollow backgammon wooden board resonance
         const osc = ctx.createOscillator();
         const oGain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(220 + (idx % 3) * 55, now + hit.t);
-        osc.frequency.exponentialRampToValueAtTime(85, now + hit.t + 0.04);
-        oGain.gain.setValueAtTime(hit.vol * 0.55, now + hit.t);
-        oGain.gain.exponentialRampToValueAtTime(0.001, now + hit.t + 0.045);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(hit.woodFreq, start);
+        osc.frequency.exponentialRampToValueAtTime(hit.woodFreq * 0.58, start + 0.032);
+        oGain.gain.setValueAtTime(0.001, start);
+        oGain.gain.linearRampToValueAtTime(hit.vol * 0.72, start + 0.003);
+        oGain.gain.exponentialRampToValueAtTime(0.001, start + 0.036);
         osc.connect(oGain);
         oGain.connect(ctx.destination);
-        osc.start(now + hit.t);
-        osc.stop(now + hit.t + 0.05);
+        osc.start(start);
+        osc.stop(start + 0.04);
       });
     } catch {}
   }
 
-  // Realistic tactile wooden pawn hop sound per square step
+  // Natural wooden backgammon ("الطاولة") piece hop sound per square step
   playLudoStep(stepIndex: number = 0) {
     try {
       const ctx = this.getContext();
       const now = ctx.currentTime;
       const noiseBuf = this.getNoiseBuffer(ctx);
 
-      // Subtle tactile tap
+      // Soft wooden checker tap transient
       const src = ctx.createBufferSource();
       src.buffer = noiseBuf;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1600 + (stepIndex % 4) * 140, now);
-      filter.Q.setValueAtTime(3.2, now);
+      filter.frequency.setValueAtTime(1080 + (stepIndex % 3) * 95, now);
+      filter.Q.setValueAtTime(2.8, now);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.11, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.11, now + 0.003);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(ctx.destination);
       src.start(now);
-      src.stop(now + 0.032);
+      src.stop(now + 0.026);
 
-      // Clean woodblock resonant thump
+      // Warm hollow mahogany knock ("tuk")
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      const pitch = 430 + (stepIndex % 6) * 38;
-      osc.frequency.setValueAtTime(pitch, now);
-      osc.frequency.exponentialRampToValueAtTime(pitch * 1.28, now + 0.048);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+      const baseWood = 205 + (stepIndex % 5) * 12;
+      osc.frequency.setValueAtTime(baseWood, now);
+      osc.frequency.exponentialRampToValueAtTime(118, now + 0.042);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.15, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.072);
+      osc.stop(now + 0.052);
     } catch {}
   }
 
-  // Sparkling chime when a Ludo token lands on a star safe square
+  // Warm acoustic marimba chime when a Ludo token lands on a star safe square
   playLudoStarLand() {
     try {
       const ctx = this.getContext();
       const now = ctx.currentTime;
-      [659.25, 830.61, 987.77, 1318.51].forEach((freq, idx) => {
+      [587.33, 739.99, 880, 1174.66].forEach((freq, idx) => {
+        const start = now + idx * 0.06;
         const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.055);
-        gain.gain.setValueAtTime(0.13, now + idx * 0.055);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.24);
+        const overGain = ctx.createGain();
+        osc.type = 'sine';
+        overtone.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        overtone.frequency.setValueAtTime(freq * 2, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.13, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+        overGain.gain.setValueAtTime(0.001, start);
+        overGain.gain.linearRampToValueAtTime(0.035, start + 0.008);
+        overGain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
         osc.connect(gain);
+        overtone.connect(overGain);
         gain.connect(ctx.destination);
-        osc.start(now + idx * 0.055);
-        osc.stop(now + idx * 0.055 + 0.25);
+        overGain.connect(ctx.destination);
+        osc.start(start);
+        overtone.start(start);
+        osc.stop(start + 0.36);
+        overtone.stop(start + 0.18);
       });
     } catch {}
   }
 
-  // Rewarding fanfare when a Ludo token reaches the center home goal
+  // Warm celebratory chime when a Ludo token reaches the center home goal
   playLudoHomeEntry() {
     try {
       const ctx = this.getContext();
       const now = ctx.currentTime;
       [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
+        const start = now + idx * 0.068;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.065);
-        gain.gain.setValueAtTime(0.16, now + idx * 0.065);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.065 + 0.34);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.15, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start(now + idx * 0.065);
-        osc.stop(now + idx * 0.065 + 0.35);
+        osc.start(start);
+        osc.stop(start + 0.44);
       });
     } catch {}
   }
 
-  // Crisp knock/pop when capturing an opponent Ludo token
+  // Crisp acoustic wood knock + damped pop when capturing an opponent Ludo token
   playLudoCapture() {
     try {
       const ctx = this.getContext();
       const now = ctx.currentTime;
+      const noiseBuf = this.getNoiseBuffer(ctx);
+
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(920, now);
+      filter.Q.setValueAtTime(2.2, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.16, now + 0.004);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      src.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.045);
+
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(340, now);
-      osc.frequency.exponentialRampToValueAtTime(95, now + 0.16);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.15);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.2, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.19);
+      osc.stop(now + 0.18);
+    } catch {}
+  }
+
+  // Rich warm celebratory fanfare on full Ludo match victory
+  playLudoWinFanfare() {
+    try {
+      const ctx = this.getContext();
+      const now = ctx.currentTime;
+      const sequence = [
+        { freq: 523.25, t: 0.0, dur: 0.28 },
+        { freq: 659.25, t: 0.1, dur: 0.28 },
+        { freq: 783.99, t: 0.2, dur: 0.3 },
+        { freq: 1046.5, t: 0.32, dur: 0.55 },
+        { freq: 783.99, t: 0.32, dur: 0.52 },
+        { freq: 659.25, t: 0.32, dur: 0.52 },
+      ];
+      sequence.forEach((n) => {
+        const start = now + n.t;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.14, start + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + n.dur + 0.03);
+      });
     } catch {}
   }
 }
