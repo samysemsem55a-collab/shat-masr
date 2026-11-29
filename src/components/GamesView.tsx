@@ -2,22 +2,20 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Gamepad2,
   Trophy,
-  Sparkles,
-  CheckCircle2,
-  XCircle,
   Coins,
-  ChevronRight,
   Cpu,
   Users,
   Swords,
   RotateCcw,
   Crown,
-  Dices
+  Dices,
+  Send,
+  UserPlus
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { toast } from '../utils/appToast';
 import { User } from '../types/chat';
-import { TRIVIA_QUESTIONS, isUserAdminOrOwner } from '../data/seedData';
+import { isUserAdminOrOwner } from '../data/seedData';
 import {
   subscribeToLeaderboardUsers,
   sendGameChallengeInvite,
@@ -30,7 +28,7 @@ import { getRankDisplayMeta } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { sounds } from '../utils/soundEffects';
 import { VerifiedBadge } from '../utils/verifiedBadge';
-import { LudoGamePanel, ActiveLudoRef } from './LudoGamePanel';
+import { LudoRoyalLogo, ActiveLudoRef, PendingLudoStartRequest } from './LudoGamePanel';
 
 export interface AcceptedExternalChallenge {
   matchId: string;
@@ -52,6 +50,7 @@ interface GamesViewProps {
   externalQuickInviteUser?: User | null;
   onConsumeExternalQuickInviteUser?: () => void;
   onOpenLudoFullWindow?: () => void;
+  onLaunchLudo?: (req: PendingLudoStartRequest) => void;
 }
 
 type CellValue = 'X' | 'O' | null;
@@ -118,9 +117,12 @@ export const GamesView: React.FC<GamesViewProps> = ({
   externalQuickInviteUser = null,
   onConsumeExternalQuickInviteUser,
   onOpenLudoFullWindow,
+  onLaunchLudo,
 }) => {
   const isStrictOwner = isUserAdminOrOwner(currentUser);
-  const [activeSubTab, setActiveSubTab] = useState<'trivia' | 'tictactoe' | 'ludo' | 'leaderboard'>('trivia');
+  const [activeSubTab, setActiveSubTab] = useState<'ludo' | 'tictactoe' | 'leaderboard'>('ludo');
+  const [ludoPlayersCount, setLudoPlayersCount] = useState<2 | 3 | 4>(2);
+  const [ludoWager, setLudoWager] = useState<number>(0);
 
   useEffect(() => {
     if (externalLudoMatchRef || externalQuickInviteUser) {
@@ -134,22 +136,6 @@ export const GamesView: React.FC<GamesViewProps> = ({
     coinsRef.current = currentUser.coins || 0;
   }, [currentUser.coins]);
 
-  // Trivia State (5-question rounds)
-  const TRIVIA_ROUND_SIZE = 5;
-  const [roundStartOffset, setRoundStartOffset] = useState(0);
-  const [roundQuestionStep, setRoundQuestionStep] = useState(0);
-  const [roundCorrectCount, setRoundCorrectCount] = useState(0);
-  const [roundCoinsEarned, setRoundCoinsEarned] = useState(0);
-  const [isRoundFinished, setIsRoundFinished] = useState(false);
-  const [selectedOption, setSelectedOption] = useState<number | null>(null);
-  const [hasAnswered, setHasAnswered] = useState(false);
-  const [timerSeconds, setTimerSeconds] = useState(15);
-  const [scoreStreak, setScoreStreak] = useState(0);
-  const [totalTriviaPoints, setTotalTriviaPoints] = useState(0);
-
-  const currentQuestionIndex = (roundStartOffset + roundQuestionStep) % TRIVIA_QUESTIONS.length;
-  const question = TRIVIA_QUESTIONS[currentQuestionIndex];
-
   // Live Leaderboard State
   const [leaders, setLeaders] = useState<User[]>([]);
   useEffect(() => {
@@ -158,68 +144,6 @@ export const GamesView: React.FC<GamesViewProps> = ({
     });
     return () => unsub();
   }, []);
-
-  // Question Timer
-  useEffect(() => {
-    if (activeSubTab !== 'trivia' || hasAnswered || isRoundFinished) return;
-
-    if (timerSeconds <= 0) {
-      setHasAnswered(true);
-      setScoreStreak(0);
-      return;
-    }
-
-    const timer = setInterval(() => {
-      setTimerSeconds((prev) => prev - 1);
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [timerSeconds, activeSubTab, hasAnswered, isRoundFinished]);
-
-  const handleSelectAnswer = (optionIdx: number) => {
-    if (hasAnswered || isRoundFinished) return;
-    setSelectedOption(optionIdx);
-    setHasAnswered(true);
-
-    const isCorrect = optionIdx === question.correctIndex;
-    if (isCorrect) {
-      sounds.playCoinsReward();
-      confetti({ particleCount: 60, spread: 50, origin: { y: 0.6 } });
-      const reward = question.coinsReward || 10;
-      onUpdateCoins(coinsRef.current + reward);
-      setScoreStreak((prev) => prev + 1);
-      setTotalTriviaPoints((prev) => prev + reward);
-      setRoundCorrectCount((prev) => prev + 1);
-      setRoundCoinsEarned((prev) => prev + reward);
-    } else {
-      sounds.playMessageSent();
-      setScoreStreak(0);
-    }
-  };
-
-  const handleNextQuestion = () => {
-    setSelectedOption(null);
-    setHasAnswered(false);
-    setTimerSeconds(15);
-    if (roundQuestionStep + 1 >= TRIVIA_ROUND_SIZE) {
-      setIsRoundFinished(true);
-      sounds.playGiftFanfare();
-      confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
-      return;
-    }
-    setRoundQuestionStep((prev) => prev + 1);
-  };
-
-  const handleStartNewTriviaRound = () => {
-    setRoundStartOffset((prev) => (prev + TRIVIA_ROUND_SIZE) % TRIVIA_QUESTIONS.length);
-    setRoundQuestionStep(0);
-    setRoundCorrectCount(0);
-    setRoundCoinsEarned(0);
-    setIsRoundFinished(false);
-    setSelectedOption(null);
-    setHasAnswered(false);
-    setTimerSeconds(15);
-  };
 
   // =========================================================================
   // TIC-TAC-TOE (إكس أو) - Solo vs Smart AI & Live Online 1v1 Challenge
@@ -819,11 +743,11 @@ export const GamesView: React.FC<GamesViewProps> = ({
       <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm">
         <div>
           <h1 className="text-base sm:text-xl font-black text-slate-900 flex items-center gap-2">
-            <span>الألعاب والمسابقات ولوحة الصدارة</span>
+            <span>الألعاب ولوحة الصدارة</span>
             <Gamepad2 className="w-5 h-5 text-indigo-600" />
           </h1>
           <p className="text-xs text-slate-500">
-            مسابقات ثقافية، تحدي إكس أو (ضد الذكاء أو الأونلاين)، وجوائز كوينز فورية
+            تحدي اللودو الملكي وإكس أو (XO) أونلاين أو ضد الذكاء الاصطناعي، وجوائز كوينز فورية
           </p>
         </div>
 
@@ -839,34 +763,8 @@ export const GamesView: React.FC<GamesViewProps> = ({
         )}
       </div>
 
-      {/* Sub-Tabs */}
+      {/* Sub-Tabs — Ludo First & Primary */}
       <div className="flex items-center gap-1.5 sm:gap-2 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('trivia')}
-          className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
-            activeSubTab === 'trivia'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>المسابقة الثقافية</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('tictactoe')}
-          className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
-            activeSubTab === 'tictactoe'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Swords className="w-4 h-4" />
-          <span>لعبة إكس أو (XO)</span>
-        </button>
-
         <button
           type="button"
           onClick={() => {
@@ -888,6 +786,19 @@ export const GamesView: React.FC<GamesViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('tictactoe')}
+          className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+            activeSubTab === 'tictactoe'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Swords className="w-4 h-4" />
+          <span>لعبة إكس أو (XO)</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('leaderboard')}
           className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
             activeSubTab === 'leaderboard'
@@ -901,175 +812,173 @@ export const GamesView: React.FC<GamesViewProps> = ({
       </div>
 
       {activeSubTab === 'ludo' && (
-        <LudoGamePanel
-          currentUser={currentUser}
-          allOnlineUsers={allOnlineUsers}
-          onUpdateCoins={onUpdateCoins}
-          onOpenWallet={onOpenWallet}
-          externalLudoMatchRef={externalLudoMatchRef}
-          onConsumeExternalLudoMatchRef={onConsumeExternalLudoMatchRef}
-          externalQuickInviteUser={externalQuickInviteUser}
-          onConsumeExternalQuickInviteUser={onConsumeExternalQuickInviteUser}
-        />
-      )}
-
-      {/* 1. Cultural Trivia Quiz Engine */}
-      {activeSubTab === 'trivia' && (
         <div className="space-y-3.5">
-          {/* Top Status Card */}
-          <div className="grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-sm">
-              <span className="text-slate-500 block text-[10px]">سلسلة الفوز 🔥</span>
-              <span className="font-black text-amber-600 text-sm sm:text-base">{scoreStreak} متتالية</span>
+          {/* Ludo Royal Launcher Card — Opens Directly in Locked Full Screen */}
+          <div className="bg-gradient-to-br from-[#0b2f75] via-[#1346a8] to-[#071f4f] border-2 border-amber-300/65 rounded-2xl p-4 sm:p-5 shadow-xl text-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <LudoRoyalLogo className="w-12 h-12 sm:w-14 sm:h-14" />
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-black text-amber-200 truncate">
+                    لعبة اللودو الملكية (ملء الشاشة)
+                  </h2>
+                  <p className="text-xs text-sky-100/90 mt-0.5">
+                    نرد ثلاثي الأبعاد، حركة سلسة 60fps، ولعب مباشر أونلاين أو ضد الكمبيوتر الذكي
+                  </p>
+                </div>
+              </div>
+
+              {onOpenLudoFullWindow && (
+                <button
+                  type="button"
+                  onClick={onOpenLudoFullWindow}
+                  className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shadow-md cursor-pointer transition active:scale-95 shrink-0"
+                >
+                  فتح طاولة اللودو
+                </button>
+              )}
             </div>
 
-            <div className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-sm">
-              <span className="text-slate-500 block text-[10px]">الوقت المتبقي ⏳</span>
-              <span className={`font-black text-sm sm:text-base ${timerSeconds <= 5 ? 'text-rose-600 animate-pulse' : 'text-emerald-600'}`}>
-                0:{timerSeconds < 10 ? '0' : ''}{timerSeconds}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-[#072154]/80 border border-white/15 space-y-2">
+                <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-sky-300" />
+                  <span>عدد اللاعبين في الطاولة:</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([2, 3, 4] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setLudoPlayersCount(cnt)}
+                      className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                        ludoPlayersCount === cnt
+                          ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-sm'
+                          : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                      }`}
+                    >
+                      {cnt} لاعبين
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {!isStrictOwner && (
+                <div className="p-3 rounded-xl bg-[#072154]/80 border border-white/15 space-y-2">
+                  <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                    <Coins className="w-3.5 h-3.5 text-amber-300" />
+                    <span>رهان الكوينز (اختياري):</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[0, 25, 50, 100].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setLudoWager(amt)}
+                        className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                          ludoWager === amt
+                            ? 'bg-emerald-500 text-white border-emerald-300 shadow-sm'
+                            : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                        }`}
+                      >
+                        {amt === 0 ? 'مجاني' : `${amt} 🪙`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onLaunchLudo) {
+                    onLaunchLudo({ type: 'bot', playerCount: ludoPlayersCount, wager: ludoWager });
+                  } else {
+                    onOpenLudoFullWindow?.();
+                  }
+                }}
+                className="py-3 px-4 rounded-xl bg-gradient-to-l from-emerald-500 to-teal-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
+              >
+                <Cpu className="w-4 h-4" />
+                <span>ابدأ فوراً ({ludoPlayersCount} لاعبين مع الكمبيوتر)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onLaunchLudo) {
+                    onLaunchLudo({ type: 'online_lobby', playerCount: ludoPlayersCount, wager: ludoWager });
+                  } else {
+                    onOpenLudoFullWindow?.();
+                  }
+                }}
+                className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-500 via-pink-600 to-amber-500 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>إنشاء طاولة أونلاين ودعوة صديق 🎲</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Invite Online Players — Launches Directly in Full Screen */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-emerald-500" />
+                <span>ادعُ لاعباً متصلاً للودو ({availableOpponents.length})</span>
+              </h3>
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                طاولة {ludoPlayersCount} لاعبين
               </span>
             </div>
 
-            <div className="p-2.5 rounded-xl bg-white border border-slate-200 shadow-sm">
-              <span className="text-slate-500 block text-[10px]">جائزة اليوم 🪙</span>
-              <span className="font-black text-indigo-600 text-sm sm:text-base">+{totalTriviaPoints} كوينز</span>
-            </div>
-          </div>
-
-          {/* Question Card */}
-          <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-[11px]">
-                  {question.category}
-                </span>
-                <span className="text-slate-700 font-black text-[11px]">
-                  السؤال {roundQuestionStep + 1} من {TRIVIA_ROUND_SIZE}
-                </span>
+            {availableOpponents.length === 0 ? (
+              <div className="text-center py-5 text-xs text-slate-500 dark:text-slate-400">
+                لا يوجد أعضاء متصلون حالياً — يمكنك بدء مباراة سريعة ضد الكمبيوتر بالأعلى!
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-l from-indigo-600 to-emerald-500 transition-all duration-300"
-                  style={{ width: `${((roundQuestionStep + 1) / TRIVIA_ROUND_SIZE) * 100}%` }}
-                />
-              </div>
-            </div>
-
-            <h2 className="text-sm sm:text-base font-black text-slate-900 leading-relaxed">
-              {question.question}
-            </h2>
-
-            {/* Options */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              {question.options.map((opt, idx) => {
-                const isSelected = selectedOption === idx;
-                const isCorrect = idx === question.correctIndex;
-                let btnStyle = 'bg-slate-50 border-slate-200 text-slate-800 hover:border-indigo-400 hover:bg-indigo-50/40 cursor-pointer';
-
-                if (hasAnswered) {
-                  if (isCorrect) {
-                    btnStyle = 'bg-emerald-50 border-emerald-500 text-emerald-800 shadow-sm font-black';
-                  } else if (isSelected) {
-                    btnStyle = 'bg-rose-50 border-rose-400 text-rose-800 font-black';
-                  } else {
-                    btnStyle = 'bg-slate-50 border-slate-200 text-slate-500 opacity-75';
-                  }
-                }
-
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    disabled={hasAnswered}
-                    onClick={() => handleSelectAnswer(idx)}
-                    className={`p-3 rounded-2xl border text-right text-xs sm:text-sm font-bold flex items-center justify-between transition-all ${btnStyle}`}
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5">
+                {availableOpponents.slice(0, 16).map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
                   >
-                    <span>{opt}</span>
-                    {hasAnswered && isCorrect && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                    {hasAnswered && isSelected && !isCorrect && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Answer feedback & Explanation */}
-            {hasAnswered && (
-              <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-1.5 animate-in fade-in">
-                <div className="flex items-center gap-1.5 text-xs font-black">
-                  {selectedOption === question.correctIndex ? (
-                    <span className="text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> أحسنت! إجابة صحيحة (+{question.coinsReward} كوينز)
-                    </span>
-                  ) : (
-                    <span className="text-rose-700 flex items-center gap-1">
-                      <XCircle className="w-3.5 h-3.5" /> للأسف إجابة خاطئة! حظ أوفر في السؤال القادم
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-700">
-                  💡 {question.explanation}
-                </p>
-                <div className="pt-1 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleNextQuestion}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95 transition-all cursor-pointer"
-                  >
-                    <span>{roundQuestionStep + 1 >= TRIVIA_ROUND_SIZE ? 'عرض نتيجة الجولة 🏆' : 'السؤال التالي'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AvatarWithFrame user={u} size="xs" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="text-xs font-black text-slate-900 dark:text-white truncate">{u.name}</span>
+                          <VerifiedBadge verified={u.verified} size="xs" />
+                        </div>
+                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">متصل الآن</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onLaunchLudo) {
+                          onLaunchLudo({
+                            type: 'invite_user',
+                            targetUser: u,
+                            playerCount: ludoPlayersCount,
+                            wager: ludoWager,
+                          });
+                        } else {
+                          onOpenLudoFullWindow?.();
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 text-white text-[11px] font-black flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>دعوة لودو</span>
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </div>
-
-          {/* 5-Question Round Completion Summary Modal */}
-          {isRoundFinished && (
-            <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4 animate-in fade-in">
-              <div className="w-full max-w-sm bg-white border border-indigo-200 rounded-3xl p-5 shadow-2xl text-center space-y-4">
-                <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center mx-auto shadow-md text-3xl">
-                  🏆
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-base font-black text-slate-900">اكتملت جولة الـ {TRIVIA_ROUND_SIZE} أسئلة!</h3>
-                  <p className="text-xs text-slate-600">
-                    أجبت بشكل صحيح على <strong className="text-emerald-700">{roundCorrectCount} من {TRIVIA_ROUND_SIZE}</strong> أسئلة ({Math.round((roundCorrectCount / TRIVIA_ROUND_SIZE) * 100)}%)
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
-                    <span className="text-[10px] text-emerald-700 block font-bold">دقة الإجابات</span>
-                    <span className="text-base font-black text-emerald-800">{Math.round((roundCorrectCount / TRIVIA_ROUND_SIZE) * 100)}%</span>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
-                    <span className="text-[10px] text-amber-700 block font-bold">مكسب الجولة</span>
-                    <span className="text-base font-black text-amber-800">+{roundCoinsEarned} 🪙</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleStartNewTriviaRound}
-                    className="w-full py-2.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-black text-xs shadow-md active:scale-95 transition cursor-pointer"
-                  >
-                    جولة جديدة (5 أسئلة) 🚀
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsRoundFinished(false);
-                      setActiveSubTab('leaderboard');
-                    }}
-                    className="w-full py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
-                  >
-                    عرض لوحة الصدارة
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 

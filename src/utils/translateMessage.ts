@@ -88,7 +88,7 @@ export function buildSmartAssistantReply(queryText: string, senderName: string):
     return `🤖 مساعد شات مصر لـ ${senderName}: نلتزم جميعاً بالاحترام المتبادل، منع الإهانات أو الروابط المزعجة، والحفاظ على أجواء راقية للجميع ✨`;
   }
   if (prompt.includes('كوينز') || prompt.includes('شحن') || prompt.includes('محفظة')) {
-    return `🤖 مساعد شات مصر لـ ${senderName}: يمكنك جمع الكوينز مجاناً من المهام اليومية والألعاب الثقافية، أو شحن رصيدك عبر المحفظة بالضغط على 🪙`;
+    return `🤖 مساعد شات مصر لـ ${senderName}: يمكنك جمع الكوينز مجاناً من المهام اليومية والألعاب واللودو، أو شحن رصيدك عبر المحفظة بالضغط على 🪙`;
   }
   if (prompt.includes('مستوى') || prompt.includes('نقاط') || prompt.includes('رتبة') || prompt.includes('vip')) {
     return `🤖 مساعد شات مصر لـ ${senderName}: كل رسالة وتفاعل وتعليق يمنحك نقاط خبرة XP لترقية مستواك تلقائياً والحصول على شارات التميز ⭐👑`;

@@ -930,6 +930,7 @@ html.dark .featured-shimmer-bronze {
 
 .ludo-dice-cube {
   transform-style: preserve-3d;
+  will-change: transform;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

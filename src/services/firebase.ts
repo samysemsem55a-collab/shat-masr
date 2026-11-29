@@ -10046,6 +10046,17 @@ export function subscribeToIncomingLudoInvites(
   };
 }
 
+export interface LudoAcceptNotice {
+  id: string;
+  matchId: string;
+  hostId: string;
+  acceptorId: string;
+  acceptorName: string;
+  acceptorAvatar?: string;
+  status: 'unread' | 'seen';
+  createdAt: number;
+}
+
 export async function respondToLudoInvite(params: {
   userId: string;
   hostId: string;
@@ -10055,57 +10066,136 @@ export async function respondToLudoInvite(params: {
 }): Promise<void> {
   const { userId, hostId, matchId, acceptorUser, status } = params;
   if (!db || !userId || !hostId || !matchId) return;
+  const now = getServerNowMs();
   try {
-    await setDoc(
-      doc(db, 'users', userId, 'ludo_invites', matchId),
-      { status, updatedAt: getServerNowMs() },
-      { merge: true }
-    );
-    if (status === 'accepted') {
-      const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
-      const snap = await getDoc(matchRef);
-      if (snap.exists()) {
-        const data = snap.data() as LudoMatchState;
-        const seats = Array.isArray(data.seats) ? [...data.seats] : [];
-        let updated = false;
-        const nextSeats = seats.map((s) => {
-          if (s.userId === acceptorUser.id) {
-            updated = true;
-            return { ...s, playerType: 'human' as const, name: acceptorUser.name, avatar: acceptorUser.avatar || '', joined: true };
-          }
-          return s;
-        });
-        if (!updated) {
-          const openIdx = nextSeats.findIndex((s) => !s.joined || s.playerType === 'empty' || s.playerType === 'bot');
-          if (openIdx >= 0) {
-            nextSeats[openIdx] = {
-              ...nextSeats[openIdx],
-              playerType: 'human',
-              userId: acceptorUser.id,
-              name: acceptorUser.name || 'لاعب',
-              avatar: acceptorUser.avatar || '',
-              joined: true,
-            };
-            updated = true;
-          }
+    const inviteRef = doc(db, 'users', userId, 'ludo_invites', matchId);
+    if (status !== 'accepted') {
+      await setDoc(inviteRef, { status, updatedAt: now }, { merge: true });
+      return;
+    }
+
+    const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
+    const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
+
+    const [, snap] = await Promise.all([
+      setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }),
+      getDoc(matchRef),
+    ]);
+
+    const writes: Promise<unknown>[] = [
+      setDoc(acceptRef, {
+        id: matchId,
+        matchId,
+        hostId,
+        acceptorId: acceptorUser.id,
+        acceptorName: acceptorUser.name || 'لاعب',
+        acceptorAvatar: acceptorUser.avatar || '',
+        status: 'unread',
+        createdAtMs: now,
+      }),
+    ];
+
+    if (snap.exists()) {
+      const data = snap.data() as LudoMatchState;
+      const seats = Array.isArray(data.seats) ? [...data.seats] : [];
+      let updated = false;
+      const nextSeats = seats.map((s) => {
+        if (s.userId === acceptorUser.id) {
+          updated = true;
+          return { ...s, playerType: 'human' as const, name: acceptorUser.name, avatar: acceptorUser.avatar || '', joined: true };
         }
-        if (updated) {
-          const allHumansReady = nextSeats.every((s) => s.playerType === 'bot' || s.joined);
-          await setDoc(
+        return s;
+      });
+      if (!updated) {
+        const openIdx = nextSeats.findIndex((s) => !s.joined || s.playerType === 'empty' || s.playerType === 'bot');
+        if (openIdx >= 0) {
+          nextSeats[openIdx] = {
+            ...nextSeats[openIdx],
+            playerType: 'human',
+            userId: acceptorUser.id,
+            name: acceptorUser.name || 'لاعب',
+            avatar: acceptorUser.avatar || '',
+            joined: true,
+          };
+          updated = true;
+        }
+      }
+      if (updated) {
+        const allHumansReady = nextSeats.every((s) => s.playerType === 'bot' || s.joined);
+        writes.push(
+          setDoc(
             matchRef,
             {
               seats: nextSeats,
               status: data.status === 'lobby' && allHumansReady ? 'playing' : data.status,
               lastActionText: `انضم ${acceptorUser.name} إلى طاولة اللودو 🎲`,
-              updatedAt: getServerNowMs(),
+              updatedAt: now,
             },
             { merge: true }
-          );
-        }
+          )
+        );
       }
     }
+
+    await Promise.all(writes);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
+  }
+}
+
+export function subscribeToLudoAccepts(
+  hostId: string,
+  onAccepts: (accepts: LudoAcceptNotice[]) => void
+): () => void {
+  if (!db || !hostId) return () => {};
+  let unsub: (() => void) | null = null;
+  try {
+    const q = query(
+      collection(db, 'users', hostId, 'ludo_accepts'),
+      where('status', '==', 'unread')
+    );
+    unsub = onSnapshot(
+      q,
+      (snap) => {
+        const now = Date.now();
+        const list: LudoAcceptNotice[] = snap.docs
+          .map((d) => {
+            const data = d.data() as any;
+            return {
+              id: data.id || d.id,
+              matchId: String(data.matchId || d.id),
+              hostId: String(data.hostId || hostId),
+              acceptorId: String(data.acceptorId || ''),
+              acceptorName: String(data.acceptorName || 'لاعب'),
+              acceptorAvatar: data.acceptorAvatar || '',
+              status: (data.status || 'unread') as LudoAcceptNotice['status'],
+              createdAt: resolveTimestampMs(data.createdAtMs) ?? (Number(data.createdAt) || now),
+            };
+          })
+          .filter((a) => now - (a.createdAt || now) < 180000)
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onAccepts(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, `users/${hostId}/ludo_accepts`);
+      }
+    );
+  } catch {}
+  return () => {
+    if (unsub) unsub();
+  };
+}
+
+export async function markLudoAcceptSeen(hostId: string, matchId: string): Promise<void> {
+  if (!db || !hostId || !matchId) return;
+  try {
+    await setDoc(
+      doc(db, 'users', hostId, 'ludo_accepts', matchId),
+      { status: 'seen', seenAtMs: getServerNowMs() },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_accepts/${matchId}`);
   }
 }
 
