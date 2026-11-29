@@ -60,7 +60,7 @@ import { LuxuryGiftModal } from './LuxuryGiftModal';
 import { CallModal } from './CallModal';
 import { CoinsTransferModal } from './CoinsTransferModal';
 import { ChatWallpapersModal } from './ChatWallpapersModal';
-import { ANIMATED_GIF_STICKERS, CURATED_EMOJIS } from '../data/stickers';
+import { ANIMATED_GIF_STICKERS, CURATED_EMOJIS, resolveStickerUrl } from '../data/stickers';
 import { toast } from '../utils/appToast';
 import { getWallpaperStyleById, DEFAULT_CHAT_WALLPAPER_ID } from '../data/wallpapers';
 import { AvatarWithFrame } from './AvatarWithFrame';
@@ -70,6 +70,7 @@ import { getRankDisplayMeta } from '../utils/userRanks';
 import { InlineRichText } from './InlineRichText';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { compressImageFileToBlob } from '../utils/imageCompression';
+import { validateChatImageFile } from '../utils/imageModeration';
 import { downloadImageToDevice } from '../utils/downloadImage';
 import { offlineQueue } from '../services/offlineQueue';
 import { globalRadioPlayer } from '../services/radioPlayer';
@@ -754,6 +755,13 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     if (!isImage && !isVideo) {
       toast.error('يرجى اختيار صورة أو مقطع فيديو صالح.');
       return;
+    }
+    if (isImage) {
+      const modCheck = await validateChatImageFile(file);
+      if (!modCheck.allowed) {
+        toast.error(modCheck.reason || 'تم حظر هذه الصورة لمخالفتها سياسة المحتوى اللائق 🚫');
+        return;
+      }
     }
     if (file.size > 15 * 1024 * 1024) {
       toast.error('حجم الملف كبير جداً! الحد الأقصى المسموح هو 15 ميجابايت.');
@@ -1677,16 +1685,16 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 };
 
             return (
-              <div className="relative z-20 w-full px-2.5 sm:px-3.5 py-2 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] sm:py-2.5 bg-[#EAF5FD]/95 backdrop-blur-md border-b border-sky-200/80 shadow-xs flex items-center justify-between gap-2 shrink-0">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-2 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] sm:py-2.5 bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
                 {/* Zone 1: Back + Peer Avatar & Status */}
-                <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => {
                       setActiveContact(null);
                       if (onClearTargetUser) onClearTargetUser();
                     }}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/80 hover:bg-white text-slate-700 flex items-center justify-center shrink-0 active:scale-95 border border-sky-200/80 transition cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 active:scale-95 border border-sky-200/80 dark:border-slate-700 transition cursor-pointer"
                     title="الرجوع إلى القائمة"
                   >
                     <ArrowRight className="w-4 h-4" />
@@ -1958,37 +1966,36 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   };
 
                   return (
-                    <div key={`${msg.id || 'pm_gift'}_${idx}`} className="flex justify-center my-2 px-1">
+                    <div key={`${msg.id || 'pm_gift'}_${idx}`} className="flex justify-center my-1.5 px-1">
                       <div
                         dir="rtl"
-                        className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-50/95 via-white to-rose-50/90 border border-amber-300/90 px-3 py-2.5 max-w-[92%] sm:max-w-sm w-full shadow-sm"
+                        data-preserve-light="true"
+                        className="gift-card-shine-pingpong relative rounded-2xl bg-gradient-to-l from-amber-500 via-rose-500 to-purple-600 border border-amber-200/80 px-2.5 py-2 max-w-[92%] sm:max-w-[360px] w-full shadow-md text-white"
                       >
-                        <div className="flex items-start gap-2.5">
-                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-100 to-amber-50 border border-amber-200/90 flex items-center justify-center text-2xl shadow-2xs shrink-0 select-none">
+                        <div className="relative z-10 flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-xs border border-white/35 flex items-center justify-center text-xl shadow-xs shrink-0 select-none">
                             {msg.gift.icon || '🎁'}
                           </div>
 
-                          <div className="flex-1 min-w-0 text-right space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="inline-flex items-center gap-1 text-[10.5px] font-black text-amber-800 min-w-0">
-                                <Crown className="w-3 h-3 text-amber-500 shrink-0" />
+                          <div className="flex-1 min-w-0 text-right space-y-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-black text-amber-100 min-w-0">
+                                <Crown className="w-3 h-3 text-amber-200 shrink-0" />
                                 <span className="truncate">هدية فاخرة: {msg.gift.name}</span>
                               </span>
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100/90 border border-amber-200 text-amber-900 text-[9.5px] font-black tabular-nums shrink-0">
-                                🪙 {msg.gift.cost.toLocaleString()} كوينز
+                              <span className="px-1.5 py-0.5 rounded-full bg-black/25 border border-white/25 text-amber-200 text-[9.5px] font-black tabular-nums shrink-0">
+                                🪙 {msg.gift.cost.toLocaleString()}
                               </span>
                             </div>
 
-                            <p className="text-xs text-slate-800 font-bold leading-relaxed break-words">
+                            <p className="text-[11.5px] text-white font-bold leading-snug break-words">
                               <span>أهدى </span>
-                              <span className="text-indigo-700 font-black">{msg.senderName}</span>
-                              <span> </span>
-                              <span className="text-rose-600 font-black">{msg.gift.name}</span>
-                              <span> إلى </span>
-                              <span className="text-amber-700 font-black">{recipientDisplay}</span>
+                              <span className="text-amber-200 font-black">{msg.senderName}</span>
+                              <span> {msg.gift.name} إلى </span>
+                              <span className="text-yellow-200 font-black">{recipientDisplay}</span>
                             </p>
 
-                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1999,13 +2006,13 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                                     confetti({ particleCount: 55, spread: 70, origin: { y: 0.6 } });
                                   }
                                 }}
-                                className="px-2.5 py-0.5 rounded-full bg-amber-100 hover:bg-amber-200 border border-amber-300/90 text-amber-900 text-[10px] font-black inline-flex items-center gap-1 active:scale-95 transition-transform cursor-pointer shrink-0"
+                                className="px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 border border-white/35 text-white text-[10px] font-black inline-flex items-center gap-1 active:scale-95 transition-transform cursor-pointer shrink-0"
                               >
-                                <Sparkles className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                                <Sparkles className="w-2.5 h-2.5 text-amber-200 shrink-0" />
                                 <span>إعادة الاحتفال</span>
                               </button>
 
-                              <span className="text-[9.5px] text-slate-500 font-medium tabular-nums shrink-0">
+                              <span className="text-[9.5px] text-white/80 font-bold tabular-nums shrink-0">
                                 {formatArabicTime(msg.timestamp)}
                               </span>
                             </div>
@@ -2165,8 +2172,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     {msg.type === 'sticker' ? (
                       msg.stickerUrl ? (
                         <img
-                          src={msg.stickerUrl}
-                          alt={msg.stickerLabel || 'ملصق متحرك'}
+                          src={resolveStickerUrl(msg.stickerUrl, msg.stickerLabel)}
+                          alt={msg.stickerLabel || 'ملصق'}
                           className="w-20 h-20 object-contain rounded-xl select-none"
                           loading="lazy"
                         />

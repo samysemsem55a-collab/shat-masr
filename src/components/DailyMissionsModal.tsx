@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { DailyMission, User } from '../types/chat';
+import { isUserAdminOrOwner } from '../data/seedData';
 import { sounds } from '../utils/soundEffects';
 
 interface DailyMissionsModalProps {
@@ -28,10 +29,11 @@ export const DailyMissionsModal: React.FC<DailyMissionsModalProps> = ({
   onClose,
   missions,
   onClaimReward,
+  currentUser,
 }) => {
   const [activeTab, setActiveTab] = useState<'daily' | 'weekly'>('daily');
 
-  if (!isOpen) return null;
+  if (!isOpen || isUserAdminOrOwner(currentUser)) return null;
 
   // Reduce statistics for daily and weekly missions
   const completedCount = missions.reduce((acc, m) => acc + (m.isCompleted ? 1 : 0), 0);

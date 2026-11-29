@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   Coins, 
@@ -54,6 +54,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [transferNote, setTransferNote] = useState<string>('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const checkoutSectionRef = useRef<HTMLDivElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
   
   // Pending orders history
   const [myOrders, setMyOrders] = useState<PendingPaymentOrder[]>(() => {
@@ -117,6 +119,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setSelectedPackage(pkg);
     setFormError(null);
     setLastSubmittedOrder(null);
+  };
+
+  const handleGoToPaymentCheckout = (e: React.MouseEvent, pkg: RechargePackage) => {
+    e.stopPropagation();
+    handleSelectPackage(pkg);
+    window.setTimeout(() => {
+      checkoutSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      phoneInputRef.current?.focus();
+    }, 80);
   };
 
   // Submit Payment Request (Strict Pending status - NO instant coin grant!)
@@ -366,43 +377,60 @@ export const WalletModal: React.FC<WalletModalProps> = ({
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {rechargePackages.map((pkg, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => handleSelectPackage(pkg)}
-                    className={`cursor-pointer p-3 rounded-2xl border transition-all relative overflow-hidden group shadow-sm ${
-                      selectedPackage?.coins === pkg.coins
-                        ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-400/50'
-                        : 'bg-white border-slate-200 hover:border-amber-400 hover:bg-amber-50/30'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                        {pkg.badge}
-                      </span>
-                      <span className="text-[10px] text-slate-500">{pkg.usd}</span>
-                    </div>
-
-                    <div className="flex items-baseline justify-between mt-2">
-                      <div className="flex items-center gap-1">
-                        <span className="text-xl">🪙</span>
-                        <span className="text-base font-black text-slate-900">
-                          {pkg.coins.toLocaleString()}
+                {rechargePackages.map((pkg, idx) => {
+                  const isPkgSelected = selectedPackage?.coins === pkg.coins;
+                  return (
+                    <div
+                      key={idx}
+                      onClick={() => handleSelectPackage(pkg)}
+                      className={`cursor-pointer p-3 rounded-2xl border transition-all relative overflow-hidden group shadow-sm ${
+                        isPkgSelected
+                          ? 'bg-amber-50 border-amber-500 ring-2 ring-amber-400/50'
+                          : 'bg-white border-slate-200 hover:border-amber-400 hover:bg-amber-50/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          {pkg.badge}
                         </span>
-                        <span className="text-[11px] text-slate-500">كوينز</span>
+                        <span className="text-[10px] text-slate-500">{pkg.usd}</span>
                       </div>
-                      <span className="text-sm font-black text-amber-700 bg-amber-50 px-2.5 py-1 rounded-xl border border-amber-200">
-                        {pkg.price}
-                      </span>
+
+                      <div className="flex items-baseline justify-between mt-2">
+                        <div className="flex items-center gap-1">
+                          <span className="text-xl">🪙</span>
+                          <span className="text-base font-black text-slate-900">
+                            {pkg.coins.toLocaleString()}
+                          </span>
+                          <span className="text-[11px] text-slate-500">كوينز</span>
+                        </div>
+                        <span className="text-sm font-black text-amber-700 bg-amber-50 px-2.5 py-1 rounded-xl border border-amber-200">
+                          {pkg.price}
+                        </span>
+                      </div>
+
+                      {isPkgSelected && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleGoToPaymentCheckout(e, pkg)}
+                          className="mt-2.5 w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500 text-white text-xs font-black shadow-md flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>طلب الدفع</span>
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             {/* Checkout Form Modal / Drawer if Package is Selected */}
             {selectedPackage && (
-              <div className="p-3.5 rounded-2xl bg-white border border-amber-300 shadow-md space-y-3 animate-in slide-in-from-bottom-2">
+              <div
+                ref={checkoutSectionRef}
+                className="p-3.5 rounded-2xl bg-white border-2 border-amber-400 shadow-md space-y-3 animate-in slide-in-from-bottom-2"
+              >
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                   <div className="flex items-center gap-1.5 text-xs font-black text-slate-900">
                     <FileText className="w-4 h-4 text-amber-600" />
@@ -449,6 +477,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       رقم الهاتف أو الحساب المحول منه <span className="text-rose-500">*</span>:
                     </label>
                     <input
+                      ref={phoneInputRef}
                       type="text"
                       value={senderPhone}
                       onChange={(e) => setSenderPhone(e.target.value)}

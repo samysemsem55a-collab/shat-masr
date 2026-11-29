@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Image as ImageIcon, RefreshCw, Eye, Download } from 'lucide-react';
 import { downloadImageToDevice } from '../utils/downloadImage';
 import { toast } from '../utils/appToast';
+import { isBlockedImageUrl } from '../utils/imageModeration';
 
 interface BlurredChatImageProps {
   src: string;
@@ -27,6 +28,14 @@ export const BlurredChatImage: React.FC<BlurredChatImageProps> = React.memo(({
   const [loading, setLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [retrySeed, setRetrySeed] = useState(0);
+
+  if (isBlockedImageUrl(src)) {
+    return (
+      <div className="px-3 py-2 rounded-xl border border-rose-300/70 bg-rose-50/90 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200 text-xs font-bold">
+        تم حظر هذه الصورة لمخالفتها سياسة المحتوى اللائق 🚫
+      </div>
+    );
+  }
 
   const isShown = revealed || isUploading;
 

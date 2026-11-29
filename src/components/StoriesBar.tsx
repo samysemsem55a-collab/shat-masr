@@ -25,7 +25,9 @@ import {
   deleteStory,
 } from '../services/firebase';
 import { compressImageFile } from '../utils/imageCompression';
+import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
+import { getRankDisplayMeta } from '../utils/userRanks';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { toast } from '../utils/appToast';
 
@@ -86,6 +88,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const [showViewersModal, setShowViewersModal] = useState(false);
   const [showCommentsSheet, setShowCommentsSheet] = useState(false);
+  const [showLikesSheet, setShowLikesSheet] = useState(false);
   const [storyComments, setStoryComments] = useState<StoryComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [isSendingComment, setIsSendingComment] = useState(false);
@@ -203,6 +206,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       isPaused ||
       showViewersModal ||
       showCommentsSheet ||
+      showLikesSheet ||
       isCommentInputFocused ||
       confirmDeleteStoryId
     ) {
@@ -225,6 +229,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           setSelectedUserId(null);
           setShowViewersModal(false);
           setShowCommentsSheet(false);
+          setShowLikesSheet(false);
           return 0;
         });
       }
@@ -236,6 +241,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     isPaused,
     showViewersModal,
     showCommentsSheet,
+    showLikesSheet,
     isCommentInputFocused,
     confirmDeleteStoryId,
     selectedUserStories.length,
@@ -246,6 +252,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     setActiveItemIndex(0);
     setShowViewersModal(false);
     setShowCommentsSheet(false);
+    setShowLikesSheet(false);
     setCommentText('');
     setConfirmDeleteStoryId(null);
   };
@@ -255,6 +262,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       setActiveItemIndex((prev) => prev + 1);
       setShowViewersModal(false);
       setShowCommentsSheet(false);
+      setShowLikesSheet(false);
     } else {
       closeViewer();
     }
@@ -265,6 +273,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       setActiveItemIndex((prev) => prev - 1);
       setShowViewersModal(false);
       setShowCommentsSheet(false);
+      setShowLikesSheet(false);
     } else {
       setProgress(0);
     }
@@ -273,6 +282,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const handlePickImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const modCheck = await validateChatImageFile(file);
+    if (!modCheck.allowed) {
+      e.target.value = '';
+      toast.error(modCheck.reason || 'تم حظر هذه الصورة لمخالفتها سياسة المحتوى اللائق 🚫');
+      return;
+    }
     try {
       const compressed = await compressImageFile(file, { maxWidth: 800, maxBytes: 195 * 1024 });
       setImagePreview(compressed);
@@ -430,6 +445,24 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const realLikesCount = activeStory
     ? Math.max(activeStory.likesCount || 0, activeStory.likedBy?.length || 0)
     : 0;
+  const resolvedStoryLikers = useMemo(() => {
+    if (!activeStory) return [];
+    const likedIds = Array.from(new Set(activeStory.likedBy || []));
+    return likedIds.map((uid) => {
+      const stored = activeStory.likedUsers?.[uid];
+      const selfMatch = uid === currentUser.id ? currentUser : null;
+      const base = stored || selfMatch;
+      return {
+        id: uid,
+        name: base?.name || 'عضو شات مصر',
+        avatar: base?.avatar || '',
+        countryFlag: (base as any)?.countryFlag || '🇪🇬',
+        role: (base?.role || 'member') as User['role'],
+        vipBadge: base?.vipBadge || '',
+        gender: (base?.gender || 'male') as 'male' | 'female',
+      };
+    });
+  }, [activeStory, currentUser]);
   const realCommentsCount = activeStory
     ? Math.max(activeStory.commentsCount || 0, storyComments.length)
     : 0;
@@ -922,26 +955,46 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   </div>
                 )}
 
-                {/* Right/End Group: Working Like (Heart), Comment & Share Buttons */}
+                {/* Right/End Group: Working Like (Heart) + Likers Detail, Comment & Share Buttons */}
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleLikeActiveStory}
-                    className={`px-3 py-2 rounded-full border text-xs font-black flex items-center gap-1.5 backdrop-blur-md cursor-pointer transition active:scale-95 ${
+                  <div
+                    className={`inline-flex items-center rounded-full border text-xs font-black backdrop-blur-md overflow-hidden ${
                       isStoryLikedByMe
                         ? 'bg-rose-500/90 border-rose-300 text-white shadow'
-                        : 'bg-white/15 hover:bg-white/25 border-white/25 text-white'
+                        : 'bg-white/15 border-white/25 text-white'
                     }`}
-                    title={isStoryLikedByMe ? 'إلغاء الإعجاب' : 'أعجبني'}
                   >
-                    <Heart className={`w-4 h-4 ${isStoryLikedByMe ? 'fill-white text-white' : ''}`} />
-                    <span className="tabular-nums">{realLikesCount > 0 ? realLikesCount : 'إعجاب'}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleLikeActiveStory}
+                      className="px-2.5 py-2 hover:bg-white/15 active:scale-95 transition flex items-center gap-1 cursor-pointer"
+                      title={isStoryLikedByMe ? 'إلغاء الإعجاب' : 'أعجبني'}
+                    >
+                      <Heart className={`w-4 h-4 ${isStoryLikedByMe ? 'fill-white text-white' : ''}`} />
+                      <span>{realLikesCount === 0 ? 'إعجاب' : ''}</span>
+                    </button>
+                    {realLikesCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowViewersModal(false);
+                          setShowCommentsSheet(false);
+                          setShowLikesSheet((p) => !p);
+                        }}
+                        className="pr-2 pl-2.5 py-2 border-r border-white/25 hover:bg-white/20 active:scale-95 transition flex items-center gap-1 cursor-pointer tabular-nums"
+                        title="عرض قائمة المعجبين بالقصة"
+                      >
+                        <span>{realLikesCount}</span>
+                        <span className="text-[10px] opacity-90">معجب</span>
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     type="button"
                     onClick={() => {
                       setShowViewersModal(false);
+                      setShowLikesSheet(false);
                       setShowCommentsSheet((p) => !p);
                     }}
                     className={`px-3 py-2 rounded-full border text-xs font-black flex items-center gap-1.5 backdrop-blur-md cursor-pointer transition active:scale-95 ${
@@ -967,6 +1020,114 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Story Likes Sheet ("المعجبون بالقصة") */}
+            {showLikesSheet && (
+              <div
+                className="absolute inset-x-0 bottom-0 z-30 bg-white text-slate-900 rounded-t-3xl p-4 max-h-[60%] flex flex-col shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2.5 shrink-0">
+                  <h4 className="text-xs font-black flex items-center gap-1.5">
+                    <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
+                    <span>المعجبون بالقصة ({realLikesCount})</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowLikesSheet(false)}
+                    className="p-1.5 rounded-full bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+                    aria-label="إغلاق المعجبين"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-2 mb-3">
+                  {resolvedStoryLikers.length === 0 ? (
+                    <p className="text-center text-xs text-slate-500 py-6">
+                      كن أول من يعجب بهذه القصة ❤️
+                    </p>
+                  ) : (
+                    resolvedStoryLikers.map((liker) => {
+                      const rankMeta = getRankDisplayMeta(liker.role, liker.vipBadge);
+                      return (
+                        <button
+                          key={liker.id}
+                          type="button"
+                          onClick={() => {
+                            if (onOpenUserProfile) {
+                              closeViewer();
+                              onOpenUserProfile({
+                                id: liker.id,
+                                name: liker.name,
+                                username: liker.name,
+                                avatar: liker.avatar,
+                                bio: '',
+                                country: 'مصر',
+                                countryFlag: liker.countryFlag || '🇪🇬',
+                                role: liker.role,
+                                coins: 0,
+                                earningsEgp: 0,
+                                earningsUsd: 0,
+                                vipBadge: liker.vipBadge || '',
+                                frameStyle: 'default',
+                                profileWallpaper: 'default',
+                                fontPreference: 'cairo',
+                                isOnline: true,
+                                status: 'online',
+                                joinedAt: '',
+                                gender: liker.gender,
+                                level: 1,
+                                likesReceived: 0,
+                                giftsReceivedCount: 0,
+                              });
+                            }
+                          }}
+                          className="w-full flex items-center justify-between p-2.5 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 text-xs cursor-pointer transition text-right"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {liker.avatar ? (
+                              <img
+                                src={liker.avatar}
+                                alt={liker.name}
+                                className="w-8 h-8 rounded-full object-cover border border-rose-200 shrink-0"
+                              />
+                            ) : (
+                              <span className="w-8 h-8 rounded-full bg-rose-100 text-rose-700 font-black flex items-center justify-center shrink-0">
+                                {liker.name.slice(0, 1)}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-black text-slate-900 truncate flex items-center gap-1">
+                                <span>{liker.name}</span>
+                                <span>{liker.countryFlag}</span>
+                              </div>
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9px] font-black mt-0.5 ${rankMeta.badgeClass}`}>
+                                {rankMeta.label}
+                              </span>
+                            </div>
+                          </div>
+                          <Heart className="w-4 h-4 text-rose-500 fill-rose-500 shrink-0" />
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleLikeActiveStory}
+                  className={`w-full py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    isStoryLikedByMe
+                      ? 'bg-rose-50 border border-rose-200 text-rose-700'
+                      : 'bg-rose-600 hover:bg-rose-500 text-white shadow'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${isStoryLikedByMe ? 'fill-rose-500 text-rose-500' : 'fill-white text-white'}`} />
+                  <span>{isStoryLikedByMe ? 'إلغاء إعجابي' : 'أعجبني'}</span>
+                </button>
+              </div>
+            )}
 
             {/* Story Comments Sheet */}
             {showCommentsSheet && (

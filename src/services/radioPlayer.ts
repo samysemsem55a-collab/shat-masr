@@ -195,6 +195,24 @@ class GlobalRadioPlayerService {
         // Silent background buffering
       };
 
+      audio.onstalled = () => {
+        if (this.state.activeTab === 'radio' && !this.userPausedManually && !this.state.isPlaying) {
+          const station = this.state.activeStation;
+          setTimeout(() => {
+            if (
+              this.audio === audio &&
+              this.state.activeTab === 'radio' &&
+              !this.state.isPlaying &&
+              !this.userPausedManually &&
+              this.state.activeStation.id === station.id &&
+              audio.readyState < 2
+            ) {
+              audio.onerror?.(new Event('error'));
+            }
+          }, 8500);
+        }
+      };
+
       audio.onpause = () => {
         this.clearLoadingTimer();
         if (this.state.isPlaying || this.state.isLoading) {

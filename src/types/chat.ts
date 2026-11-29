@@ -337,6 +337,7 @@ export interface StoryItem {
   createdAt: number;
   expiresAt: number;
   likedBy?: string[];
+  likedUsers?: Record<string, ForumLikeUserSummary>;
   likesCount?: number;
   commentsCount?: number;
   viewsCount?: number;

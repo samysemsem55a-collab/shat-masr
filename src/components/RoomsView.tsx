@@ -50,6 +50,7 @@ import { getRankDisplayMeta } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { StoriesBar } from './StoriesBar';
 import { compressImageFile } from '../utils/imageCompression';
+import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { sounds } from '../utils/soundEffects';
 import { realtimeSocket, AllRoomsTypingMap } from '../services/realtimeSocket';
@@ -990,8 +991,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('يرجى اختيار ملف صورة صالح');
+    const modCheck = await validateChatImageFile(file);
+    if (!modCheck.allowed) {
+      toast.error(modCheck.reason || 'تم حظر هذه الصورة لمخالفتها سياسة المحتوى اللائق 🚫');
       return;
     }
     try {
@@ -1200,7 +1202,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </button>
         )}
 
-        {onOpenMissions && (
+        {!isStrictOwner && onOpenMissions && (
           <button
             type="button"
             onClick={onOpenMissions}
@@ -1211,46 +1213,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </button>
         )}
       </div>
-
-      {/* Main Screen Vivid Animated Radio Launcher (continuous vivid color shift + brisk vertical bounce, zero clipping) */}
-      {onOpenRadio && (
-        <div className="pt-3 pb-1 px-1 sm:px-[10px] overflow-visible">
-          <button
-            type="button"
-            onClick={onOpenRadio}
-            className="w-full rounded-2xl px-3 py-2.5 bg-gradient-to-l from-orange-500/15 via-rose-500/15 to-fuchsia-600/15 dark:from-orange-500/20 dark:via-rose-500/20 dark:to-fuchsia-600/20 border border-rose-300/80 dark:border-rose-500/40 flex items-center justify-between gap-2.5 shadow-xs hover:brightness-[0.98] active:scale-[0.99] transition-all cursor-pointer overflow-visible"
-          >
-            <div className="flex items-center gap-2.5 min-w-0 overflow-visible">
-              <span
-                className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shadow-lg shrink-0 radio-vivid-bounce ${
-                  isRadioPlaying ? 'ring-2 ring-amber-300' : 'ring-1 ring-white/50'
-                }`}
-              >
-                <Radio strokeWidth={2.4} className="w-5 h-5 text-white drop-shadow-xs" />
-              </span>
-              <div className="text-right min-w-0">
-                <div className="text-xs sm:text-[13px] font-black text-rose-900 dark:text-rose-100 flex items-center gap-1.5 truncate">
-                  <span>راديو شات مصر FM</span>
-                  {isRadioPlaying && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-black shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
-                      مباشر
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] sm:text-[11px] font-bold text-rose-700/90 dark:text-rose-200/80 truncate">
-                  {isRadioPlaying
-                    ? 'البث يعمل الآن • اضغط للتحكم في المحطات والأغاني'
-                    : 'استمع لأشهر إذاعات القرآن والطرب والأغاني العربية مجاناً'}
-                </p>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-xl bg-gradient-to-l from-orange-500 via-rose-500 to-fuchsia-600 text-white text-[10.5px] font-black shrink-0 shadow-xs">
-              {isRadioPlaying ? 'تحكم' : 'تشغيل'}
-            </span>
-          </button>
-        </div>
-      )}
 
       {/* 1.5 Interactive 24h Stories Carousel */}
       <StoriesBar
@@ -1555,7 +1517,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       </div>
 
       {/* Collapsible Mobile Shared Daily Missions Panel */}
-      {showMobileMissions && (
+      {!isStrictOwner && showMobileMissions && (
         <div className="lg:hidden bg-white border border-amber-200 rounded-2xl p-3 space-y-2.5 shadow-sm animate-in fade-in">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
@@ -1603,7 +1565,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
         
         {/* Main Column: منتدى التعارف والتواصل الاجتماعي */}
-        <div className="lg:col-span-8 space-y-3">
+        <div className={`${isStrictOwner ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-3`}>
           {/* Forum Header Banner Strip Only (Pink/Rose) + Clean Neutral Body/Composer/Feed */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
             {/* Rich Pink/Rose Forum Header Banner Strip Only */}
@@ -2144,86 +2106,88 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         </div>
 
         {/* Sticky Sidebar (Desktop lg+): مهام الغرف اليومية المشتركة */}
-        <aside className="hidden lg:block lg:col-span-4 sticky top-20 space-y-3">
-          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 rounded-2xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
-              <div>
-                <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Target className="w-4 h-4 text-amber-500" />
-                  <span>مهام الغرف اليومية المشتركة</span>
-                </h3>
-                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  تعاونوا معاً لتحقيق الأهداف الجماعية وفتح جوائز VIP للجميع 🤝
-                </p>
+        {!isStrictOwner && (
+          <aside className="hidden lg:block lg:col-span-4 sticky top-20 space-y-3">
+            <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Target className="w-4 h-4 text-amber-500" />
+                    <span>مهام الغرف اليومية المشتركة</span>
+                  </h3>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    تعاونوا معاً لتحقيق الأهداف الجماعية وفتح جوائز VIP للجميع 🤝
+                  </p>
+                </div>
+                <Gift className="w-5 h-5 text-rose-500 shrink-0" />
               </div>
-              <Gift className="w-5 h-5 text-rose-500 shrink-0" />
-            </div>
 
-            <div className="space-y-2.5">
-              {sharedMissions.map((m) => {
-                const pct = Math.min(100, Math.round(((m.currentProgress || 0) / Math.max(1, m.targetProgress)) * 100));
-                const isCompleted = (m.currentProgress || 0) >= m.targetProgress;
-                const isClaimed = Boolean((m.claimedBy || []).includes(currentUser.id) || localClaimedMissionIds[m.id]);
-                const isClaiming = Boolean(claimingMissionIds[m.id]);
+              <div className="space-y-2.5">
+                {sharedMissions.map((m) => {
+                  const pct = Math.min(100, Math.round(((m.currentProgress || 0) / Math.max(1, m.targetProgress)) * 100));
+                  const isCompleted = (m.currentProgress || 0) >= m.targetProgress;
+                  const isClaimed = Boolean((m.claimedBy || []).includes(currentUser.id) || localClaimedMissionIds[m.id]);
+                  const isClaiming = Boolean(claimingMissionIds[m.id]);
 
-                return (
-                  <div key={m.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-base shrink-0">{m.icon}</span>
-                        <h4 className="text-xs font-black text-slate-900 dark:text-white truncate">{m.title}</h4>
-                      </div>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[10px] font-black shrink-0">
-                        +{m.rewardCoins} 🪙
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{m.description}</p>
-
-                    <div className="space-y-1">
-                      <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            isCompleted ? 'bg-emerald-500' : 'bg-gradient-to-r from-indigo-500 to-amber-500'
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 font-bold">
-                        <span>التقدم الجماعي: {m.currentProgress} / {m.targetProgress}</span>
-                        <span>{(m.contributors || []).length} مساهم</span>
-                      </div>
-                    </div>
-
-                    <div className="pt-1 flex items-center justify-between">
-                      {m.rewardVipLabel && (
-                        <span className="text-[10px] text-indigo-700 dark:text-indigo-300 font-bold bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-lg">
-                          🎁 {m.rewardVipLabel}
+                  return (
+                    <div key={m.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-base shrink-0">{m.icon}</span>
+                          <h4 className="text-xs font-black text-slate-900 dark:text-white truncate">{m.title}</h4>
+                        </div>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[10px] font-black shrink-0">
+                          +{m.rewardCoins} 🪙
                         </span>
-                      )}
-                      {isCompleted && !isClaimed ? (
-                        <button
-                          type="button"
-                          disabled={isClaiming}
-                          onClick={() => handleClaimShared(m)}
-                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-black shadow-xs transition cursor-pointer"
-                        >
-                          {isClaiming ? 'جاري الاستلام...' : 'استلام الآن 🎉'}
-                        </button>
-                      ) : isClaimed ? (
-                        <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-black flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> تم الاستلام
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 font-bold">مستمرة</span>
-                      )}
+                      </div>
+
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">{m.description}</p>
+
+                      <div className="space-y-1">
+                        <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              isCompleted ? 'bg-emerald-500' : 'bg-gradient-to-r from-indigo-500 to-amber-500'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 font-bold">
+                          <span>التقدم الجماعي: {m.currentProgress} / {m.targetProgress}</span>
+                          <span>{(m.contributors || []).length} مساهم</span>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 flex items-center justify-between">
+                        {m.rewardVipLabel && (
+                          <span className="text-[10px] text-indigo-700 dark:text-indigo-300 font-bold bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-lg">
+                            🎁 {m.rewardVipLabel}
+                          </span>
+                        )}
+                        {isCompleted && !isClaimed ? (
+                          <button
+                            type="button"
+                            disabled={isClaiming}
+                            onClick={() => handleClaimShared(m)}
+                            className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-black shadow-xs transition cursor-pointer"
+                          >
+                            {isClaiming ? 'جاري الاستلام...' : 'استلام الآن 🎉'}
+                          </button>
+                        ) : isClaimed ? (
+                          <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400 font-black flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> تم الاستلام
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 font-bold">مستمرة</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
+        )}
       </div>
 
       {/* Forum Likes List Modal */}

@@ -7,12 +7,14 @@ import { ARABIC_100_SONGS } from '../data/arabicSongsData';
 interface FloatingMiniRadioBarProps {
   isInsideRoom: boolean;
   isRadioModalOpen: boolean;
+  isLudoOpen?: boolean;
   onOpenRadioModal: () => void;
 }
 
 export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.memo(({
   isInsideRoom,
   isRadioModalOpen,
+  isLudoOpen = false,
   onOpenRadioModal,
 }) => {
   const [radioSnap, setRadioSnap] = useState<RadioPlayerSnapshot>(() => globalRadioPlayer.getSnapshot());
@@ -56,7 +58,7 @@ export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.m
     };
   }, []);
 
-  if (dismissed || isRadioModalOpen || (!hasDelayElapsed && !radioSnap.isPlaying)) {
+  if (dismissed || isRadioModalOpen || isLudoOpen || (!hasDelayElapsed && !radioSnap.isPlaying)) {
     return null;
   }
 
@@ -99,8 +101,9 @@ export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.m
     <div
       dir="rtl"
       lang="ar"
+      data-preserve-light="true"
       style={{ bottom: computedBottomExpr }}
-      className="radio-gentle-bob fixed z-[49] left-2 right-2 sm:left-4 sm:right-auto sm:w-[440px] max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-2xl px-2.5 py-2 shadow-lg flex flex-col gap-1.5 text-right transition-colors"
+      className="radio-banner-vivid-bounce fixed z-[49] left-2 right-2 sm:left-4 sm:right-auto sm:w-[440px] max-w-full border border-white/40 rounded-2xl px-2.5 py-2 shadow-xl flex flex-col gap-1.5 text-right text-white"
     >
       {/* Top Line: Full Unclipped Title + Close X */}
       <div className="flex items-start justify-between gap-2 min-w-0">
@@ -110,17 +113,17 @@ export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.m
           className="flex-1 min-w-0 text-right cursor-pointer"
           title="فتح مشغل الراديو والمكتبة الموسيقية"
         >
-          <p className="text-[11.5px] sm:text-xs font-black text-slate-900 dark:text-white leading-snug break-words flex items-center gap-1.5">
-            <Radio className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <p className="text-[11.5px] sm:text-xs font-black text-white drop-shadow-xs leading-snug break-words flex items-center gap-1.5">
+            <Radio className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>راديو شات مصر - قرآن كريم | أغاني</span>
           </p>
           <p
-            className={`text-[10.5px] font-semibold leading-snug truncate ${
+            className={`text-[10.5px] font-bold leading-snug truncate ${
               radioSnap.errorMessage
-                ? 'text-rose-600 dark:text-rose-400'
+                ? 'text-amber-200'
                 : radioSnap.isPlaying
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : 'text-slate-500 dark:text-slate-300'
+                ? 'text-emerald-200'
+                : 'text-white/90'
             }`}
           >
             {playingIndicatorText}
@@ -133,7 +136,7 @@ export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.m
             globalRadioPlayer.pause();
             setDismissed(true);
           }}
-          className="w-7 h-7 rounded-lg bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0 cursor-pointer"
+          className="w-7 h-7 rounded-lg bg-black/25 hover:bg-black/40 text-white border border-white/30 flex items-center justify-center shrink-0 cursor-pointer"
           title="إغلاق شريط الراديو"
           aria-label="إغلاق شريط الراديو"
         >

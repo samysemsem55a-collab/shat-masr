@@ -2309,14 +2309,43 @@ export function subscribeToFriendRequests(
     return () => {};
   }
   const localKey = `friend_requests_${userId}`;
+  const resolvedLocalKey = `resolved_friend_reqs_${userId}`;
   const toIdMap = new Map<string, FriendRequest>();
+  const receiverIdMap = new Map<string, FriendRequest>();
   const socketMap = new Map<string, FriendRequest>();
   const localSeedMap = new Map<string, FriendRequest>();
+  const firestoreFriendsSet = new Set<string>();
   const resolvedIds = new Set<string>();
+  const resolvedSenderIds = new Set<string>();
   let hasServerSnapshot = false;
 
+  const loadResolvedCache = () => {
+    try {
+      const raw = localStorage.getItem(resolvedLocalKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.ids)) parsed.ids.forEach((id: string) => id && resolvedIds.add(id));
+      if (Array.isArray(parsed?.senderIds)) parsed.senderIds.forEach((id: string) => id && resolvedSenderIds.add(id));
+    } catch {}
+  };
+
+  const persistResolvedCache = () => {
+    try {
+      localStorage.setItem(
+        resolvedLocalKey,
+        JSON.stringify({
+          ids: Array.from(resolvedIds).slice(-250),
+          senderIds: Array.from(resolvedSenderIds).slice(-250),
+        })
+      );
+    } catch {}
+  };
+
+  loadResolvedCache();
+
   const emit = () => {
-    const acceptedFriendIds = new Set<string>();
+    loadResolvedCache();
+    const acceptedFriendIds = new Set<string>(firestoreFriendsSet);
     try {
       const friendsRaw = localStorage.getItem(`user_friends_${userId}`);
       if (friendsRaw) {
@@ -2330,13 +2359,20 @@ export function subscribeToFriendRequests(
 
     const combinedById = new Map<string, FriendRequest>();
     const sources = hasServerSnapshot
-      ? [socketMap, toIdMap]
-      : [localSeedMap, socketMap, toIdMap];
+      ? [socketMap, receiverIdMap, toIdMap]
+      : [localSeedMap, socketMap, receiverIdMap, toIdMap];
     sources.forEach((source) => {
       source.forEach((req, id) => {
         if (resolvedIds.has(id)) return;
         const sId = req?.fromId || req?.senderId;
-        if (req && req.status === 'pending' && sId && sId !== userId && !acceptedFriendIds.has(sId)) {
+        if (
+          req &&
+          req.status === 'pending' &&
+          sId &&
+          sId !== userId &&
+          !acceptedFriendIds.has(sId) &&
+          !resolvedSenderIds.has(sId)
+        ) {
           combinedById.set(id, req);
         }
       });
@@ -2369,50 +2405,82 @@ export function subscribeToFriendRequests(
   } catch {}
   emit();
 
-  // Single unified Firestore listener on `friendRequests` where `toId == userId`
+  // Firestore listeners on `friendRequests` (`toId` + `receiverId`) + accepted friends subcollection
   let unsubToId: (() => void) | null = null;
+  let unsubReceiverId: (() => void) | null = null;
+  let unsubFriendsCheck: (() => void) | null = null;
+
+  const handleReqSnapshot = (
+    snap: any,
+    targetMap: Map<string, FriendRequest>
+  ) => {
+    hasServerSnapshot = true;
+    targetMap.clear();
+    snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+      const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+      const sId = String(data.fromId || data.senderId || '');
+      const rId = String(data.toId || data.receiverId || userId);
+      if (!sId || sId === userId) return;
+      if (data.status === 'pending') {
+        // Never resurrect a locally resolved request whose doc might still lag behind
+        if (resolvedIds.has(docSnap.id) || resolvedSenderIds.has(sId)) return;
+        trackPendingRequestId(sId, rId, docSnap.id);
+        const createdMs = resolveTimestampMs(data.createdAt ?? data.timestamp) ?? Date.now();
+        const sName = data.fromName || data.senderName || 'عضو شات مصر';
+        const sAvatar = data.fromAvatar || data.senderAvatar || '';
+        targetMap.set(docSnap.id, {
+          id: docSnap.id,
+          fromId: sId,
+          fromName: sName,
+          fromAvatar: sAvatar,
+          toId: rId,
+          senderId: sId,
+          senderName: sName,
+          senderAvatar: sAvatar,
+          receiverId: rId,
+          status: 'pending',
+          createdAt: createdMs
+        });
+      } else {
+        resolvedIds.add(docSnap.id);
+        persistResolvedCache();
+        socketMap.delete(docSnap.id);
+        localSeedMap.delete(docSnap.id);
+        toIdMap.delete(docSnap.id);
+        receiverIdMap.delete(docSnap.id);
+      }
+    });
+    emit();
+  };
 
   if (db) {
     try {
       unsubToId = onSnapshot(
         query(collection(db, 'friendRequests'), where('toId', '==', userId)),
+        (snap) => handleReqSnapshot(snap, toIdMap),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+      );
+    } catch {}
+    try {
+      unsubReceiverId = onSnapshot(
+        query(collection(db, 'friendRequests'), where('receiverId', '==', userId)),
+        (snap) => handleReqSnapshot(snap, receiverIdMap),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+      );
+    } catch {}
+    try {
+      unsubFriendsCheck = onSnapshot(
+        collection(db, 'users', userId, 'friends'),
         (snap) => {
-          hasServerSnapshot = true;
-          toIdMap.clear();
-          snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
-            const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-            const sId = String(data.fromId || data.senderId || '');
-            const rId = String(data.toId || data.receiverId || userId);
-            if (!sId || sId === userId) return;
-            if (data.status === 'pending') {
-              resolvedIds.delete(docSnap.id);
-              trackPendingRequestId(sId, rId, docSnap.id);
-              const createdMs = resolveTimestampMs(data.createdAt ?? data.timestamp) ?? Date.now();
-              const sName = data.fromName || data.senderName || 'عضو شات مصر';
-              const sAvatar = data.fromAvatar || data.senderAvatar || '';
-              toIdMap.set(docSnap.id, {
-                id: docSnap.id,
-                fromId: sId,
-                fromName: sName,
-                fromAvatar: sAvatar,
-                toId: rId,
-                senderId: sId,
-                senderName: sName,
-                senderAvatar: sAvatar,
-                receiverId: rId,
-                status: 'pending',
-                createdAt: createdMs
-              });
-            } else {
-              resolvedIds.add(docSnap.id);
-              socketMap.delete(docSnap.id);
-              localSeedMap.delete(docSnap.id);
-              toIdMap.delete(docSnap.id);
-            }
+          firestoreFriendsSet.clear();
+          snap.docs.forEach((d) => {
+            firestoreFriendsSet.add(d.id);
+            const data = d.data() || {};
+            if (data.friendId) firestoreFriendsSet.add(String(data.friendId));
           });
           emit();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
+        (err) => handleFirestoreError(err, OperationType.LIST, `users/${userId}/friends`)
       );
     } catch {}
   }
@@ -2422,7 +2490,7 @@ export function subscribeToFriendRequests(
     const targetId = req?.toId || req?.receiverId;
     const sId = req?.fromId || req?.senderId;
     if (req && targetId === userId && req.status === 'pending' && sId && sId !== userId) {
-      resolvedIds.delete(req.id);
+      if (resolvedIds.has(req.id) || resolvedSenderIds.has(sId)) return;
       trackPendingRequestId(sId, targetId, req.id);
       socketMap.set(req.id, {
         ...req,
@@ -2439,7 +2507,10 @@ export function subscribeToFriendRequests(
     const req = e.data?.request;
     const targetId = req?.toId || req?.receiverId;
     if (e.data?.type === 'NEW_FRIEND_REQUEST' && targetId === userId && req?.status === 'pending') {
+      const sId = req?.fromId || req?.senderId;
+      if (sId) resolvedSenderIds.delete(sId);
       resolvedIds.delete(req.id);
+      persistResolvedCache();
       socketMap.set(req.id, req);
       emit();
     } else if (e.data?.type === 'FRIEND_REQUEST_RESOLVED') {
@@ -2448,11 +2519,13 @@ export function subscribeToFriendRequests(
       if (reqId) {
         resolvedIds.add(reqId);
         toIdMap.delete(reqId);
+        receiverIdMap.delete(reqId);
         socketMap.delete(reqId);
         localSeedMap.delete(reqId);
       }
       if (resolvedSenderId) {
-        [toIdMap, socketMap, localSeedMap].forEach((m) => {
+        resolvedSenderIds.add(resolvedSenderId);
+        [toIdMap, receiverIdMap, socketMap, localSeedMap].forEach((m) => {
           Array.from(m.entries()).forEach(([key, val]) => {
             if (val.fromId === resolvedSenderId || val.senderId === resolvedSenderId) {
               resolvedIds.add(key);
@@ -2461,6 +2534,7 @@ export function subscribeToFriendRequests(
           });
         });
       }
+      persistResolvedCache();
       emit();
     }
   };
@@ -2468,6 +2542,8 @@ export function subscribeToFriendRequests(
 
   return () => {
     if (unsubToId) unsubToId();
+    if (unsubReceiverId) unsubReceiverId();
+    if (unsubFriendsCheck) unsubFriendsCheck();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleMsg);
   };
@@ -2518,7 +2594,7 @@ export async function acceptFriendRequestInDB(
     addedAt: now
   };
 
-  // 1. Local cache update for zero-lag UI
+  // 1. Local cache update for zero-lag & reload-safe UI
   try {
     const localKey = `user_friends_${currentUserId}`;
     const raw = localStorage.getItem(localKey);
@@ -2536,11 +2612,41 @@ export async function acceptFriendRequestInDB(
       );
       localStorage.setItem(reqKey, JSON.stringify(filteredReqs));
     }
+
+    const resKey = `resolved_friend_reqs_${currentUserId}`;
+    const resRaw = localStorage.getItem(resKey);
+    const resParsed = resRaw ? JSON.parse(resRaw) : { ids: [], senderIds: [] };
+    const nextIds = new Set<string>(Array.isArray(resParsed.ids) ? resParsed.ids : []);
+    const nextSenders = new Set<string>(Array.isArray(resParsed.senderIds) ? resParsed.senderIds : []);
+    if (requestId) nextIds.add(requestId);
+    nextIds.add(`freq_${friendId}_${currentUserId}`);
+    if (friendId) nextSenders.add(friendId);
+    localStorage.setItem(
+      resKey,
+      JSON.stringify({
+        ids: Array.from(nextIds).slice(-250),
+        senderIds: Array.from(nextSenders).slice(-250),
+      })
+    );
   } catch {}
 
-  // 2. Atomic Firestore writeBatch
+  // 2. Atomic Firestore writeBatch + resolve any legacy duplicate request docs
   if (db) {
     try {
+      const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
+      if (requestId) candidateReqIds.add(requestId);
+      const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
+      if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
+
+      try {
+        const [byTo, byReceiver] = await Promise.all([
+          getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
+          getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', friendId))),
+        ]);
+        byTo.docs.forEach((d) => candidateReqIds.add(d.id));
+        byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
+      } catch {}
+
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'users', currentUserId, 'friends', friendId),
@@ -2552,11 +2658,6 @@ export async function acceptFriendRequestInDB(
         { ...peerFriendRecord, timestamp: serverTimestamp() },
         { merge: true }
       );
-
-      const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
-      if (requestId) candidateReqIds.add(requestId);
-      const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
-      if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
 
       candidateReqIds.forEach((id) => {
         batch.set(
@@ -2608,19 +2709,45 @@ export async function declineFriendRequestInDB(
       );
       localStorage.setItem(key, JSON.stringify(filtered));
     }
+
+    const resKey = `resolved_friend_reqs_${currentUserId}`;
+    const resRaw = localStorage.getItem(resKey);
+    const resParsed = resRaw ? JSON.parse(resRaw) : { ids: [], senderIds: [] };
+    const nextIds = new Set<string>(Array.isArray(resParsed.ids) ? resParsed.ids : []);
+    const nextSenders = new Set<string>(Array.isArray(resParsed.senderIds) ? resParsed.senderIds : []);
+    if (requestId) nextIds.add(requestId);
+    if (senderId) {
+      nextIds.add(`freq_${senderId}_${currentUserId}`);
+      nextSenders.add(senderId);
+    }
+    localStorage.setItem(
+      resKey,
+      JSON.stringify({
+        ids: Array.from(nextIds).slice(-250),
+        senderIds: Array.from(nextSenders).slice(-250),
+      })
+    );
   } catch {}
 
   if (db) {
     try {
-      const batch = writeBatch(db);
       const candidateReqIds = new Set<string>();
       if (requestId) candidateReqIds.add(requestId);
       if (senderId) {
         candidateReqIds.add(`freq_${senderId}_${currentUserId}`);
         const trackedIds = activePendingReqIdsByPair.get(`${senderId}_${currentUserId}`);
         if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
+        try {
+          const [byTo, byReceiver] = await Promise.all([
+            getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', senderId))),
+            getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', senderId))),
+          ]);
+          byTo.docs.forEach((d) => candidateReqIds.add(d.id));
+          byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
+        } catch {}
       }
 
+      const batch = writeBatch(db);
       candidateReqIds.forEach((id) => {
         batch.set(
           doc(db!, 'friendRequests', id),
@@ -5371,6 +5498,16 @@ export async function toggleStoryLike(
   let currentlyLiked = Boolean(wasLikedHint);
   let resolvedOwnerId = storyOwnerId || '';
 
+  const likerSummary: ForumLikeUserSummary = {
+    id: user.id,
+    name: user.name || 'عضو شات مصر',
+    avatar: user.avatar || '',
+    countryFlag: user.countryFlag || '🇪🇬',
+    role: user.role || 'member',
+    vipBadge: user.vipBadge || '',
+    gender: user.gender || 'male',
+  };
+
   try {
     const raw = localStorage.getItem(LOCAL_STORIES_KEY);
     if (raw) {
@@ -5379,14 +5516,17 @@ export async function toggleStoryLike(
         if (s.id !== storyId) return s;
         if (!resolvedOwnerId && s.userId) resolvedOwnerId = s.userId;
         const likedSet = new Set(s.likedBy || []);
+        const nextLikedUsers = { ...(s.likedUsers || {}) };
         currentlyLiked = likedSet.has(user.id);
         if (currentlyLiked) {
           likedSet.delete(user.id);
+          delete nextLikedUsers[user.id];
         } else {
           likedSet.add(user.id);
+          nextLikedUsers[user.id] = likerSummary;
         }
         const likedBy = Array.from(likedSet);
-        return { ...s, likedBy, likesCount: likedBy.length };
+        return { ...s, likedBy, likedUsers: nextLikedUsers, likesCount: likedBy.length };
       });
       localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(updated));
       liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
@@ -5409,8 +5549,15 @@ export async function toggleStoryLike(
         const nextLiked = hasLiked
           ? prevLiked.filter((id) => id !== user.id)
           : [...prevLiked, user.id];
+        const prevLikedUsers = (data.likedUsers && typeof data.likedUsers === 'object' ? { ...data.likedUsers } : {}) as Record<string, any>;
+        if (hasLiked) {
+          delete prevLikedUsers[user.id];
+        } else {
+          prevLikedUsers[user.id] = likerSummary;
+        }
         tx.update(storyRef, {
           likedBy: nextLiked,
+          likedUsers: prevLikedUsers,
           likesCount: nextLiked.length
         });
       });
@@ -8165,21 +8312,130 @@ export async function propagateUserIdentityAcrossApp(user: User): Promise<void> 
   await syncUserProfileToFirebase(user);
   realtimeSocket.updateProfile(user);
 
+  // Sync local caches immediately so forum & stories reflect new name without reload
+  try {
+    const rawForum = localStorage.getItem(LOCAL_FORUM_KEY);
+    if (rawForum) {
+      const posts: ForumPost[] = JSON.parse(rawForum);
+      let changed = false;
+      const updated = posts.map((p) => {
+        const nextLikedUsers = p.likedUsers && p.likedUsers[user.id]
+          ? { ...p.likedUsers, [user.id]: { ...p.likedUsers[user.id], name: user.name, avatar: user.avatar || '' } }
+          : p.likedUsers;
+        if (p.authorId === user.id || nextLikedUsers !== p.likedUsers) {
+          changed = true;
+          return p.authorId === user.id
+            ? {
+                ...p,
+                authorName: user.name,
+                authorAvatar: user.avatar || '',
+                authorVipBadge: user.vipBadge || '',
+                authorRole: user.role || 'member',
+                likedUsers: nextLikedUsers,
+              }
+            : { ...p, likedUsers: nextLikedUsers };
+        }
+        return p;
+      });
+      if (changed) {
+        localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(updated));
+        liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
+      }
+    }
+  } catch {}
+
+  try {
+    const rawStories = localStorage.getItem(LOCAL_STORIES_KEY);
+    if (rawStories) {
+      const stories: StoryItem[] = JSON.parse(rawStories);
+      let changed = false;
+      const updated = stories.map((s) => {
+        if (s.userId === user.id) {
+          changed = true;
+          return {
+            ...s,
+            userName: user.name,
+            userAvatar: user.avatar || '',
+            userRole: user.role || 'member',
+          };
+        }
+        return s;
+      });
+      if (changed) {
+        localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(updated));
+        liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
+      }
+    }
+  } catch {}
+
   if (db) {
-    try {
-      const q = query(collection(db, 'forum_posts'), where('authorId', '==', user.id), limit(25));
-      const snap = await getDocs(q);
-      await Promise.all(
-        snap.docs.map((d) =>
-          updateDoc(d.ref, {
-            authorName: user.name,
-            authorAvatar: user.avatar || '',
-            authorVipBadge: user.vipBadge || '',
-            authorRole: user.role || 'member'
-          }).catch(() => {})
-        )
-      );
-    } catch {}
+    await Promise.allSettled([
+      // 1. Update user's forum posts + recent comments authored by user
+      (async () => {
+        try {
+          const q = query(collection(db!, 'forum_posts'), where('authorId', '==', user.id), limit(30));
+          const snap = await getDocs(q);
+          await Promise.allSettled(
+            snap.docs.map((d) =>
+              updateDoc(d.ref, {
+                authorName: user.name,
+                authorAvatar: user.avatar || '',
+                authorVipBadge: user.vipBadge || '',
+                authorRole: user.role || 'member'
+              })
+            )
+          );
+        } catch {}
+      })(),
+      // 2. Update user's active stories
+      (async () => {
+        try {
+          const sq = query(collection(db!, 'stories'), where('userId', '==', user.id), limit(20));
+          const sSnap = await getDocs(sq);
+          await Promise.allSettled(
+            sSnap.docs.map((d) =>
+              updateDoc(d.ref, {
+                userName: user.name,
+                userAvatar: user.avatar || '',
+                userRole: user.role || 'member'
+              })
+            )
+          );
+        } catch {}
+      })(),
+      // 3. Update active speaker seats / ownership display in rooms
+      (async () => {
+        try {
+          const rSnap = await getDocs(query(collection(db!, 'rooms'), limit(30)));
+          await Promise.allSettled(
+            rSnap.docs.map(async (rDoc) => {
+              const rData = rDoc.data() as any;
+              let needsUpdate = false;
+              const patch: Record<string, any> = {};
+              if (Array.isArray(rData.speakers)) {
+                const updatedSpeakers = rData.speakers.map((sp: any) => {
+                  if (sp && sp.userId === user.id) {
+                    needsUpdate = true;
+                    return {
+                      ...sp,
+                      userName: user.name,
+                      userAvatar: user.avatar || '',
+                      vipBadge: user.vipBadge || '',
+                      role: user.role || 'member'
+                    };
+                  }
+                  return sp;
+                });
+                if (needsUpdate) patch.speakers = updatedSpeakers;
+              }
+              if (needsUpdate) {
+                await updateDoc(rDoc.ref, patch);
+              }
+            })
+          );
+        } catch {}
+      })(),
+    ]);
   }
 }
 

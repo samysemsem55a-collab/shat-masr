@@ -2921,7 +2921,10 @@ export default function App() {
     setIsAdminOpen(true);
   }, [ownerPendingSummary.pendingPaymentsCount, ownerPendingSummary.pendingReportsCount]);
   const openRadio = useCallback(() => setIsRadioModalOpen(true), []);
-  const openMissions = useCallback(() => setIsDailyMissionsOpen(true), []);
+  const openMissions = useCallback(() => {
+    if (isUserAdminOrOwner(currentUserRef.current)) return;
+    setIsDailyMissionsOpen(true);
+  }, []);
   const handleSendGiftToUser = useCallback((user: User) => {
     setSelectedProfileUser(null);
     setGiftRecipientUser(user);
@@ -3807,7 +3810,7 @@ export default function App() {
               onlineUsersList={trulyOnlineUsers}
             />
           ) : isLudoFullWindowOpen ? (
-            <div className="h-full w-full overflow-y-auto overflow-x-hidden overscroll-contain bg-slate-50/90 dark:bg-slate-950/95">
+            <div className="h-full w-full overflow-hidden flex flex-col bg-[#061b48]">
               <LudoGamePanel
                 fullWindow
                 onCloseWindow={() => setIsLudoFullWindowOpen(false)}
@@ -3819,6 +3822,8 @@ export default function App() {
                 onConsumeExternalLudoMatchRef={() => setAcceptedLudoMatchRef(null)}
                 externalQuickInviteUser={quickLudoInviteUser}
                 onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
+                onOpenPrivateMessages={openMessagesDrawer}
+                unreadPrivateCount={totalUnreadMessagesCount}
               />
             </div>
           ) : (
@@ -4112,6 +4117,7 @@ export default function App() {
       <FloatingMiniRadioBar
         isInsideRoom={Boolean(activeRoom)}
         isRadioModalOpen={isRadioModalOpen}
+        isLudoOpen={isLudoFullWindowOpen}
         onOpenRadioModal={openRadio}
       />
 
@@ -4135,14 +4141,16 @@ export default function App() {
         />
       )}
 
-      {/* Daily Missions Modal */}
-      <DailyMissionsModal
-        isOpen={isDailyMissionsOpen}
-        onClose={() => setIsDailyMissionsOpen(false)}
-        missions={dailyMissions}
-        onClaimReward={handleClaimMissionReward}
-        currentUser={currentUser}
-      />
+      {/* Daily Missions Modal (Hidden for Strict Site Owner) */}
+      {!isUserAdminOrOwner(currentUser) && (
+        <DailyMissionsModal
+          isOpen={isDailyMissionsOpen}
+          onClose={() => setIsDailyMissionsOpen(false)}
+          missions={dailyMissions}
+          onClaimReward={handleClaimMissionReward}
+          currentUser={currentUser}
+        />
+      )}
 
       {/* Private Room Locked Prompt Modal (Requirement 7) */}
       <PrivateRoomPromptModal

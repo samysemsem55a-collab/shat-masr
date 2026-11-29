@@ -12,7 +12,12 @@ import {
   Sparkles,
   LogOut,
   Smile,
-  ArrowRight
+  ArrowRight,
+  Mic,
+  MicOff,
+  MessageCircle,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../types/chat';
@@ -25,7 +30,8 @@ import {
   sendLudoInvite,
   sendLudoReaction,
   subscribeToLudoMatch,
-  updateLudoMatch
+  updateLudoMatch,
+  syncUserProfileToFirebase
 } from '../services/firebase';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -49,6 +55,8 @@ interface LudoGamePanelProps {
   onConsumeExternalQuickInviteUser?: () => void;
   fullWindow?: boolean;
   onCloseWindow?: () => void;
+  onOpenPrivateMessages?: () => void;
+  unreadPrivateCount?: number;
 }
 
 // 52 clockwise main track coordinates [row, col] on a 15x15 Ludo board (0-indexed)
@@ -186,42 +194,66 @@ const LudoTeardropPin: React.FC<{
       <defs>
         <linearGradient id={shellGradId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="55%" stopColor="#e2e8f0" />
+          <stop offset="48%" stopColor="#f1f5f9" />
           <stop offset="100%" stopColor="#94a3b8" />
         </linearGradient>
-        <radialGradient id={coreGradId} cx="35%" cy="30%" r="70%">
+        <radialGradient id={coreGradId} cx="32%" cy="28%" r="72%">
           <stop offset="0%" stopColor={meta.pinInnerLight} />
-          <stop offset="70%" stopColor={meta.pinInnerDark} />
+          <stop offset="65%" stopColor={meta.pinInnerDark} />
           <stop offset="100%" stopColor={meta.pinOuter} />
         </radialGradient>
       </defs>
+      {/* Active golden pulse ring when playable */}
+      {highlighted && (
+        <ellipse
+          cx="18"
+          cy="43"
+          rx="13.5"
+          ry="4.2"
+          fill="none"
+          stroke="#fde047"
+          strokeWidth="2.2"
+          className="animate-ping"
+          style={{ transformOrigin: '18px 43px' }}
+        />
+      )}
       {/* Ground drop shadow beneath pin tip */}
-      <ellipse cx="18" cy="43.5" rx="8.5" ry="2.6" fill="rgba(0,0,0,0.42)" />
+      <ellipse cx="18" cy="43.5" rx="9" ry="2.8" fill="rgba(0,0,0,0.48)" />
       {/* 3D Metallic White/Silver Teardrop Pin Body */}
       <path
         d="M18 2C9.7 2 3 8.7 3 17c0 10.2 12.2 21.8 14.3 23.7a1 1 0 0 0 1.4 0C20.8 38.8 33 27.2 33 17 33 8.7 26.3 2 18 2z"
         fill={`url(#${shellGradId})`}
-        stroke={highlighted ? '#fef08a' : '#1e293b'}
-        strokeWidth={highlighted ? '2.3' : '1.6'}
+        stroke={highlighted ? '#fef08a' : '#0f172a'}
+        strokeWidth={highlighted ? '2.4' : '1.6'}
+      />
+      {/* Subtle rim bevel inside shell */}
+      <circle
+        cx="18"
+        cy="17"
+        r="11.2"
+        fill="none"
+        stroke="rgba(255,255,255,0.85)"
+        strokeWidth="0.9"
       />
       {/* Colored 3D Inner Sphere */}
       <circle
         cx="18"
         cy="17"
-        r="9.2"
+        r="9.4"
         fill={`url(#${coreGradId})`}
         stroke="#ffffff"
-        strokeWidth="1.2"
+        strokeWidth="1.3"
       />
-      {/* Specular Gloss Highlight */}
+      {/* Specular Gloss Highlights */}
       <ellipse
-        cx="14.8"
-        cy="13.8"
-        rx="2.9"
-        ry="1.9"
-        transform="rotate(-24 14.8 13.8)"
-        fill="rgba(255,255,255,0.78)"
+        cx="14.5"
+        cy="13.5"
+        rx="3.1"
+        ry="2"
+        transform="rotate(-26 14.5 13.5)"
+        fill="rgba(255,255,255,0.85)"
       />
+      <circle cx="21.5" cy="20.5" r="1.2" fill="rgba(255,255,255,0.4)" />
     </svg>
   );
 };
@@ -346,18 +378,22 @@ const DICE_FACE_ROTATION: Record<number, string> = {
 
 const Dice3D: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling }) => {
   const faces: Array<{ num: number; transform: string }> = [
-    { num: 1, transform: 'rotateY(0deg) translateZ(24px)' },
-    { num: 2, transform: 'rotateY(90deg) translateZ(24px)' },
-    { num: 3, transform: 'rotateX(90deg) translateZ(24px)' },
-    { num: 4, transform: 'rotateX(-90deg) translateZ(24px)' },
-    { num: 5, transform: 'rotateY(-90deg) translateZ(24px)' },
-    { num: 6, transform: 'rotateY(180deg) translateZ(24px)' },
+    { num: 1, transform: 'rotateY(0deg) translateZ(20px)' },
+    { num: 2, transform: 'rotateY(90deg) translateZ(20px)' },
+    { num: 3, transform: 'rotateX(90deg) translateZ(20px)' },
+    { num: 4, transform: 'rotateX(-90deg) translateZ(20px)' },
+    { num: 5, transform: 'rotateY(-90deg) translateZ(20px)' },
+    { num: 6, transform: 'rotateY(180deg) translateZ(20px)' },
   ];
 
   return (
-    <div className="ludo-dice-scene w-12 h-12 flex items-center justify-center shrink-0">
+    <div className="ludo-dice-scene relative z-20 w-14 h-14 p-2 flex items-center justify-center shrink-0 overflow-visible rounded-2xl bg-[#051a45]/90 border border-amber-300/45 shadow-inner">
       <div
-        className={`ludo-dice-cube relative w-12 h-12 ${rolling ? 'rolling' : ''}`}
+        className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 w-8 h-2 rounded-full bg-black/55 blur-[2px]"
+        aria-hidden="true"
+      />
+      <div
+        className={`ludo-dice-cube relative w-10 h-10 ${rolling ? 'rolling' : ''}`}
         style={!rolling ? { transform: DICE_FACE_ROTATION[value] || DICE_FACE_ROTATION[6] } : undefined}
       >
         {faces.map((f) => {
@@ -366,13 +402,13 @@ const Dice3D: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling 
             <div
               key={f.num}
               style={{ transform: f.transform }}
-              className="ludo-dice-face absolute inset-0 rounded-xl bg-gradient-to-br from-white via-slate-50 to-slate-200 border-2 border-amber-400/90 shadow-[inset_0_2px_4px_rgba(255,255,255,0.9),0_2px_6px_rgba(0,0,0,0.2)] p-1.5 grid grid-cols-3 grid-rows-3 gap-0.5"
+              className="ludo-dice-face absolute inset-0 rounded-[9px] bg-gradient-to-br from-white via-[#f8fafc] to-[#dce3ee] border-[1.5px] border-amber-400/95 shadow-[inset_0_2px_4px_rgba(255,255,255,0.95),inset_0_-2px_4px_rgba(100,116,139,0.22)] p-1.5 grid grid-cols-3 grid-rows-3 gap-0.5"
             >
               {Array.from({ length: 9 }).map((_, idx) => (
                 <div key={idx} className="flex items-center justify-center">
                   {dots.includes(idx) && (
                     <span
-                      className={`w-2 h-2 rounded-full shadow-inner ${
+                      className={`w-[7px] h-[7px] rounded-full shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.45)] ${
                         f.num === 6 || f.num === 1
                           ? 'bg-gradient-to-b from-rose-500 to-red-700'
                           : 'bg-gradient-to-b from-slate-700 to-slate-950'
@@ -400,6 +436,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   onConsumeExternalQuickInviteUser,
   fullWindow = false,
   onCloseWindow,
+  onOpenPrivateMessages,
+  unreadPrivateCount = 0,
 }) => {
   const isStrictOwner = isUserAdminOrOwner(currentUser);
   const [playerCount, setPlayerCount] = useState<2 | 3 | 4>(2);
@@ -413,6 +451,52 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [invitedTargetIds, setInvitedTargetIds] = useState<Set<string>>(new Set());
   const [visibleReaction, setVisibleReaction] = useState<LudoReaction | null>(null);
   const [showInvitePicker, setShowInvitePicker] = useState(false);
+  const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
+  const [isLudoMicOn, setIsLudoMicOn] = useState(false);
+  const [boardBurst, setBoardBurst] = useState<{
+    id: number;
+    row: number;
+    col: number;
+    label: string;
+    tone: 'star' | 'home' | 'capture';
+  } | null>(null);
+
+  const isLudoSoundMutedRef = useRef(false);
+  useEffect(() => {
+    isLudoSoundMutedRef.current = isLudoSoundMuted;
+  }, [isLudoSoundMuted]);
+
+  const ludoMicStreamRef = useRef<MediaStream | null>(null);
+  const stopLudoMic = () => {
+    if (ludoMicStreamRef.current) {
+      ludoMicStreamRef.current.getTracks().forEach((tr) => {
+        try { tr.stop(); } catch {}
+      });
+      ludoMicStreamRef.current = null;
+    }
+    setIsLudoMicOn(false);
+  };
+
+  const toggleLudoMic = async () => {
+    if (isLudoMicOn) {
+      stopLudoMic();
+      toast.info('تم إغلاق المايك في اللودو');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      toast.warning('المتصفح الحالي لا يدعم تشغيل الميكروفون');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      ludoMicStreamRef.current = stream;
+      setIsLudoMicOn(true);
+      toast.success('تم تشغيل المايك داخل اللودو 🎙️');
+    } catch {
+      setIsLudoMicOn(false);
+      toast.warning('تعذر الوصول للميكروفون — تأكد من منح الإذن من المتصفح');
+    }
+  };
 
   const coinsRef = useRef(currentUser.coins || 0);
   useEffect(() => {
@@ -420,6 +504,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   }, [currentUser.coins]);
 
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const boardBurstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastReactionIdRef = useRef<string>('');
   const settledMatchIdRef = useRef<string>('');
   const botTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -427,6 +512,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const stepTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const prevCommittedTokensRef = useRef<Record<LudoColor, number[]> | null>(null);
   const localSteppingKeyRef = useRef<string | null>(null);
+
+  const triggerBoardBurst = (row: number, col: number, label: string, tone: 'star' | 'home' | 'capture') => {
+    const id = Date.now() + Math.random();
+    setBoardBurst({ id, row, col, label, tone });
+    if (boardBurstTimerRef.current) clearTimeout(boardBurstTimerRef.current);
+    boardBurstTimerRef.current = setTimeout(() => {
+      setBoardBurst((curr) => (curr?.id === id ? null : curr));
+    }, 1150);
+  };
 
   const clearStepTimers = () => {
     stepTimersRef.current.forEach((t) => clearTimeout(t));
@@ -436,9 +530,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   useEffect(() => {
     return () => {
       if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+      if (boardBurstTimerRef.current) clearTimeout(boardBurstTimerRef.current);
       if (botTimerRef.current) clearTimeout(botTimerRef.current);
       if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
       clearStepTimers();
+      if (ludoMicStreamRef.current) {
+        ludoMicStreamRef.current.getTracks().forEach((tr) => {
+          try { tr.stop(); } catch {}
+        });
+        ludoMicStreamRef.current = null;
+      }
     };
   }, []);
 
@@ -478,14 +579,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     }
 
     const totalSteps = toProg - fromProg;
-    const STEP_MS = 350;
+    const STEP_MS = 225;
     setIsStepping(true);
 
     for (let s = 1; s <= totalSteps; s++) {
       const targetStep = fromProg + s;
       const t = setTimeout(() => {
         setSteppingTokens({ [key]: targetStep });
-        sounds.playMessageSent();
+        if (!isLudoSoundMutedRef.current) {
+          sounds.playLudoStep(s);
+        }
       }, (s - 1) * STEP_MS);
       stepTimersRef.current.push(t);
     }
@@ -555,21 +658,50 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     startOnlineLobbyAndInvite(target, 2);
   }, [externalQuickInviteUser]);
 
-  // Settle winner coins & confetti once per finished match
+  // Settle winner +50 coins & full victory confetti strictly once per match (in-memory + persisted guard)
   useEffect(() => {
     if (!activeMatch || activeMatch.status !== 'finished' || !activeMatch.winnerColor) return;
     const settleKey = `${activeMatch.id}_${activeMatch.winnerColor}`;
     if (settledMatchIdRef.current === settleKey) return;
     settledMatchIdRef.current = settleKey;
 
+    const storageKey = `shat_masr_ludo_awarded_${currentUser.id}`;
+    let alreadyPersistedAward = false;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed: string[] = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed) && parsed.includes(settleKey)) {
+        alreadyPersistedAward = true;
+      } else {
+        const nextList = [...(Array.isArray(parsed) ? parsed : []), settleKey].slice(-60);
+        localStorage.setItem(storageKey, JSON.stringify(nextList));
+      }
+    } catch {}
+
     const winningSeat = activeMatch.seats.find((s) => s.color === activeMatch.winnerColor);
     const didCurrentUserWin = winningSeat?.userId === currentUser.id;
     if (didCurrentUserWin) {
-      sounds.playGiftFanfare();
-      confetti({ particleCount: 110, spread: 80, origin: { y: 0.6 } });
-      const prize = activeMatch.wager > 0 ? activeMatch.wager * activeMatch.seats.length : 40;
-      onUpdateCoins(coinsRef.current + prize);
-      toast.success(`🏆 مبروك! فزت بلعبة اللودو وحصلت على +${prize.toLocaleString()} كوينز 🎉`);
+      if (!isLudoSoundMutedRef.current) sounds.playGiftFanfare();
+      try {
+        confetti({ particleCount: 120, spread: 85, origin: { y: 0.58 } });
+        setTimeout(() => {
+          try {
+            confetti({ particleCount: 70, angle: 60, spread: 60, origin: { x: 0.1, y: 0.6 } });
+            confetti({ particleCount: 70, angle: 120, spread: 60, origin: { x: 0.9, y: 0.6 } });
+          } catch {}
+        }, 260);
+      } catch {}
+
+      if (!alreadyPersistedAward) {
+        const prize = activeMatch.wager > 0 ? activeMatch.wager * activeMatch.seats.length + 50 : 50;
+        const nextBalance = coinsRef.current + prize;
+        coinsRef.current = nextBalance;
+        onUpdateCoins(nextBalance);
+        syncUserProfileToFirebase({ ...currentUser, coins: nextBalance }).catch(() => {});
+        toast.success(`🏆 مبروك الفوز باللودو! تم إضافة +${prize.toLocaleString()} كوينز لرصيدك 🎉`);
+      } else {
+        toast.success('🏆 مبروك الفوز بمباراة اللودو!');
+      }
     } else {
       toast.info(`🏆 فاز ${winningSeat?.name || activeMatch.winnerName || 'اللاعب'} في لعبة اللودو!`);
     }
@@ -627,7 +759,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     setMatchMode('local');
     setOnlineHostRef(null);
     setActiveMatch(match);
-    sounds.playCoinsReward();
+    if (!isLudoSoundMutedRef.current) sounds.playCoinsReward();
   };
 
   const createOnlineLobby = async (count: 2 | 3 | 4): Promise<LudoMatchState | null> => {
@@ -762,7 +894,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (matchMode === 'online' && onlineHostRef) {
       await updateLudoMatch(onlineHostRef.hostId, onlineHostRef.matchId, patch);
     }
-    sounds.playCoinsReward();
+    if (!isLudoSoundMutedRef.current) sounds.playCoinsReward();
   };
 
   const persistMatchPatch = (nextState: LudoMatchState, patch: Partial<LudoMatchState>) => {
@@ -814,6 +946,12 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         [color]: myTokens,
       };
 
+      const targetCoords = getTokenBoardCoords(color, nextProg, tokenIdx);
+      const landedOnSafeStar =
+        nextProg >= 0 &&
+        nextProg <= 50 &&
+        SAFE_TRACK_INDICES.has(getGlobalTrackIndex(color, nextProg)!);
+
       let capturedOpponent = false;
       let captureText = '';
       if (nextProg >= 0 && nextProg <= 50) {
@@ -838,7 +976,38 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         }
       }
 
+      const reachedGoal = nextProg === 56;
       const didWin = myTokens.every((p) => p === 56);
+
+      if (reachedGoal) {
+        if (!isLudoSoundMutedRef.current) sounds.playLudoHomeEntry();
+        triggerBoardBurst(7, 7, '🎯 وصل للبيت!', 'home');
+        try {
+          confetti({
+            particleCount: didWin ? 60 : 34,
+            spread: 58,
+            origin: { y: 0.54 },
+            colors: ['#facc15', '#34d399', '#38bdf8', '#f43f5e'],
+          });
+        } catch {}
+      } else if (capturedOpponent) {
+        if (!isLudoSoundMutedRef.current) sounds.playLudoCapture();
+        triggerBoardBurst(targetCoords[0], targetCoords[1], '🔥 أكل حجر!', 'capture');
+      } else if (landedOnSafeStar) {
+        if (!isLudoSoundMutedRef.current) sounds.playLudoStarLand();
+        triggerBoardBurst(targetCoords[0], targetCoords[1], '⭐ خانة أمان!', 'star');
+        try {
+          confetti({
+            particleCount: 16,
+            spread: 42,
+            startVelocity: 18,
+            ticks: 45,
+            origin: { y: 0.55 },
+            colors: ['#fde047', '#fbbf24', '#ffffff'],
+          });
+        } catch {}
+      }
+
       if (didWin) {
         const patch: Partial<LudoMatchState> = {
           tokens: nextTokens,
@@ -853,7 +1022,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         return;
       }
 
-      const reachedGoal = nextProg === 56;
       const bonusTurn = dice === 6 || capturedOpponent || reachedGoal;
       const nextTurnIndex = bonusTurn
         ? matchSnapshot.turnIndex
@@ -864,13 +1032,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         ? `${captureText} (دور إضافي!)`
         : reachedGoal
         ? `🎯 وصل حجر ${seat.name} للبيت! (دور إضافي)`
+        : landedOnSafeStar
+        ? `⭐ وقف ${seat.name} في خانة النجمة الآمنة!`
         : bonusTurn
         ? `🎲 ${seat.name} حصل على 6 ويلعب مرة أخرى!`
         : `حرّك ${seat.name} خطواته • الدور الآن لـ ${nextSeat?.name}`;
-
-      if (capturedOpponent || reachedGoal) {
-        sounds.playCoinsReward();
-      }
 
       const patch: Partial<LudoMatchState> = {
         tokens: nextTokens,
@@ -890,7 +1056,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (!seat) return;
 
     setIsRolling(true);
-    sounds.playMessageSent();
+    if (!isLudoSoundMutedRef.current) sounds.playDiceRoll();
     setTimeout(() => {
       setIsRolling(false);
       const rolled = Math.floor(Math.random() * 6) + 1;
@@ -997,7 +1163,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       createdAt: Date.now(),
     };
     showFloatingReaction(reaction);
-    sounds.playMessageSent();
+    if (!isLudoSoundMutedRef.current) sounds.playMessageSent();
     if (matchMode === 'online' && onlineHostRef) {
       sendLudoReaction(onlineHostRef.hostId, onlineHostRef.matchId, reaction).catch(() => {});
     }
@@ -1007,6 +1173,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (botTimerRef.current) clearTimeout(botTimerRef.current);
     if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
     clearStepTimers();
+    stopLudoMic();
     setIsStepping(false);
     setSteppingTokens({});
     setActiveMatch(null);
@@ -1108,40 +1275,97 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const fullWindowTopBar = fullWindow && (
-    <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700/80 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-2">
-      <button
-        type="button"
-        onClick={() => {
-          if (activeMatch) handleExitMatch();
-          onCloseWindow?.();
-        }}
-        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white text-xs font-black flex items-center gap-1.5 cursor-pointer transition active:scale-95"
-      >
-        <ArrowRight className="w-4 h-4" />
-        <span>رجوع</span>
-      </button>
+    <div className="bg-[#08245c]/95 border border-amber-300/40 rounded-2xl px-2.5 sm:px-3.5 py-2 shadow-md flex items-center justify-between gap-2 shrink-0 text-white">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (activeMatch) handleExitMatch();
+            onCloseWindow?.();
+          }}
+          className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+        >
+          <ArrowRight className="w-3.5 h-3.5" />
+          <span>رجوع</span>
+        </button>
 
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-rose-500 via-amber-500 to-emerald-500 text-white flex items-center justify-center shadow-xs shrink-0">
-          <Dices className="w-4 h-4" />
+        {activeMatch && (
+          <button
+            type="button"
+            onClick={handleExitMatch}
+            className="px-2 py-1.5 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+            title="خروج من الطاولة"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">خروج</span>
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-rose-500 via-amber-400 to-emerald-500 text-white flex items-center justify-center shadow-xs shrink-0">
+          <Dices className="w-3.5 h-3.5" />
         </span>
-        <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
-          لعبة اللودو الملكية
+        <span className="text-xs sm:text-sm font-black text-amber-200 truncate">
+          {activeMatch ? `لودو (${activeMatch.playerCount} لاعبين)` : 'لعبة اللودو الملكية'}
         </span>
       </div>
 
-      {!isStrictOwner ? (
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={onOpenWallet}
-          className="px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700/60 text-amber-800 dark:text-amber-200 text-[11px] font-black flex items-center gap-1 cursor-pointer shrink-0"
+          onClick={toggleLudoMic}
+          title={isLudoMicOn ? 'كتم المايك' : 'تشغيل المايك'}
+          className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition active:scale-95 ${
+            isLudoMicOn
+              ? 'bg-emerald-500 text-white border-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.7)]'
+              : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
+          }`}
         >
-          <Coins className="w-3.5 h-3.5 text-amber-500" />
-          <span className="tabular-nums">{currentUser.coins.toLocaleString()} 🪙</span>
+          {isLudoMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
         </button>
-      ) : (
-        <span className="w-10 shrink-0" />
-      )}
+
+        <button
+          type="button"
+          onClick={() => setIsLudoSoundMuted((m) => !m)}
+          title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
+          className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition active:scale-95 ${
+            isLudoSoundMuted
+              ? 'bg-rose-500/80 text-white border-rose-300'
+              : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
+          }`}
+        >
+          {isLudoSoundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+
+        {onOpenPrivateMessages && (
+          <button
+            type="button"
+            onClick={onOpenPrivateMessages}
+            title="الرسائل الخاصة"
+            className="relative px-2 py-1.5 rounded-xl bg-indigo-500/85 hover:bg-indigo-500 text-white border border-indigo-300/50 text-[11px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline">الخاص</span>
+            {unreadPrivateCount > 0 && (
+              <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center border border-white/80">
+                {unreadPrivateCount > 99 ? '99+' : unreadPrivateCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {!isStrictOwner && (
+          <button
+            type="button"
+            onClick={onOpenWallet}
+            className="hidden sm:flex px-2 py-1 rounded-xl bg-amber-400/20 border border-amber-300/50 text-amber-200 text-[11px] font-black items-center gap-1 cursor-pointer"
+          >
+            <Coins className="w-3.5 h-3.5 text-amber-300" />
+            <span className="tabular-nums">{currentUser.coins.toLocaleString()}</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -1149,7 +1373,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     return (
       <div
         dir="rtl"
-        className={fullWindow ? 'w-full max-w-4xl mx-auto px-3 sm:px-5 pt-2.5 pb-10 space-y-3.5' : 'space-y-4'}
+        className={fullWindow ? 'w-full h-full overflow-y-auto overscroll-contain max-w-4xl mx-auto px-3 sm:px-5 pt-2.5 pb-6 space-y-3.5' : 'space-y-4'}
       >
         {fullWindowTopBar}
 
@@ -1290,78 +1514,195 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     );
   }
 
+  const renderCornerSeatPod = (seatColor: LudoColor, align: 'left' | 'right') => {
+    const seatIdx = activeMatch.seats.findIndex((s) => s.color === seatColor);
+    if (seatIdx === -1) {
+      return <div key={`spacer_${seatColor}`} className="h-[48px] sm:h-[54px]" aria-hidden="true" />;
+    }
+    const seat = activeMatch.seats[seatIdx];
+    const meta = COLOR_META[seat.color];
+    const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx;
+    const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
+    const isReacting = visibleReaction && visibleReaction.color === seat.color;
+
+    const matchedAvatar =
+      seat.avatar ||
+      (seat.userId === currentUser.id
+        ? currentUser.avatar
+        : allOnlineUsers.find((u) => u.id === seat.userId)?.avatar) ||
+      '';
+
+    const avatarBox = matchedAvatar ? (
+      <img
+        src={matchedAvatar}
+        alt={seat.name}
+        referrerPolicy="no-referrer"
+        className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover border border-amber-200/90 shadow-md shrink-0 bg-slate-900"
+      />
+    ) : (
+      <div
+        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg ${meta.bg} border border-amber-200/90 text-white font-black text-xs flex items-center justify-center shadow-md shrink-0`}
+      >
+        {seat.playerType === 'bot' ? <Cpu className="w-4 h-4" /> : (seat.name || 'ل').trim().charAt(0)}
+      </div>
+    );
+
+    const podBgMap: Record<LudoColor, string> = {
+      red: 'from-[#a61440] via-[#be123c] to-[#7f1030]',
+      green: 'from-[#05885e] via-[#059669] to-[#064e3b]',
+      yellow: 'from-[#c76408] via-[#d97706] to-[#7c370b]',
+      blue: 'from-[#0477b5] via-[#0284c7] to-[#0b456b]',
+    };
+
+    return (
+      <div
+        key={seat.color}
+        dir="rtl"
+        className={`relative px-2 py-1.5 rounded-xl bg-gradient-to-b ${podBgMap[seat.color]} border-2 transition-all flex items-center justify-between gap-1.5 shadow-[0_8px_18px_rgba(0,0,0,0.4),inset_0_1px_1px_rgba(255,255,255,0.28)] ${
+          align === 'left' ? 'flex-row' : 'flex-row-reverse'
+        } ${
+          isTurn
+            ? 'border-amber-300 ring-2 ring-amber-300/90 shadow-[0_0_18px_rgba(253,224,71,0.72)] scale-[1.02] z-10'
+            : 'border-amber-300/40 opacity-90'
+        }`}
+      >
+        {isReacting && (
+          <div className="absolute -top-6 left-1/2 -translate-x-1/2 z-40 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border border-amber-400 shadow-lg flex items-center gap-1 whitespace-nowrap animate-bounce">
+            <span className="text-sm leading-none">{visibleReaction.emoji}</span>
+            {visibleReaction.label && <span className="text-[9.5px] font-black">{visibleReaction.label}</span>}
+          </div>
+        )}
+
+        <div className={`flex items-center gap-1.5 min-w-0 ${align === 'right' ? 'flex-row-reverse text-left' : 'text-right'}`}>
+          {avatarBox}
+          <div className="min-w-0 leading-tight">
+            <div className="text-[10.5px] sm:text-xs font-black text-white drop-shadow-xs truncate max-w-[92px] sm:max-w-[125px]">
+              {seat.name}
+            </div>
+            <div className={`flex items-center gap-1 mt-0.5 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
+              <span className="w-3 h-3.5 shrink-0 inline-flex">
+                <LudoTeardropPin color={seat.color} uid={`hud_${seat.color}`} />
+              </span>
+              <span className="text-[9.5px] font-black text-amber-100/95 tabular-nums">
+                {finishedCount}/4
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {isTurn && (
+          <span className="px-1.5 py-0.5 rounded-md bg-amber-300 text-slate-950 text-[8.5px] font-black shrink-0 shadow-xs">
+            دوره
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       dir="rtl"
-      className={fullWindow ? 'w-full max-w-4xl mx-auto px-2.5 sm:px-5 pt-2 pb-10 space-y-2.5' : 'space-y-3'}
+      className={
+        fullWindow
+          ? 'w-full h-full overflow-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 py-1.5 sm:py-2.5 gap-1.5 select-none'
+          : 'space-y-2.5 bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 rounded-2xl p-2.5 sm:p-3.5 shadow-xl'
+      }
     >
       {fullWindowTopBar}
 
-      {/* Top Match Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-2.5 sm:p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-500 via-amber-500 to-emerald-500 text-white flex items-center justify-center shrink-0">
-            <Dices className="w-4 h-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
-              <span>طاولة اللودو ({activeMatch.playerCount} لاعبين)</span>
-              {matchMode === 'online' && (
-                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9.5px] font-black border border-emerald-400/30">
-                  مباشر
-                </span>
-              )}
+      {/* Embedded Match Control Strip (shown cleanly in tab mode or during lobby setup) */}
+      {(!fullWindow || activeMatch.status === 'lobby') && (
+        <div className="bg-[#08235a]/90 border border-amber-300/40 rounded-xl px-2.5 py-1.5 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0 text-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-rose-500 via-amber-400 to-emerald-500 text-white flex items-center justify-center shrink-0">
+              <Dices className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-black text-amber-200 flex items-center gap-1.5 truncate">
+                <span>طاولة اللودو ({activeMatch.playerCount} لاعبين)</span>
+                {matchMode === 'online' && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black border border-emerald-400/40">
+                    مباشر
+                  </span>
+                )}
+              </div>
+              <p className="text-[10px] font-bold text-sky-100/90 truncate">
+                {activeMatch.lastActionText || 'استعد للعب!'}
+              </p>
             </div>
-            <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate">
-              {activeMatch.lastActionText || 'استعد للعب!'}
-            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!fullWindow && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleLudoMic}
+                  className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
+                    isLudoMicOn ? 'bg-emerald-500 text-white border-emerald-300' : 'bg-white/10 text-white border-white/20'
+                  }`}
+                  title="المايك"
+                >
+                  {isLudoMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLudoSoundMuted((m) => !m)}
+                  className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
+                    isLudoSoundMuted ? 'bg-rose-500 text-white border-rose-300' : 'bg-white/10 text-white border-white/20'
+                  }`}
+                  title="كتم الصوت"
+                >
+                  {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+              </>
+            )}
+
+            {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowInvitePicker((v) => !v)}
+                  className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>دعوة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fillEmptySeatsWithBotsAndStart}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer shadow-xs"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>بدء اللعب الآن</span>
+                </button>
+              </>
+            )}
+
+            {!fullWindow && (
+              <button
+                type="button"
+                onClick={handleExitMatch}
+                className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>خروج</span>
+              </button>
+            )}
           </div>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowInvitePicker((v) => !v)}
-                className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>دعوة</span>
-              </button>
-              <button
-                type="button"
-                onClick={fillEmptySeatsWithBotsAndStart}
-                className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>بدء اللعب الآن</span>
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={handleExitMatch}
-            className="px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-black flex items-center gap-1 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>خروج من الطاولة</span>
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Lobby Invite Picker Drawer */}
       {activeMatch.status === 'lobby' && (showInvitePicker || activeMatch.hostId === currentUser.id) && (
-        <div className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-3 shadow-sm space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-black text-indigo-800 dark:text-indigo-200">
-              {activeMatch.hostId === currentUser.id
-                ? 'ادعُ لاعبين آخرين للانضمام أو اضغط "بدء اللعب الآن" لملء المقاعد الفارغة ببوتات ذكية:'
-                : 'في انتظار المضيف لبدء المباراة...'}
-            </span>
-          </div>
+        <div className="bg-[#0a2a6b]/95 border border-amber-300/40 rounded-xl p-2 shadow-sm space-y-1.5 shrink-0 max-w-[460px] w-full mx-auto">
+          <span className="block text-[10.5px] font-black text-amber-200">
+            {activeMatch.hostId === currentUser.id
+              ? 'ادعُ لاعبين آخرين أو اضغط "بدء اللعب الآن" لملء المقاعد الفارغة ببوتات ذكية:'
+              : 'في انتظار المضيف لبدء المباراة...'}
+          </span>
           {activeMatch.hostId === currentUser.id && availableOnlineUsers.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
               {availableOnlineUsers.slice(0, 12).map((u) => {
                 const alreadyInvited = invitedTargetIds.has(u.id) || activeMatch.seats.some((s) => s.userId === u.id);
                 return (
@@ -1370,14 +1711,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                     type="button"
                     disabled={alreadyInvited}
                     onClick={() => startOnlineLobbyAndInvite(u, activeMatch.playerCount)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 border transition cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition cursor-pointer ${
                       alreadyInvited
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200'
-                        : 'bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
+                        : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
                     }`}
                   >
                     <span>{u.name}</span>
-                    {alreadyInvited ? <CheckCircle2 className="w-3 h-3" /> : <Send className="w-3 h-3 text-indigo-500" />}
+                    {alreadyInvited ? <CheckCircle2 className="w-3 h-3" /> : <Send className="w-3 h-3 text-amber-300" />}
                   </button>
                 );
               })}
@@ -1386,243 +1727,335 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
       )}
 
-      {/* Seats Strip (2-4 Players + Floating Emotion Reaction) */}
-      <div className={`grid gap-2 ${activeMatch.seats.length === 2 ? 'grid-cols-2' : activeMatch.seats.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
-        {activeMatch.seats.map((seat, idx) => {
-          const meta = COLOR_META[seat.color];
-          const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === idx;
-          const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
-          const isReacting = visibleReaction && visibleReaction.color === seat.color;
-
-          return (
-            <div
-              key={seat.color}
-              className={`relative p-2 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                meta.softBg
-              } ${
-                isTurn ? `${meta.border} ring-2 ${meta.ring} shadow-md` : 'border-slate-200 dark:border-slate-700'
-              }`}
-            >
-              {isReacting && (
-                <div className="absolute -top-4 left-2 z-20 px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-amber-300 shadow-lg flex items-center gap-1 animate-bounce">
-                  <span className="text-base leading-none">{visibleReaction.emoji}</span>
-                  {visibleReaction.label && (
-                    <span className="text-[10px] font-black text-slate-800 dark:text-white">{visibleReaction.label}</span>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-5 h-6 shrink-0 flex items-center justify-center">
-                  <LudoTeardropPin color={seat.color} uid={`seat_${seat.color}`} />
-                </span>
-                <div className="min-w-0">
-                  <div className="text-[11px] font-black text-slate-900 dark:text-white truncate">
-                    {seat.name}
-                  </div>
-                  <div className="text-[9.5px] font-bold text-slate-500 dark:text-slate-300 flex items-center gap-1">
-                    <span>{meta.label}</span>
-                    <span>•</span>
-                    <span>{finishedCount}/4 🏁</span>
-                  </div>
-                </div>
-              </div>
-
-              {isTurn && (
-                <span className="px-1.5 py-0.5 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[9px] font-black shrink-0 animate-pulse">
-                  دوره
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Main Royal Blue Ludo Arena + 3D Dice Controls + Emotion Reactions */}
-      <div className="bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 rounded-2xl p-3 sm:p-4 shadow-xl flex flex-col items-center gap-3 relative">
+      {/* Ludo King Center Arena: Top 2 Corner HUDs -> 3D Beveled 15x15 Board -> Bottom 2 Corner HUDs */}
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 w-full max-w-[450px] mx-auto relative overflow-visible">
         {visibleReaction && (
-          <div className="px-3 py-1 rounded-full bg-slate-900/95 text-white border border-amber-400/70 shadow-lg flex items-center gap-1.5 text-xs font-black animate-bounce">
-            <span className="text-lg leading-none">{visibleReaction.emoji}</span>
+          <div className="absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-slate-950/95 text-white border border-amber-400/80 shadow-xl flex items-center gap-1.5 text-xs font-black animate-bounce pointer-events-none">
+            <span className="text-base leading-none">{visibleReaction.emoji}</span>
             <span>{visibleReaction.senderName}</span>
             {visibleReaction.label && <span className="text-amber-300">({visibleReaction.label})</span>}
           </div>
         )}
 
-        {/* Vibrant Classic 15x15 Ludo Board */}
-        <div
-          dir="ltr"
-          className={`relative w-full ${
-            fullWindow ? 'max-w-[440px]' : 'max-w-[390px]'
-          } aspect-square rounded-2xl overflow-hidden border-[3px] border-amber-300/80 shadow-[0_14px_32px_rgba(0,0,0,0.45)] bg-white select-none`}
-        >
-          {/* 15x15 Static Tiles Grid */}
-          <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))] w-full h-full">
-            {Array.from({ length: 225 }).map((_, i) => {
-              const r = Math.floor(i / 15);
-              const c = i % 15;
-              const cell = getBoardCellMeta(r, c);
-
-              if (cell.type === 'yard') {
-                const bgMap: Record<LudoColor, string> = {
-                  red: 'bg-rose-500',
-                  green: 'bg-emerald-500',
-                  yellow: 'bg-amber-400',
-                  blue: 'bg-sky-500',
-                };
-                const isInnerWhite =
-                  (r >= 1 && r <= 4 && c >= 1 && c <= 4) ||
-                  (r >= 1 && r <= 4 && c >= 10 && c <= 13) ||
-                  (r >= 10 && r <= 13 && c >= 10 && c <= 13) ||
-                  (r >= 10 && r <= 13 && c >= 1 && c <= 4);
-                return (
-                  <div
-                    key={i}
-                    className={isInnerWhite ? 'bg-white/95' : bgMap[cell.color]}
-                  />
-                );
-              }
-
-              if (cell.type === 'goal') {
-                return (
-                  <div
-                    key={i}
-                    className={`flex items-center justify-center ${
-                      r === 7 && c === 7
-                        ? 'bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-500'
-                        : r === 6 && c === 7
-                        ? 'bg-emerald-500/85'
-                        : r === 8 && c === 7
-                        ? 'bg-sky-500/85'
-                        : r === 7 && c === 6
-                        ? 'bg-rose-500/85'
-                        : r === 7 && c === 8
-                        ? 'bg-amber-400/90'
-                        : 'bg-slate-100'
-                    } border-[0.5px] border-slate-300/60`}
-                  >
-                    {r === 7 && c === 7 && <Crown className="w-3.5 h-3.5 text-white drop-shadow" />}
-                  </div>
-                );
-              }
-
-              if (cell.type === 'home') {
-                const homeBg: Record<LudoColor, string> = {
-                  red: 'bg-rose-400/90',
-                  green: 'bg-emerald-400/90',
-                  yellow: 'bg-amber-300/95',
-                  blue: 'bg-sky-400/90',
-                };
-                return (
-                  <div
-                    key={i}
-                    className={`${homeBg[cell.color]} border-[0.5px] border-slate-700/20`}
-                  />
-                );
-              }
-
-              const startBg: Record<LudoColor, string> = {
-                red: 'bg-rose-500 text-white',
-                green: 'bg-emerald-500 text-white',
-                yellow: 'bg-amber-400 text-slate-900',
-                blue: 'bg-sky-500 text-white',
-              };
-              return (
-                <div
-                  key={i}
-                  className={`border-[0.5px] border-slate-300 flex items-center justify-center text-[9px] font-black ${
-                    cell.startColor
-                      ? startBg[cell.startColor]
-                      : cell.isStar
-                      ? 'bg-amber-100 text-amber-600'
-                      : 'bg-white text-slate-400'
-                  }`}
-                >
-                  {cell.startColor ? '★' : cell.isStar ? '☆' : ''}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Yard Base Circles */}
-          {(['red', 'green', 'yellow', 'blue'] as LudoColor[]).map((color) =>
-            YARD_SLOTS[color].map(([sr, sc], idx) => (
-              <div
-                key={`slot_${color}_${idx}`}
-                style={{
-                  top: `${((sr + 0.5) / 15) * 100}%`,
-                  left: `${((sc + 0.5) / 15) * 100}%`,
-                  width: `${(0.85 / 15) * 100}%`,
-                  height: `${(0.85 / 15) * 100}%`,
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${COLOR_META[color].border} bg-slate-100/90 shadow-inner pointer-events-none`}
-              />
-            ))
-          )}
-
-          {/* Sculpted 3D Teardrop Pin Tokens Layer with ~350ms Step-by-Step Square Movement */}
-          {positionedTokens.map((token) => {
-            const meta = COLOR_META[token.color];
-            const widthPct = token.stackCount > 1 ? 5.6 : 6.6;
-            const heightPct = token.stackCount > 1 ? 7.1 : 8.4;
-            return (
-              <button
-                key={token.key}
-                type="button"
-                disabled={!token.isMovable}
-                onClick={() => {
-                  if (token.isMovable && activeMatch) {
-                    executeTokenMove(activeMatch, token.tokenIdx);
-                  }
-                }}
-                style={{
-                  top: `${((token.renderRow + 0.5) / 15) * 100}%`,
-                  left: `${((token.renderCol + 0.5) / 15) * 100}%`,
-                  width: `${widthPct}%`,
-                  height: `${heightPct}%`,
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-[74%] bg-transparent p-0 border-0 transition-all duration-300 ease-out flex items-center justify-center ${
-                  token.isStepActive
-                    ? 'z-40 scale-125 -translate-y-[95%] drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
-                    : token.isMovable
-                    ? 'z-30 scale-120 animate-bounce cursor-pointer drop-shadow-[0_0_8px_rgba(250,204,21,0.95)]'
-                    : 'z-20 cursor-default'
-                }`}
-                aria-label={`حجر ${meta.label}`}
-              >
-                <LudoTeardropPin
-                  color={token.color}
-                  uid={token.key}
-                  highlighted={token.isMovable || token.isStepActive}
-                />
-              </button>
-            );
-          })}
+        {/* Top 2 Corner HUDs aligned directly above Red (Left) and Green (Right) yards */}
+        <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
+          {renderCornerSeatPod('red', 'left')}
+          {renderCornerSeatPod('green', 'right')}
         </div>
 
-        {/* 3D Dice Roll & Winner Footer Bar */}
+        {/* Layered Beveled Gold & Obsidian Frame around Realistic 15x15 Ludo Board */}
+        <div
+          dir="ltr"
+          style={
+            fullWindow
+              ? { width: 'min(calc(100vw - 22px), calc(100dvh - 364px), 422px)' }
+              : undefined
+          }
+          className={`relative shrink-0 overflow-visible ${
+            fullWindow ? '' : 'w-full max-w-[392px]'
+          } aspect-square p-1.5 rounded-[22px] bg-gradient-to-br from-amber-200 via-amber-500 to-amber-800 shadow-[0_18px_40px_rgba(0,0,0,0.62),inset_0_2px_3px_rgba(255,255,255,0.7)] select-none`}
+        >
+          <div className="w-full h-full p-[2px] rounded-[17px] bg-slate-950/90 relative overflow-visible">
+            <div className="relative w-full h-full rounded-[15px] bg-white overflow-visible">
+              {/* Clipped Static Tiles Grid & 4-Triangle SVG Center Home */}
+              <div className="absolute inset-0 rounded-[15px] overflow-hidden">
+                <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))] w-full h-full">
+                  {Array.from({ length: 225 }).map((_, i) => {
+                    const r = Math.floor(i / 15);
+                    const c = i % 15;
+                    const cell = getBoardCellMeta(r, c);
+
+                    if (cell.type === 'yard') {
+                      const bgMap: Record<LudoColor, string> = {
+                        red: 'bg-gradient-to-br from-rose-500 to-red-700',
+                        green: 'bg-gradient-to-br from-emerald-500 to-green-700',
+                        yellow: 'bg-gradient-to-br from-yellow-400 to-amber-500',
+                        blue: 'bg-gradient-to-br from-sky-400 to-blue-700',
+                      };
+                      const isInnerWhite =
+                        (r >= 1 && r <= 4 && c >= 1 && c <= 4) ||
+                        (r >= 1 && r <= 4 && c >= 10 && c <= 13) ||
+                        (r >= 10 && r <= 13 && c >= 10 && c <= 13) ||
+                        (r >= 10 && r <= 13 && c >= 1 && c <= 4);
+                      return (
+                        <div
+                          key={i}
+                          className={
+                            isInnerWhite
+                              ? 'bg-gradient-to-br from-white to-slate-100'
+                              : bgMap[cell.color]
+                          }
+                        />
+                      );
+                    }
+
+                    if (cell.type === 'goal') {
+                      return <div key={i} className="bg-slate-900" />;
+                    }
+
+                    if (cell.type === 'home') {
+                      const homeBg: Record<LudoColor, string> = {
+                        red: 'bg-gradient-to-b from-rose-400 to-red-600 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]',
+                        green: 'bg-gradient-to-r from-emerald-400 to-green-600 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]',
+                        yellow: 'bg-gradient-to-b from-yellow-300 to-amber-500 shadow-[inset_0_1px_2px_rgba(255,255,255,0.5)]',
+                        blue: 'bg-gradient-to-r from-sky-400 to-blue-600 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]',
+                      };
+                      return (
+                        <div
+                          key={i}
+                          className={`${homeBg[cell.color]} border-[0.5px] border-slate-900/25`}
+                        />
+                      );
+                    }
+
+                    const startBg: Record<LudoColor, string> = {
+                      red: 'bg-gradient-to-br from-rose-500 to-red-700 text-white',
+                      green: 'bg-gradient-to-br from-emerald-500 to-green-700 text-white',
+                      yellow: 'bg-gradient-to-br from-yellow-400 to-amber-500 text-slate-900',
+                      blue: 'bg-gradient-to-br from-sky-400 to-blue-700 text-white',
+                    };
+
+                    // Home lane entrance directional indicators
+                    const entryArrow =
+                      r === 7 && c === 0
+                        ? { char: '→', cls: 'text-rose-600 font-black' }
+                        : r === 0 && c === 7
+                        ? { char: '↓', cls: 'text-emerald-600 font-black' }
+                        : r === 7 && c === 14
+                        ? { char: '←', cls: 'text-amber-600 font-black' }
+                        : r === 14 && c === 7
+                        ? { char: '↑', cls: 'text-sky-600 font-black' }
+                        : null;
+
+                    return (
+                      <div
+                        key={i}
+                        className={`border-[0.5px] border-slate-300/90 flex items-center justify-center relative ${
+                          cell.startColor
+                            ? startBg[cell.startColor]
+                            : cell.isStar
+                            ? 'bg-gradient-to-br from-amber-50 to-amber-100/90 shadow-[inset_0_0_4px_rgba(245,158,11,0.3)]'
+                            : 'bg-gradient-to-b from-white to-slate-50'
+                        }`}
+                      >
+                        {(cell.startColor || cell.isStar) && (
+                          <svg
+                            viewBox="0 0 24 24"
+                            className={`w-[68%] h-[68%] ${
+                              cell.startColor
+                                ? cell.startColor === 'yellow'
+                                  ? 'text-slate-900/85 drop-shadow-[0_1px_0_rgba(255,255,255,0.6)]'
+                                  : 'text-white/95 drop-shadow-xs'
+                                : 'text-amber-500 drop-shadow-[0_1px_1px_rgba(180,83,9,0.3)]'
+                            }`}
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <path d="M12 2.4l2.75 5.58 6.16.9-4.46 4.35 1.05 6.13L12 16.46l-5.5 2.9 1.05-6.13L3.09 8.88l6.16-.9L12 2.4z" />
+                          </svg>
+                        )}
+                        {!cell.startColor && !cell.isStar && entryArrow && (
+                          <span className={`text-[10px] sm:text-xs leading-none ${entryArrow.cls}`}>
+                            {entryArrow.char}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Inner White Yard Frames with subtle inset bevel */}
+                {[
+                  { top: 1, left: 1, color: 'border-rose-700/35' },
+                  { top: 1, left: 10, color: 'border-emerald-700/35' },
+                  { top: 10, left: 10, color: 'border-amber-700/35' },
+                  { top: 10, left: 1, color: 'border-sky-700/35' },
+                ].map((yPos, yi) => (
+                  <div
+                    key={yi}
+                    style={{
+                      top: `${(yPos.top / 15) * 100}%`,
+                      left: `${(yPos.left / 15) * 100}%`,
+                      width: `${(4 / 15) * 100}%`,
+                      height: `${(4 / 15) * 100}%`,
+                    }}
+                    className={`absolute rounded-xl border-2 ${yPos.color} shadow-[inset_0_2px_7px_rgba(0,0,0,0.16)] pointer-events-none`}
+                  />
+                ))}
+
+                {/* Crisp 4-Triangle SVG Center Home Zone (Rows 6..8, Cols 6..8) */}
+                <div
+                  style={{
+                    top: `${(6 / 15) * 100}%`,
+                    left: `${(6 / 15) * 100}%`,
+                    width: '20%',
+                    height: '20%',
+                  }}
+                  className="absolute pointer-events-none shadow-[inset_0_0_8px_rgba(0,0,0,0.35)]"
+                >
+                  <svg viewBox="0 0 100 100" className="w-full h-full block" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="ludoTriRed" x1="0" y1="0" x2="1" y2="0.5">
+                        <stop offset="0%" stopColor="#f43f5e" />
+                        <stop offset="100%" stopColor="#be123c" />
+                      </linearGradient>
+                      <linearGradient id="ludoTriGreen" x1="0.5" y1="0" x2="0.5" y2="1">
+                        <stop offset="0%" stopColor="#34d399" />
+                        <stop offset="100%" stopColor="#047857" />
+                      </linearGradient>
+                      <linearGradient id="ludoTriYellow" x1="1" y1="0.5" x2="0" y2="0.5">
+                        <stop offset="0%" stopColor="#fde047" />
+                        <stop offset="100%" stopColor="#d97706" />
+                      </linearGradient>
+                      <linearGradient id="ludoTriBlue" x1="0.5" y1="1" x2="0.5" y2="0">
+                        <stop offset="0%" stopColor="#38bdf8" />
+                        <stop offset="100%" stopColor="#0369a1" />
+                      </linearGradient>
+                    </defs>
+                    {/* Left Triangle (Red) */}
+                    <polygon points="0,0 50,50 0,100" fill="url(#ludoTriRed)" />
+                    {/* Top Triangle (Green) */}
+                    <polygon points="0,0 100,0 50,50" fill="url(#ludoTriGreen)" />
+                    {/* Right Triangle (Yellow) */}
+                    <polygon points="100,0 100,100 50,50" fill="url(#ludoTriYellow)" />
+                    {/* Bottom Triangle (Blue) */}
+                    <polygon points="0,100 100,100 50,50" fill="url(#ludoTriBlue)" />
+
+                    {/* Crisp inward directional arrowheads */}
+                    <path d="M13 43 L24 50 L13 57 Z" fill="rgba(255,255,255,0.88)" />
+                    <path d="M43 13 L50 24 L57 13 Z" fill="rgba(255,255,255,0.88)" />
+                    <path d="M87 43 L76 50 L87 57 Z" fill="rgba(15,23,42,0.72)" />
+                    <path d="M43 87 L50 76 L57 87 Z" fill="rgba(255,255,255,0.88)" />
+
+                    {/* Crisp 3D diagonal & outer seams */}
+                    <line x1="0" y1="0" x2="100" y2="100" stroke="#0f172a" strokeWidth="1.8" />
+                    <line x1="100" y1="0" x2="0" y2="100" stroke="#0f172a" strokeWidth="1.8" />
+                    <rect x="0.7" y="0.7" width="98.6" height="98.6" fill="none" stroke="#0f172a" strokeWidth="1.5" />
+
+                    {/* Center Golden Victory Medallion */}
+                    <circle cx="50" cy="50" r="13.5" fill="#fef08a" stroke="#b45309" strokeWidth="2.2" />
+                    <path
+                      d="M44 53 L45 46 L48 49 L50 44.5 L52 49 L55 46 L56 53 Z"
+                      fill="#b45309"
+                    />
+                  </svg>
+                </div>
+
+                {/* Yard Base Sockets (3D recessed seats) */}
+                {(['red', 'green', 'yellow', 'blue'] as LudoColor[]).map((color) =>
+                  YARD_SLOTS[color].map(([sr, sc], idx) => (
+                    <div
+                      key={`slot_${color}_${idx}`}
+                      style={{
+                        top: `${((sr + 0.5) / 15) * 100}%`,
+                        left: `${((sc + 0.5) / 15) * 100}%`,
+                        width: `${(0.95 / 15) * 100}%`,
+                        height: `${(0.95 / 15) * 100}%`,
+                      }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${COLOR_META[color].border} bg-gradient-to-b from-slate-200 to-white shadow-[inset_0_2px_4px_rgba(0,0,0,0.22)] pointer-events-none`}
+                    />
+                  ))
+                )}
+              </div>
+
+              {/* Unclipped Game Pieces Layer (never clipped on edge cells) */}
+              {positionedTokens.map((token) => {
+                const meta = COLOR_META[token.color];
+                const widthPct = token.stackCount > 1 ? 5.8 : 6.9;
+                const heightPct = token.stackCount > 1 ? 7.4 : 8.8;
+                return (
+                  <button
+                    key={token.key}
+                    type="button"
+                    disabled={!token.isMovable}
+                    onClick={() => {
+                      if (token.isMovable && activeMatch) {
+                        executeTokenMove(activeMatch, token.tokenIdx);
+                      }
+                    }}
+                    style={{
+                      top: `${((token.renderRow + 0.5) / 15) * 100}%`,
+                      left: `${((token.renderCol + 0.5) / 15) * 100}%`,
+                      width: `${widthPct}%`,
+                      height: `${heightPct}%`,
+                    }}
+                    className={`absolute -translate-x-1/2 -translate-y-[76%] bg-transparent p-0 border-0 transition-all duration-200 ease-out flex items-center justify-center ${
+                      token.isStepActive
+                        ? 'z-40 scale-125 -translate-y-[96%] drop-shadow-[0_12px_14px_rgba(0,0,0,0.55)]'
+                        : token.isMovable
+                        ? 'z-30 scale-120 animate-bounce cursor-pointer drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
+                        : 'z-20 cursor-default'
+                    }`}
+                    aria-label={`حجر ${meta.label}`}
+                  >
+                    <LudoTeardropPin
+                      color={token.color}
+                      uid={token.key}
+                      highlighted={token.isMovable || token.isStepActive}
+                    />
+                  </button>
+                );
+              })}
+
+              {/* Ephemeral On-Board Celebration Burst (Star Safe Square / Home Goal / Capture) */}
+              {boardBurst && (
+                <div
+                  key={boardBurst.id}
+                  style={{
+                    top: `${((boardBurst.row + 0.5) / 15) * 100}%`,
+                    left: `${((boardBurst.col + 0.5) / 15) * 100}%`,
+                  }}
+                  className="ludo-star-burst-pop absolute z-50 pointer-events-none whitespace-nowrap"
+                >
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-black shadow-xl border ${
+                      boardBurst.tone === 'home'
+                        ? 'bg-gradient-to-r from-amber-300 via-yellow-300 to-emerald-300 text-slate-950 border-white'
+                        : boardBurst.tone === 'capture'
+                        ? 'bg-gradient-to-r from-rose-600 to-orange-500 text-white border-amber-200'
+                        : 'bg-gradient-to-r from-amber-400 to-yellow-200 text-slate-950 border-white'
+                    }`}
+                  >
+                    {boardBurst.label}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom 2 Corner HUDs aligned directly below Blue (Left) and Yellow (Right) yards */}
+        <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
+          {renderCornerSeatPod('blue', 'left')}
+          {renderCornerSeatPod('yellow', 'right')}
+        </div>
+      </div>
+
+      {/* Bottom Dock: Unclipped 3D Dice Roll Bar + Compact Quick Emotion Strip */}
+      <div className="w-full max-w-[450px] mx-auto space-y-1.5 shrink-0 overflow-visible relative z-30">
         {activeMatch.status === 'finished' ? (
-          <div className="w-full max-w-[440px] p-3 rounded-2xl bg-gradient-to-r from-amber-500 to-rose-500 text-white flex items-center justify-between gap-2 shadow-md">
-            <div className="flex items-center gap-2">
+          <div className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-xl border border-amber-200/70">
+            <div className="flex items-center gap-2 min-w-0">
               <Crown className="w-5 h-5 text-yellow-200 shrink-0" />
-              <span className="text-xs sm:text-sm font-black">
-                انتهت الجولة! الفائز: {activeMatch.winnerName}
+              <span className="text-xs sm:text-sm font-black truncate">
+                انتهت الجولة! الفائز: {activeMatch.winnerName} (+50 🪙)
               </span>
             </div>
             <button
               type="button"
               onClick={handleExitMatch}
-              className="px-3 py-1.5 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
+              className="px-3 py-1.5 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>جولة جديدة</span>
             </button>
           </div>
         ) : activeMatch.status === 'playing' ? (
-          <div className="w-full max-w-[440px] flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
-            <div className="flex items-center gap-3">
+          <div className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl bg-[#08235a]/95 border-2 border-amber-300/65 shadow-[0_10px_28px_rgba(0,0,0,0.45)] text-white overflow-visible">
+            <div className="flex items-center gap-2.5 min-w-0 overflow-visible">
               <Dice3D value={activeMatch.diceValue || 6} rolling={isRolling} />
-              <div>
-                <div className="text-xs font-black text-slate-900 dark:text-white">
+              <div className="min-w-0">
+                <div className="text-xs font-black text-amber-200 truncate">
                   {isMyTurn
                     ? isStepping
                       ? 'جاري التحريك خطوة بخطوة...'
@@ -1631,7 +2064,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                       : 'اختر حجراً متوهجاً للتحريك 👆'
                     : `دور ${currentSeat?.name || 'اللاعب'}...`}
                 </div>
-                <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-300">
+                <div className="text-[10px] font-bold text-sky-100/90 truncate">
                   {activeMatch.diceValue
                     ? `نتيجة النرد: ${activeMatch.diceValue}`
                     : 'احصل على 6 لإخراج حجر أو دور إضافي'}
@@ -1643,10 +2076,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               type="button"
               disabled={!isMyTurn || activeMatch.phase !== 'roll' || isRolling || isStepping}
               onClick={() => performDiceRoll(activeMatch)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition shrink-0 ${
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition shrink-0 ${
                 isMyTurn && activeMatch.phase === 'roll' && !isRolling && !isStepping
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 text-white shadow-md cursor-pointer active:scale-95'
-                  : 'bg-slate-200 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
+                  ? 'bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-500 hover:brightness-110 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] cursor-pointer active:scale-95'
+                  : 'bg-white/10 text-white/40 cursor-not-allowed border border-white/10'
               }`}
             >
               <Dices className="w-4 h-4" />
@@ -1656,27 +2089,22 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         ) : null}
 
         {/* Quick Emotion Reactions Bar ("إيموشن") */}
-        <div className="w-full max-w-[440px] flex flex-col gap-1.5 pt-1">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-black text-slate-600 dark:text-slate-300 flex items-center gap-1">
-              <Smile className="w-3.5 h-3.5 text-amber-500" />
-              <span>إيموشن سريع في اللودو:</span>
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-1.5 overflow-x-auto scrollbar-none">
-            {QUICK_EMOTIONS.map((em) => (
-              <button
-                key={em.emoji}
-                type="button"
-                onClick={() => handleSendEmotion(em.emoji, em.label)}
-                title={em.label}
-                className="flex flex-col items-center justify-center min-w-[42px] py-1 px-1.5 rounded-xl hover:bg-white dark:hover:bg-slate-700 active:scale-90 transition cursor-pointer"
-              >
-                <span className="text-lg leading-none">{em.emoji}</span>
-                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-300 mt-0.5">{em.label}</span>
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center justify-between gap-1 bg-[#08235a]/90 border border-amber-300/40 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none">
+          <span className="text-[10px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">
+            <Smile className="w-3.5 h-3.5 text-amber-300" />
+          </span>
+          {QUICK_EMOTIONS.map((em) => (
+            <button
+              key={em.emoji}
+              type="button"
+              onClick={() => handleSendEmotion(em.emoji, em.label)}
+              title={em.label}
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
+            >
+              <span className="text-base leading-none">{em.emoji}</span>
+              <span className="text-[9px] font-bold text-sky-100 hidden sm:inline">{em.label}</span>
+            </button>
+          ))}
         </div>
       </div>
     </div>

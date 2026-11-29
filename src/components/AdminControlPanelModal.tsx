@@ -1510,7 +1510,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                           </div>
                         </div>
                         <p className="text-slate-900 font-medium break-words">
-                          {m.content || m.text || (m.type === 'image' ? '🖼️ صورة' : m.type === 'voice' ? '🎤 رسالة صوتية' : `[${m.type}]`)}
+                          {m.content || m.text || (m.type === 'video' || m.mediaType === 'video' ? '🎥 مقطع فيديو' : m.type === 'image' ? '🖼️ صورة' : m.type === 'voice' ? '🎤 رسالة صوتية' : `[${m.type}]`)}
                         </p>
                       </button>
                     ))
@@ -2293,18 +2293,43 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                               </span>
                             </div>
                           </div>
-                          {(m.imageUrl || (m.mediaUrl && m.mediaType !== 'video')) && (
+                          {(m.type === 'video' || m.mediaType === 'video' || (m as any).videoUrl) && (m.mediaUrl || (m as any).videoUrl) ? (
+                            <div className="mt-1.5 space-y-1">
+                              <video
+                                controls
+                                playsInline
+                                preload="metadata"
+                                src={(m as any).videoUrl || m.mediaUrl}
+                                className="w-full max-w-[300px] max-h-60 rounded-xl border border-slate-200 bg-black"
+                              />
+                              <a
+                                href={(m as any).videoUrl || m.mediaUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-block text-[10px] font-bold text-indigo-600 hover:underline"
+                              >
+                                فتح الفيديو في نافذة مستقلة ↗
+                              </a>
+                            </div>
+                          ) : (m.imageUrl || (m.mediaUrl && m.mediaType !== 'video')) ? (
                             <img
                               src={m.imageUrl || m.mediaUrl}
                               alt="صورة مرفقة"
                               className="max-h-48 rounded-xl border border-slate-200 object-cover mt-1"
                             />
-                          )}
-                          {(m.audioUrl || m.voiceUrl) && (
-                            <audio controls src={m.audioUrl || m.voiceUrl} className="w-full max-w-[240px] h-8 mt-1" />
+                          ) : null}
+                          {(m.audioUrl || m.voiceUrl || (m.type === 'voice' && m.mediaUrl)) && (
+                            <div className="mt-1.5 space-y-1">
+                              <audio
+                                controls
+                                preload="metadata"
+                                src={m.audioUrl || m.voiceUrl || m.mediaUrl}
+                                className="w-full max-w-[260px] h-9"
+                              />
+                            </div>
                           )}
                           <p className="text-slate-900 font-medium break-words whitespace-pre-wrap leading-relaxed">
-                            {m.content || m.text || (m.type === 'gift' ? `🎁 هدية: ${m.gift?.name || ''}` : m.type === 'voice' ? '🎤 رسالة صوتية' : m.type === 'image' ? '🖼️ صورة' : `[${m.type}]`)}
+                            {m.content || m.text || (m.type === 'gift' ? `🎁 هدية: ${m.gift?.name || ''}` : m.type === 'video' || m.mediaType === 'video' ? '🎥 مقطع فيديو' : m.type === 'voice' ? '🎤 رسالة صوتية' : m.type === 'image' ? '🖼️ صورة' : `[${m.type}]`)}
                           </p>
                         </div>
                       </div>

@@ -48,7 +48,7 @@ import confetti from 'canvas-confetti';
 import { toast } from '../utils/appToast';
 import { Room, Message, User, SpeakerSeat, GiftItem } from '../types/chat';
 import { isUserAdminOrOwner, LUXURY_GIFTS } from '../data/seedData';
-import { ANIMATED_GIF_STICKERS } from '../data/stickers';
+import { ANIMATED_GIF_STICKERS, resolveStickerUrl } from '../data/stickers';
 import { JoinRequestsManagerModal } from './JoinRequestsManagerModal';
 import { ArabicMusicPlayerModal } from './ArabicMusicPlayerModal';
 import { ChatWallpapersModal } from './ChatWallpapersModal';
@@ -60,6 +60,7 @@ import { InlineRichText } from './InlineRichText';
 import { offlineQueue } from '../services/offlineQueue';
 import { buildSmartAssistantReply } from '../utils/translateMessage';
 import { compressImageFileToBlob } from '../utils/imageCompression';
+import { validateChatImageFile } from '../utils/imageModeration';
 import { 
   getWallpaperStyleById, 
   ROOM_BACKGROUND_THEMES, 
@@ -373,13 +374,13 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row flex items-start gap-2 justify-start group rounded-xl transition-colors py-1 px-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
             : 'bg-sky-100/70 ring-1 ring-sky-400'
           : isPrivateMsg
-          ? 'border-r-2 border-amber-500 pr-2'
+          ? 'border-r-2 border-amber-500 pr-1.5'
           : ''
       }`}
     >
@@ -509,8 +510,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 <span className={`font-black mx-0.5 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
               </div>
               <img
-                src={msg.stickerUrl}
-                alt=""
+                src={resolveStickerUrl(msg.stickerUrl, msg.stickerLabel)}
+                alt={msg.stickerLabel || 'ملصق'}
                 className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-xl drop-shadow-sm select-none"
                 loading="lazy"
               />
@@ -1944,12 +1945,9 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       toast.warning('غير مسموح بإرسال صور أثناء الكتم أو الحظر');
       return;
     }
-    if (!file.type.startsWith('image/')) {
-      toast.error('يرجى اختيار ملف صورة صالح');
-      return;
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error('حجم الصورة كبير جداً (الحد الأقصى 15 ميجابايت)');
+    const modCheck = await validateChatImageFile(file);
+    if (!modCheck.allowed) {
+      toast.error(modCheck.reason || 'تم حظر هذه الصورة لمخالفتها سياسة المحتوى اللائق 🚫');
       return;
     }
 
@@ -2504,13 +2502,13 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     <div style={getRoomContainerStyle(room.id, currentUser.chatWallpaper, effectiveRoomBackground, effectiveDarkMode)} className={`relative flex flex-col h-full w-full bg-[#f6f8fc] dark:bg-slate-950 overflow-hidden overscroll-none select-none transition-all duration-500 ${isDarkRoomBg ? 'text-white' : 'text-slate-900'}`}>
       
       {/* 1. COMPACT CALM LIGHT SKY-BLUE PINNED ROOM HEADER */}
-      <header className="relative backdrop-blur-md border-b px-2 sm:px-3 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] flex items-center justify-between gap-1.5 shrink-0 shadow-xs z-30 bg-[#EAF5FD]/95 dark:bg-slate-900/95 border-sky-200/80 dark:border-slate-800">
+      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] flex items-center justify-between gap-1 shrink-0 shadow-xs z-30 bg-[#EAF5FD]/95 dark:bg-slate-900/95 border-sky-200/80 dark:border-slate-800">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
-        <div className="flex items-center gap-1.5 pr-0.5 pl-2 sm:pl-3 min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
-            className="w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer"
+            className="w-7.5 h-7.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer"
             title="الرجوع للغرف"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -3450,7 +3448,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         <div
           ref={messagesScrollRef}
           onScroll={handleMessagesScroll}
-          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 sm:px-3.5 py-2 space-y-1 text-right"
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 pl-2.5 sm:pr-1.5 sm:pl-3.5 py-2 space-y-1 text-right"
         >
         {hasMoreOlderMessages && onLoadOlderMessages && (
           <div className="flex justify-center py-1">
@@ -3581,45 +3579,41 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             return (
               <motion.div
                 key={uniqueKey}
-                initial={{ opacity: 0, scale: 0.94, y: 10 }}
+                initial={{ opacity: 0, scale: 0.95, y: 8 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
-                transition={{ duration: 0.28, ease: 'easeOut' }}
-                className="flex justify-center my-2 px-1"
+                exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
+                transition={{ duration: 0.25, ease: 'easeOut' }}
+                className="flex justify-center my-1.5 px-1"
               >
                 <div
                   dir="rtl"
-                  className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-50/95 via-white to-rose-50/90 border border-amber-300/90 px-3.5 py-2.5 max-w-[94%] sm:max-w-md w-full shadow-sm"
+                  data-preserve-light="true"
+                  className="gift-card-shine-pingpong relative rounded-2xl bg-gradient-to-l from-amber-500 via-rose-500 to-purple-600 border border-amber-200/80 px-2.5 py-2 max-w-[92%] sm:max-w-[380px] w-full shadow-md text-white"
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-amber-50 border border-amber-200/90 flex items-center justify-center text-2xl sm:text-3xl shadow-2xs shrink-0 select-none">
+                  <div className="relative z-10 flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-xs border border-white/35 flex items-center justify-center text-xl shadow-xs shrink-0 select-none">
                       {msg.gift.icon || '🎁'}
                     </div>
 
-                    <div className="flex-1 min-w-0 text-right space-y-1.5">
-                      {/* Header: Gift Label & Coins Badge */}
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-black text-amber-800 min-w-0 leading-[1.4]">
-                          <Gift className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                          <span className="whitespace-normal break-words">هدية فاخرة: {msg.gift.name}</span>
+                    <div className="flex-1 min-w-0 text-right space-y-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="inline-flex items-center gap-1 text-[10px] font-black text-amber-100 min-w-0">
+                          <Gift className="w-3 h-3 text-amber-200 shrink-0" />
+                          <span className="truncate">هدية فاخرة: {msg.gift.name}</span>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full bg-amber-100/90 border border-amber-200 text-amber-900 text-[10px] font-black tabular-nums shrink-0">
-                          🪙 {msg.gift.cost.toLocaleString()} كوينز
+                        <span className="px-1.5 py-0.5 rounded-full bg-black/25 border border-white/25 text-amber-200 text-[9.5px] font-black tabular-nums shrink-0">
+                          🪙 {msg.gift.cost.toLocaleString()}
                         </span>
                       </div>
 
-                      {/* Main Text */}
-                      <p className="text-xs sm:text-[13px] text-slate-800 font-bold leading-relaxed break-words">
+                      <p className="text-[11.5px] sm:text-xs text-white font-bold leading-snug break-words">
                         <span>أهدى </span>
-                        <span className="text-indigo-700 font-black">{msg.senderName}</span>
-                        <span> </span>
-                        <span className="text-rose-600 font-black">{msg.gift.name}</span>
-                        <span> إلى </span>
-                        <span className="text-amber-700 font-black">{recipientDisplay}</span>
+                        <span className="text-amber-200 font-black">{msg.senderName}</span>
+                        <span> {msg.gift.name} إلى </span>
+                        <span className="text-yellow-200 font-black">{recipientDisplay}</span>
                       </p>
 
-                      {/* Footer: Action Button & Timestamp cleanly separated */}
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -3634,14 +3628,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                               confetti({ particleCount: 55, spread: 70, origin: { y: 0.6 } });
                             }
                           }}
-                          className="px-2.5 py-1 rounded-full bg-amber-100 hover:bg-amber-200 border border-amber-300/90 text-amber-900 text-[10.5px] font-black inline-flex items-center gap-1 active:scale-95 transition-transform cursor-pointer shrink-0"
+                          className="px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 border border-white/35 text-white text-[10px] font-black inline-flex items-center gap-1 active:scale-95 transition-transform cursor-pointer shrink-0"
                           title="إعادة تشغيل مؤثرات الاحتفال"
                         >
-                          <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
+                          <Sparkles className="w-2.5 h-2.5 text-amber-200 shrink-0" />
                           <span>إعادة الاحتفال</span>
                         </button>
 
-                        <span className="text-[10px] font-medium text-slate-500 tabular-nums shrink-0">
+                        <span className="text-[9.5px] font-bold text-white/80 tabular-nums shrink-0">
                           {formatArabicTime(msg.timestamp)}
                         </span>
                       </div>
