@@ -1073,22 +1073,26 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   const handleSharePostToFriend = async (friend: Friend, post: ForumPost) => {
     const targetId = friend.friendId || friend.id;
     const snippet = (post.text || '').slice(0, 120);
-    await sendDirectMessage(currentUser.id, targetId, {
-      senderId: currentUser.id,
-      senderName: currentUser.name,
-      senderAvatar: currentUser.avatar,
-      senderRole: currentUser.role,
-      senderVipBadge: currentUser.vipBadge,
-      recipientId: targetId,
-      recipientName: friend.name,
-      recipientAvatar: friend.avatar,
-      type: 'private',
-      content: `📌 مشاركة منشور من "${post.authorName}":\n${snippet}${post.text.length > 120 ? '...' : ''}`,
-      timestamp: Date.now(),
-      status: 'sent',
-    });
-    setSharePostModal(null);
-    toast.success(`تمت مشاركة المنشور مع ${friend.name} في الخاص ✉️`);
+    try {
+      await sendDirectMessage(currentUser.id, targetId, {
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        senderAvatar: currentUser.avatar,
+        senderRole: currentUser.role,
+        senderVipBadge: currentUser.vipBadge,
+        recipientId: targetId,
+        recipientName: friend.name,
+        recipientAvatar: friend.avatar,
+        type: 'private',
+        content: `📌 مشاركة منشور من "${post.authorName}":\n${snippet}${post.text.length > 120 ? '...' : ''}`,
+        timestamp: Date.now(),
+        status: 'sent',
+      });
+      setSharePostModal(null);
+      toast.success(`تمت مشاركة المنشور مع ${friend.name} في الخاص ✉️`);
+    } catch {
+      toast.error('تعذر مشاركة المنشور في الخاص، تأكد من الاتصال');
+    }
   };
 
   const filteredPosts = useMemo(() => {

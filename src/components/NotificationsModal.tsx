@@ -45,6 +45,16 @@ function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
       iconBgClass: 'bg-violet-100/90 dark:bg-violet-950/60 border-violet-200 dark:border-violet-800',
     };
   }
+  if (kind === 'friend_request') {
+    return {
+      icon: '🤝',
+      catLabel: 'الصداقة',
+      title: 'طلب صداقة جديد',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-800',
+      accentBorderClass: 'border-r-4 border-r-emerald-500',
+      iconBgClass: 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
+    };
+  }
   if (kind === 'app_update') {
     return {
       icon: '🚀',
@@ -77,7 +87,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   highlightedUnreadIds = [],
   notificationBgPresetId,
 }) => {
-  const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'app_update', 'info']);
+  const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'friend_request', 'app_update', 'info']);
   const highlightedSet = new Set(highlightedUnreadIds);
   const activePreset = getNotificationBgPresetById(notificationBgPresetId);
 

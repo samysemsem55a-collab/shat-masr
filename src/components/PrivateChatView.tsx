@@ -85,6 +85,7 @@ interface PrivateChatViewProps {
   allRegisteredUsers?: User[];
   onUpdateUser?: (user: User) => void;
   onChatActiveChange?: (isActive: boolean) => void;
+  onActiveContactIdChange?: (peerId: string | null) => void;
   onPromptRegister?: () => void;
   unreadBySender?: Record<string, number>;
   unreadMessagesBySender?: UnreadSenderSummary[];
@@ -120,6 +121,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   onOpenWallet,
   onUpdateUser,
   onChatActiveChange,
+  onActiveContactIdChange,
   onPromptRegister,
   unreadBySender = {},
   unreadMessagesBySender = [],
@@ -148,7 +150,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
   useEffect(() => {
     onChatActiveChange?.(Boolean(activeContact));
-  }, [activeContact, onChatActiveChange]);
+    onActiveContactIdChange?.(activeContact?.id || null);
+  }, [activeContact, onChatActiveChange, onActiveContactIdChange]);
 
   // Modals: Calls, Coins Transfer, Wallpapers & Luxury Virtual Gifts
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
@@ -1100,7 +1103,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const sendVoiceMessagePayload = async (audioDataUrl: string, durationSec: number) => {
     if (!activeContact) return;
     sounds.playMessageSent();
+    const tempId = `dm_voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+      id: tempId,
+      tempId,
+      clientId: tempId,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
@@ -1126,13 +1133,18 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       });
     } catch (err) {
       console.warn("Direct voice send error:", err);
+      toast.error('تعذر إرسال الرسالة الصوتية — يرجى التحقق من الاتصال');
     }
   };
 
   const handleSendVoiceFallback = async () => {
     if (!activeContact) return;
     sounds.playMessageSent();
+    const tempId = `dm_voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+      id: tempId,
+      tempId,
+      clientId: tempId,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
@@ -1155,7 +1167,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         if (prev.some(m => m.id === sent.id)) return prev;
         return [...prev, sent];
       });
-    } catch (err) {}
+    } catch (err) {
+      console.warn('Direct voice fallback error:', err);
+      toast.error('تعذر إرسال الرسالة الصوتية — يرجى التحقق من الاتصال');
+    }
   };
 
   const handleSelectFriendForChat = (friend: Friend) => {
@@ -2633,6 +2648,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               content: `تم تحويل ${amount.toLocaleString()} كوينز من ${currentUser.name} إلى ${activeContact.name} بنجاح! 🪙`,
               timestamp: Date.now(),
               status: 'sent'
+            }).catch((err) => {
+              console.warn('Coins transfer DM notice error:', err);
+              toast.error('تعذر إرسال إشعار التحويل في المحادثة الخاصة');
             });
           }}
         />

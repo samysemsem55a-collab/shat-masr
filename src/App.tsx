@@ -505,7 +505,7 @@ export default function App() {
   const [isFriendRequestsOpen, setIsFriendRequestsOpen] = useState(false);
 
   const unreadFriendRequestsCount = useMemo(
-    () => pendingFriendRequests.filter((r) => !seenFriendRequestIds.has(r.id)).length,
+    () => pendingFriendRequests.filter((r) => !seenFriendRequestIds.has(`${r.id}:${r.createdAt || 0}`)).length,
     [pendingFriendRequests, seenFriendRequestIds]
   );
 
@@ -1551,6 +1551,10 @@ export default function App() {
   isInsidePrivateChatRef.current = isInsidePrivateChat;
   const targetChatUserRef = useRef(targetChatUser);
   targetChatUserRef.current = targetChatUser;
+  const activePrivatePeerIdRef = useRef<string | null>(null);
+  const handleActivePrivatePeerChange = useCallback((peerId: string | null) => {
+    activePrivatePeerIdRef.current = peerId;
+  }, []);
 
   // Listen for real-time incoming direct messages across the entire app (supports registered users & online guests via ID/sessionId)
   useEffect(() => {
@@ -1567,10 +1571,11 @@ export default function App() {
         if (rawMsg.id && rawMsg.senderId) {
           acknowledgePrivateMessageDelivered(getConvId(me.id, rawMsg.senderId), rawMsg.id).catch(() => {});
         }
+        const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
         const isViewingThisSender =
           (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
           isInsidePrivateChatRef.current &&
-          targetChatUserRef.current?.id === rawMsg.senderId;
+          activePeerId === rawMsg.senderId;
 
         // Track per-sender unread incoming message count (deduplicated across WebSocket + BroadcastChannel)
         const dmDedupKey = rawMsg.id || `${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}_${rawMsg.content || ''}`;
@@ -1718,10 +1723,11 @@ export default function App() {
             records.forEach((rec) => {
               const clearedAt = recentlyClearedPeerRef.current.get(rec.senderId) || 0;
               if (now - clearedAt < 2500) return;
+              const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
               const isViewingPeer =
                 (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
                 isInsidePrivateChatRef.current &&
-                targetChatUserRef.current?.id === rec.senderId;
+                activePeerId === rec.senderId;
               if (isViewingPeer) return;
 
               dbIds.add(rec.senderId);
@@ -1854,10 +1860,15 @@ export default function App() {
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setPendingFriendRequests(pending);
       if (pending.length > 0) {
-        const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(r.id));
+        const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(`${r.id}:${r.createdAt || 0}`));
         if (unseen.length > 0) {
-          unseen.forEach(r => seenFriendBannerIdsRef.current.add(r.id));
+          unseen.forEach(r => seenFriendBannerIdsRef.current.add(`${r.id}:${r.createdAt || 0}`));
           const newest = unseen[0];
+          setFriendReqBanner(newest);
+          if (friendReqBannerTimerRef.current) clearTimeout(friendReqBannerTimerRef.current);
+          friendReqBannerTimerRef.current = setTimeout(() => {
+            setFriendReqBanner((curr) => (curr?.id === newest.id ? null : curr));
+          }, 10000);
           sounds.playMessageReceived();
           if (typeof document !== 'undefined' && document.hidden) {
             triggerExternalBrowserNotification(
@@ -1869,7 +1880,10 @@ export default function App() {
         }
       }
     });
-    return () => unsub();
+    return () => {
+      unsub();
+      if (friendReqBannerTimerRef.current) clearTimeout(friendReqBannerTimerRef.current);
+    };
   }, [currentUser.id, isProfileReady]);
 
   // Dedicated onSnapshot listener: Real-time Room Invitations (works inside active room & anywhere)
@@ -2019,7 +2033,9 @@ export default function App() {
             sounds.playNotificationChime();
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
-                item.kind === 'story_like' || item.kind === 'story_comment'
+                item.kind === 'friend_request'
+                  ? 'طلب صداقة جديد'
+                  : item.kind === 'story_like' || item.kind === 'story_comment'
                   ? 'إشعار جديد على قصتك'
                   : 'إشعار جديد في المنتدى',
                 item.message,
@@ -2983,7 +2999,7 @@ export default function App() {
     closeAllModals();
     setSeenFriendRequestIds((prev) => {
       const next = new Set(prev);
-      pendingFriendRequests.forEach((r) => next.add(r.id));
+      pendingFriendRequests.forEach((r) => next.add(`${r.id}:${r.createdAt || 0}`));
       return next;
     });
     setIsFriendRequestsOpen(true);
@@ -3099,8 +3115,14 @@ export default function App() {
     setIncomingCall(null);
     setActiveRoom(null);
     setTargetChatUser(null);
+    activePrivatePeerIdRef.current = null;
     setIsInsidePrivateChat(false);
     setIsPrivateChatDrawerOpen(false);
+    setPendingFriendRequests([]);
+    setSeenFriendRequestIds(new Set());
+    seenFriendBannerIdsRef.current.clear();
+    setFriendReqBanner(null);
+    setUnreadSendersMap({});
     setCurrentTab('home');
 
     try {
@@ -3428,6 +3450,61 @@ export default function App() {
                     } catch {}
                     setAppUpdateNotice(null);
                   }}
+                  aria-label="إغلاق"
+                  className="p-1 rounded-full hover:bg-white/20 text-white/90 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Incoming Friend Request Top Banner */}
+          {friendReqBanner && (
+            <motion.div
+              key={`freq-${friendReqBanner.id}-${friendReqBanner.createdAt || 0}`}
+              initial={{ opacity: 0, y: -12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.97 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-emerald-600 to-teal-600 text-white border border-emerald-400/50 shadow-xl"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
+                  {friendReqBanner.senderAvatar ? (
+                    <img src={friendReqBanner.senderAvatar} alt={friendReqBanner.senderName} className="w-full h-full object-cover" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black leading-snug truncate">
+                    طلب صداقة جديد من {friendReqBanner.senderName} 🤝
+                  </p>
+                  <p className="text-[10.5px] text-emerald-100 truncate">
+                    اضغط قبول لإضافته إلى أصدقائك فوراً
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleAcceptFriendRequest(friendReqBanner)}
+                  className="px-2.5 py-1 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer flex items-center gap-1"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>قبول</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeclineFriendRequest(friendReqBanner.id, friendReqBanner.senderId || friendReqBanner.fromId)}
+                  className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black cursor-pointer"
+                >
+                  رفض
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFriendReqBanner(null)}
                   aria-label="إغلاق"
                   className="p-1 rounded-full hover:bg-white/20 text-white/90 cursor-pointer"
                 >
@@ -3924,11 +4001,13 @@ export default function App() {
                   targetUser={targetChatUser}
                   onClearTargetUser={() => {
                     setTargetChatUser(null);
+                    activePrivatePeerIdRef.current = null;
                     setIsInsidePrivateChat(false);
                   }}
                   globalOnlineUsers={trulyOnlineUsers}
                   allRegisteredUsers={allRegisteredUsers}
                   onChatActiveChange={setIsInsidePrivateChat}
+                  onActiveContactIdChange={handleActivePrivatePeerChange}
                   onOpenUserProfile={(u) => setSelectedProfileUser(u)}
                   onUpdateUser={(updated) => {
                     const merged = { ...currentUserRef.current, ...updated };
@@ -4170,17 +4249,22 @@ export default function App() {
             >
               <PrivateChatView
                 isDrawer
-                onCloseDrawer={() => setIsPrivateChatDrawerOpen(false)}
+                onCloseDrawer={() => {
+                  activePrivatePeerIdRef.current = null;
+                  setIsPrivateChatDrawerOpen(false);
+                }}
                 currentUser={currentUser}
                 onOpenWallet={openWallet}
                 targetUser={targetChatUser}
                 onClearTargetUser={() => {
                   setTargetChatUser(null);
+                  activePrivatePeerIdRef.current = null;
                   setIsInsidePrivateChat(false);
                 }}
                 globalOnlineUsers={trulyOnlineUsers}
                 allRegisteredUsers={allRegisteredUsers}
                 onChatActiveChange={setIsInsidePrivateChat}
+                onActiveContactIdChange={handleActivePrivatePeerChange}
                 onOpenUserProfile={(u) => {
                   setIsPrivateChatDrawerOpen(false);
                   setSelectedProfileUser(u);
