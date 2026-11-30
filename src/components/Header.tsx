@@ -143,7 +143,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   };
 
   return (
-    <header dir="rtl" className="relative shrink-0 z-[50] bg-gradient-to-l from-[#EAF5FD]/95 via-[#EFF7FE]/95 to-[#E6F1FC]/95 dark:from-slate-900/95 dark:via-slate-900/95 dark:to-slate-950/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 px-1.5 sm:px-4 py-2 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] shadow-sm transition-colors duration-300">
+    <header dir="rtl" className="relative shrink-0 z-[50] bg-gradient-to-l from-[#EAF5FD]/95 via-[#EFF7FE]/95 to-[#E6F1FC]/95 dark:from-slate-900/95 dark:via-slate-900/95 dark:to-slate-950/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 px-1.5 sm:px-4 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] shadow-sm transition-colors duration-300">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-1 sm:gap-1.5">
 
         {/* Primary Header Row: Profile + Desktop Brand/Pills + Symmetrical Icon Toolbar */}

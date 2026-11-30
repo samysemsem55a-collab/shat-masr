@@ -26,7 +26,6 @@ import {
   Coins,
   Image as ImageIcon,
   Smile,
-  Sticker,
   Loader2,
   Maximize2,
   MoreVertical,
@@ -60,7 +59,7 @@ import { LuxuryGiftModal } from './LuxuryGiftModal';
 import { CallModal } from './CallModal';
 import { CoinsTransferModal } from './CoinsTransferModal';
 import { ChatWallpapersModal } from './ChatWallpapersModal';
-import { ANIMATED_GIF_STICKERS, CURATED_EMOJIS, resolveStickerUrl } from '../data/stickers';
+import { CURATED_EMOJIS } from '../data/stickers';
 import { toast } from '../utils/appToast';
 import { getWallpaperStyleById, DEFAULT_CHAT_WALLPAPER_ID } from '../data/wallpapers';
 import { AvatarWithFrame } from './AvatarWithFrame';
@@ -143,6 +142,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const [activeContact, setActiveContact] = useState<ChatContact | null>(null);
   const activeContactIdRef = useRef<string | null>(null);
   activeContactIdRef.current = activeContact?.id || null;
+  const onMarkSenderReadRef = useRef(onMarkSenderRead);
+  onMarkSenderReadRef.current = onMarkSenderRead;
+  const lastMarkedBatchRef = useRef<string>('');
 
   useEffect(() => {
     onChatActiveChange?.(Boolean(activeContact));
@@ -151,7 +153,6 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   // Modals: Calls, Coins Transfer, Wallpapers & Luxury Virtual Gifts
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
   const [isWallpapersModalOpen, setIsWallpapersModalOpen] = useState(false);
-  const [isLeavePrivateConfirmOpen, setIsLeavePrivateConfirmOpen] = useState(false);
   const [callModalState, setCallModalState] = useState<{
     isOpen: boolean;
     callType: 'audio' | 'video';
@@ -163,9 +164,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   });
   const [isCoinsTransferOpen, setIsCoinsTransferOpen] = useState(false);
 
-  // Emoji & Animated Emojis Picker + Media Upload + Lightbox + Swipe-to-Reply States
+  // Emoji Picker + Media Upload + Lightbox + Swipe-to-Reply States
   const [isEmojiStickerOpen, setIsEmojiStickerOpen] = useState(false);
-  const [emojiStickerTab, setEmojiStickerTab] = useState<'emojis' | 'animated'>('emojis');
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
@@ -332,7 +332,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   // 3. Handle External Navigation & Reconciliation from UserProfileModal / OnlineUsersModal / App
   useEffect(() => {
     if (targetUser && targetUser.id && targetUser.id !== currentUser.id) {
-      onMarkSenderRead?.(targetUser.id);
+      onMarkSenderReadRef.current?.(targetUser.id);
       const isOnline = globalOnlineUsers.some(u => u.id === targetUser.id) || targetUser.isOnline;
       const targetContact: ChatContact = {
         id: targetUser.id,
@@ -345,9 +345,14 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         lastMessageTime: 'الآن',
         unreadCount: 0
       };
-      setActiveContact(targetContact);
+      setActiveContact((prev) => {
+        if (prev && prev.id === targetContact.id && prev.name === targetContact.name && prev.avatar === targetContact.avatar) {
+          return prev;
+        }
+        return targetContact;
+      });
     }
-  }, [targetUser?.id, targetUser?.name, targetUser?.avatar, currentUser.id, reconcileEpoch]);
+  }, [targetUser?.id, targetUser?.name, targetUser?.avatar, currentUser.id]);
 
   // 4. Real-time Messages for Active 1-on-1 Chat (pure onSnapshot, expanding limit for older history without getDocs)
   const [liveMessages, setLiveMessages] = useState<Message[]>([]);
@@ -446,16 +451,18 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   useEffect(() => {
     if (!activeContact?.id || !currentUser?.id) return;
     if (activeUnreadCount > 0) {
-      onMarkSenderRead?.(activeContact.id);
+      onMarkSenderReadRef.current?.(activeContact.id);
     }
     if (messages.length === 0) return;
-    const hasUnread = messages.some(
-      (m) => m.senderId !== currentUser.id && m.status !== 'seen' && m.status !== 'read'
-    );
-    if (hasUnread) {
-      markDirectMessagesAsRead(currentUser.id, activeContact.id, messages);
-    }
-  }, [activeContact?.id, currentUser?.id, messages, activeUnreadCount, onMarkSenderRead]);
+    const unreadIds = messages
+      .filter((m) => m.senderId !== currentUser.id && m.status !== 'seen' && m.status !== 'read')
+      .map((m) => m.id);
+    if (unreadIds.length === 0) return;
+    const batchKey = `${activeContact.id}::${unreadIds.join(',')}`;
+    if (lastMarkedBatchRef.current === batchKey) return;
+    lastMarkedBatchRef.current = batchKey;
+    markDirectMessagesAsRead(currentUser.id, activeContact.id, messages);
+  }, [activeContact?.id, currentUser?.id, messages, activeUnreadCount]);
 
   const [inputText, setInputText] = useState('');
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
@@ -639,6 +646,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     setActiveContextMenu(null);
     setMessages(prev => prev.filter(m => m.id !== msgId));
     await deleteDirectMessage(currentUser.id, activeContact.id, msgId);
+    toast.success('تم حذف الرسالة 🗑️');
   };
 
   const handleMessagesScroll = () => {
@@ -1006,74 +1014,6 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       console.warn('Direct message send failed:', err);
       toast.error('تعذر إرسال الرسالة — اضغط على 🌍❌ لإعادة المحاولة');
       setMessages(prev => prev.map(m => (m.id === tempId ? { ...m, status: 'failed' } : m)));
-    }
-  };
-
-  const handleSendSticker = async (stk: { id: string; gifUrl: string; label: string; emoji: string }) => {
-    if (!activeContact) return;
-    sounds.playMessageSent();
-    setIsEmojiStickerOpen(false);
-    const activeReply = replyingTo
-      ? {
-          id: replyingTo.id,
-          senderName: replyingTo.senderName,
-          content: replyingTo.content || replyingTo.text || '',
-          type: replyingTo.type,
-        }
-      : undefined;
-    setReplyingTo(null);
-    const tempId = `temp_dm_stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const convId = getConversationId(currentUser.id, activeContact.id);
-    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
-      id: tempId,
-      tempId,
-      clientId: tempId,
-      roomId: convId,
-      senderId: currentUser.id,
-      senderName: currentUser.name,
-      senderAvatar: currentUser.avatar,
-      senderRole: currentUser.role,
-      senderVipBadge: currentUser.vipBadge,
-      badges: currentUser.badges || ['عضو نشط'],
-      recipientId: activeContact.id,
-      recipientName: activeContact.name,
-      recipientAvatar: activeContact.avatar,
-      recipientSessionId: getActivePeerSessionId(),
-      type: 'sticker',
-      stickerUrl: stk.gifUrl,
-      stickerLabel: stk.label,
-      stickerEmoji: stk.emoji,
-      content: stk.label,
-      text: stk.label,
-      replyTo: activeReply,
-      createdAt: Date.now(),
-      timestamp: Date.now(),
-      status: 'sent',
-    };
-
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      const offlineMsg: Message = { ...(newMsg as Message), id: tempId, tempId, roomId: convId, status: 'pending_offline' };
-      setMessages((prev) => [...prev, offlineMsg]);
-      offlineQueue.enqueue({
-        id: tempId,
-        targetType: 'dm',
-        targetId: convId,
-        recipientId: activeContact.id,
-        recipientSessionId: getActivePeerSessionId(),
-        message: offlineMsg,
-        queuedAt: Date.now(),
-      });
-      return;
-    }
-
-    const optimisticMsg: Message = { ...(newMsg as Message), id: tempId, tempId, roomId: convId, status: 'sent' };
-    isNearBottomRef.current = true;
-    setMessages((prev) => [...prev, optimisticMsg]);
-    try {
-      const sent = await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
-      setMessages((prev) => prev.map((m) => (m.id === tempId || m.tempId === tempId ? sent : m)));
-    } catch {
-      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m)));
     }
   };
 
@@ -1686,12 +1626,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 };
 
             return (
-              <div className="relative z-20 w-full px-2 sm:px-3.5 py-2 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] sm:py-2.5 bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] sm:py-1.5 bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
                 {/* Zone 1: Back + Peer Avatar & Status */}
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
                     type="button"
-                    onClick={() => setIsLeavePrivateConfirmOpen(true)}
+                    onClick={() => {
+                      setActiveContact(null);
+                      if (onClearTargetUser) onClearTargetUser();
+                    }}
                     className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 active:scale-95 border border-sky-200/80 dark:border-slate-700 transition cursor-pointer"
                     title="الرجوع إلى القائمة"
                   >
@@ -2141,7 +2084,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     }}
                     className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-1 cursor-pointer select-text transition-transform active:scale-[0.99] ${
                     msg.type === 'sticker'
-                      ? 'bg-white/95 dark:bg-slate-800/95 backdrop-blur-md text-slate-900 dark:text-slate-100 border border-sky-200/80 dark:border-slate-700 shadow-xs'
+                      ? 'bg-transparent border-0 shadow-none p-1 text-slate-900 dark:text-slate-100'
                       : isMe
                       ? 'bg-gradient-to-l from-[#1E96E8] to-[#2196F3] text-white border border-sky-400/30 rounded-tr-none shadow-sm'
                       : 'bg-white/95 dark:bg-slate-800/95 backdrop-blur-md text-slate-900 dark:text-slate-100 border border-sky-100 dark:border-slate-700 rounded-tl-none shadow-xs'
@@ -2168,18 +2111,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       </div>
                     )}
                     {msg.type === 'sticker' ? (
-                      msg.stickerUrl ? (
-                        <img
-                          src={resolveStickerUrl(msg.stickerUrl, msg.stickerLabel)}
-                          alt={msg.stickerLabel || 'ملصق'}
-                          className="w-20 h-20 object-contain rounded-xl select-none"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <p className="leading-relaxed whitespace-pre-wrap font-medium text-slate-900 dark:text-slate-100">
-                          <InlineRichText text={msg.stickerEmoji || msg.content || '✨'} />
-                        </p>
-                      )
+                      <span className="inline-block text-2xl leading-none select-none">
+                        <InlineRichText text={msg.stickerEmoji || msg.content || '✨'} />
+                      </span>
                     ) : msg.type === 'image' && (msg.mediaUrl || msg.imageUrl) ? (
                       <div className="space-y-1.5">
                         <BlurredChatImage
@@ -2372,74 +2306,34 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
           {/* Bottom Chat Bar: Full-Width Mobile + Emoji/Sticker Drawer + Media Picker */}
           <div ref={emojiStickerPanelRef} className="relative w-full p-2 sm:p-3 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 flex items-center gap-1 sm:gap-2 shrink-0 pb-[calc(env(safe-area-inset-bottom,0px)+10px)] sm:pb-3 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
-            {/* Compact Circular Telegram/WhatsApp-Style Emoji & Animated GIF Stickers Picker */}
+            {/* Compact WhatsApp-Style Emotes Picker */}
             {isEmojiStickerOpen && (
               <div className="absolute bottom-full left-2 right-2 sm:left-auto sm:right-3 mb-2 sm:w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 z-[100] space-y-2 animate-in slide-in-from-bottom-2">
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] font-black">
-                  <button
-                    type="button"
-                    onClick={() => setEmojiStickerTab('emojis')}
-                    className={`py-1.5 rounded-lg flex items-center justify-center gap-1 transition cursor-pointer ${
-                      emojiStickerTab === 'emojis' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    <Smile className="w-3.5 h-3.5" />
-                    <span>إيموجي 😊</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEmojiStickerTab('animated')}
-                    className={`py-1.5 rounded-lg flex items-center justify-center gap-1 transition cursor-pointer ${
-                      emojiStickerTab === 'animated' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                    }`}
-                  >
-                    <Sticker className="w-3.5 h-3.5" />
-                    <span>ملصقات متحركة ✨</span>
-                  </button>
+                <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Smile className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>إيموجي واتساب 😊</span>
+                  </span>
                 </div>
-
-                {emojiStickerTab === 'emojis' ? (
-                  <div className="max-h-48 overflow-y-auto space-y-2 pr-0.5">
-                    {CURATED_EMOJIS.map((group) => (
-                      <div key={group.label} className="space-y-1">
-                        <span className="text-[10px] font-black text-slate-500 dark:text-slate-400 block">{group.label}</span>
-                        <div className="grid grid-cols-8 gap-1">
-                          {group.emojis.map((em, i) => (
-                            <button
-                              key={`${group.label}_${i}`}
-                              type="button"
-                              onClick={() => handleInsertEmojiAtCursor(em)}
-                              className="w-8 h-8 rounded-full hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-center text-base hover:scale-115 active:scale-95 transition-transform cursor-pointer"
-                            >
-                              {em}
-                            </button>
-                          ))}
-                        </div>
+                <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">
+                  {CURATED_EMOJIS.map((group) => (
+                    <div key={group.label} className="space-y-1">
+                      <span className="text-[10px] font-black text-slate-500 dark:text-slate-400 block">{group.label}</span>
+                      <div className="grid grid-cols-8 gap-1">
+                        {group.emojis.map((em, i) => (
+                          <button
+                            key={`${group.label}_${i}`}
+                            type="button"
+                            onClick={() => handleInsertEmojiAtCursor(em)}
+                            className="w-8 h-8 rounded-full hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-center text-base hover:scale-115 active:scale-95 transition-transform cursor-pointer"
+                          >
+                            {em}
+                          </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="max-h-52 overflow-y-auto p-1 pr-0.5">
-                    <div className="grid grid-cols-4 gap-2">
-                      {ANIMATED_GIF_STICKERS.map((stk) => (
-                        <button
-                          key={stk.id}
-                          type="button"
-                          onClick={() => handleSendSticker(stk)}
-                          aria-label={stk.label}
-                          className="p-2 rounded-2xl bg-slate-50 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                        >
-                          <img
-                            src={stk.gifUrl}
-                            alt=""
-                            className="w-12 h-12 object-contain"
-                            loading="lazy"
-                          />
-                        </button>
-                      ))}
                     </div>
-                  </div>
-                )}
+                  ))}
+                </div>
               </div>
             )}
 
@@ -2616,6 +2510,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     onClick={() => {
                       navigator.clipboard.writeText(activeContextMenu.msg.content);
                       setActiveContextMenu(null);
+                      toast.success('تم نسخ نص الرسالة 📋');
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold flex items-center gap-2 transition min-h-[40px]"
                   >
@@ -2795,54 +2690,6 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         onUpdateUser={onUpdateUser}
         onOpenWallet={onOpenWallet}
       />
-
-      {isLeavePrivateConfirmOpen && (
-        <div
-          dir="rtl"
-          onClick={() => setIsLeavePrivateConfirmOpen(false)}
-          className="fixed inset-0 z-[260] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 text-right"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-sky-100 dark:bg-sky-950/60 text-[#1E96E8] flex items-center justify-center shrink-0">
-                <ArrowRight className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-black text-slate-900 dark:text-white">الخروج من المحادثة</h3>
-                {activeContact?.name && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[220px]">{activeContact.name}</p>
-                )}
-              </div>
-            </div>
-            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-              هل تريد الخروج من المحادثة الخاصة والعودة للقائمة فعلاً؟
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsLeavePrivateConfirmOpen(false);
-                  setActiveContact(null);
-                  if (onClearTargetUser) onClearTargetUser();
-                }}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"
-              >
-                نعم، خروج
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsLeavePrivateConfirmOpen(false)}
-                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
-              >
-                إلغاء والبقاء
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
     </div>
   );

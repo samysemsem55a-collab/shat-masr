@@ -63,8 +63,8 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
       if (result.success && result.user) {
         const finalUser: User = {
           ...result.user,
-          ...(isAgeValid ? { age: parsedAge } : {}),
-          ...(isGenderValid ? { gender: memberGender } : {}),
+          ...(isAgeValid && !result.user.age ? { age: parsedAge } : {}),
+          ...(isGenderValid && !result.user.gender ? { gender: memberGender } : {}),
         };
         localStorage.setItem('shat_masr_has_entered', 'true');
         localStorage.setItem('arab_chat_user', JSON.stringify(finalUser));

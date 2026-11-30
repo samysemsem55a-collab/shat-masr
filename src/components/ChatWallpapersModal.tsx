@@ -72,7 +72,7 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
   onSelectRoomBackground,
   initialMode = 'personal',
 }) => {
-  const canEditRoomBg = Boolean(isModerator && onSelectRoomBackground);
+  const canEditRoomBg = Boolean(onSelectRoomBackground);
   const activeWallpaperId = currentUser.chatWallpaper || DEFAULT_CHAT_WALLPAPER_ID;
 
   const [modalMode, setModalMode] = useState<'personal' | 'room' | 'notifications'>(
@@ -168,7 +168,11 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     sounds.playMessageSent();
     onSelectRoomBackground(themeId);
     const chosen = ROOM_BACKGROUND_THEMES.find((t) => t.id === themeId);
-    toast.success(`تم تطبيق وحفظ خلفية الغرفة (${chosen?.name || 'الافتراضية'}) للجميع ✅`);
+    toast.success(
+      isModerator
+        ? `تم تطبيق وحفظ خلفية الغرفة (${chosen?.name || 'الافتراضية'}) للجميع ✅`
+        : `تم تطبيق خلفية الغرفة (${chosen?.name || 'الافتراضية'}) لشات الغرفة ✅`
+    );
     onClose();
   };
 
@@ -275,7 +279,7 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
-              خلفية الغرفة للجميع 🌟
+              {isModerator ? 'خلفية الغرفة للجميع 🌟' : 'خلفية الغرفة 🌟'}
             </button>
           )}
         </div>
@@ -458,7 +462,13 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-sm transition active:scale-95 flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <Check className="w-4 h-4" />
-                <span>{isPreviewedRoomActive ? 'حفظ وتأكيد الخلفية' : 'تطبيق وحفظ خلفية الغرفة للجميع'}</span>
+                <span>
+                  {isPreviewedRoomActive
+                    ? 'حفظ وتأكيد الخلفية'
+                    : isModerator
+                    ? 'تطبيق وحفظ خلفية الغرفة للجميع'
+                    : 'تطبيق خلفية الغرفة'}
+                </span>
               </button>
             </div>
           </>

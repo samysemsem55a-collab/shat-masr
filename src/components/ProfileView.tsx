@@ -343,7 +343,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         maxBytes: 140 * 1024,
       });
       setAvatarUrl(compressed);
-      onUpdateUser({ avatar: compressed });
+      onUpdateUser({ avatar: compressed, hasCustomAvatar: true });
       setShowAvatarModal(false);
       toast.success('تم تحديث صورتك الشخصية من الهاتف بنجاح 📸');
     } catch {
@@ -352,7 +352,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         if (event.target?.result) {
           const newUrl = event.target.result as string;
           setAvatarUrl(newUrl);
-          onUpdateUser({ avatar: newUrl });
+          onUpdateUser({ avatar: newUrl, hasCustomAvatar: true });
           setShowAvatarModal(false);
           toast.success('تم تحديث صورتك الشخصية بنجاح 📸');
         }
@@ -363,7 +363,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleSelectAvatarPreset = (url: string) => {
     setAvatarUrl(url);
-    onUpdateUser({ avatar: url });
+    onUpdateUser({ avatar: url, hasCustomAvatar: true });
     setShowAvatarModal(false);
     toast.success('تم اختيار الصورة الرمزية بنجاح ✨');
   };
@@ -475,8 +475,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       profileBanner.startsWith('http') ||
       profileBanner.startsWith('/');
 
+    const finalName = name.trim() || currentUser.name;
+    const isNameCustomized =
+      Boolean(currentUser.hasCustomName) ||
+      (finalName !== currentUser.name && finalName !== (currentUser.googleDisplayName || ''));
+    const isAvatarCustomized =
+      Boolean(currentUser.hasCustomAvatar) ||
+      (avatarUrl !== currentUser.avatar && avatarUrl !== (currentUser.googlePhotoURL || ''));
+
     onUpdateUser({
-      name: name.trim() || currentUser.name,
+      name: finalName,
       bio,
       country,
       countryFlag,
@@ -488,6 +496,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ...(isVipUser ? { favoriteMusicUrl: favoriteMusicUrl.trim() } : {}),
       avatar: avatarUrl,
       allowPrivateMessages,
+      hasCustomName: isNameCustomized,
+      hasCustomAvatar: isAvatarCustomized,
     });
     toast.success('تم حفظ كافة التغييرات وتحديث ملفك الشخصي فوراً ✅');
   };

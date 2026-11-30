@@ -68,6 +68,10 @@ export interface User {
     directMessages: boolean;
     gifts: boolean;
   };
+  hasCustomName?: boolean;
+  hasCustomAvatar?: boolean;
+  googleDisplayName?: string;
+  googlePhotoURL?: string;
 }
 
 export interface ChatWallpaper {

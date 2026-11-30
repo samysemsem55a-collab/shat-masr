@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, CheckCheck, Eye } from 'lucide-react';
+import { Check, CheckCheck } from 'lucide-react';
 import { Message } from '../types/chat';
 
 interface MessageStatusIconProps {
@@ -50,15 +50,15 @@ export const MessageStatusIcon: React.FC<MessageStatusIconProps> = React.memo(({
   }
 
   if (status === 'seen' || status === 'read') {
-    const eyeClass =
+    const readCheckClass =
       variant === 'dm-sent'
-        ? 'text-white'
+        ? 'text-[#7dd3fc] drop-shadow-[0_1px_2px_rgba(2,132,199,0.45)]'
         : variant === 'room-dark'
-        ? 'text-sky-300'
-        : 'text-sky-600';
+        ? 'text-[#38bdf8]'
+        : 'text-[#0284c7]';
     return (
-      <span className={`inline-flex items-center justify-center shrink-0 ${eyeClass}`} title="تمت القراءة">
-        <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
+      <span className={`inline-flex items-center justify-center shrink-0 ${readCheckClass}`} title="تمت القراءة">
+        <CheckCheck className="w-3.5 h-3.5" strokeWidth={2.3} />
       </span>
     );
   }
@@ -66,13 +66,13 @@ export const MessageStatusIcon: React.FC<MessageStatusIconProps> = React.memo(({
   if (status === 'delivered') {
     const checkClass =
       variant === 'dm-sent'
-        ? 'text-white/95'
+        ? 'text-white/80'
         : variant === 'room-dark'
-        ? 'text-sky-200'
-        : 'text-sky-600';
+        ? 'text-slate-300'
+        : 'text-slate-400';
     return (
       <span className={`inline-flex items-center justify-center shrink-0 ${checkClass}`} title="تم الاستلام">
-        <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.8} />
+        <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.9} />
       </span>
     );
   }

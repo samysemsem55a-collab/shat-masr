@@ -133,7 +133,6 @@ export const FloatingMiniRadioBar: React.FC<FloatingMiniRadioBarProps> = React.m
         <button
           type="button"
           onClick={() => {
-            globalRadioPlayer.pause();
             setDismissed(true);
           }}
           className="w-7 h-7 rounded-lg bg-black/25 hover:bg-black/40 text-white border border-white/30 flex items-center justify-center shrink-0 cursor-pointer"

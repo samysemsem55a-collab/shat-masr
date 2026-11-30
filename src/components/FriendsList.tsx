@@ -31,15 +31,24 @@ export const FriendsList: React.FC<FriendsListProps> = ({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!currentUser?.id) return;
-    setLoading(true);
-
+    if (!currentUser?.id) {
+      setLoading(false);
+      return;
+    }
+    let settled = false;
     const unsub = subscribeToFriendsList(currentUser.id, (loadedFriends) => {
+      settled = true;
       setFriends(loadedFriends || []);
       setLoading(false);
     });
+    const fallbackTimer = setTimeout(() => {
+      if (!settled) setLoading(false);
+    }, 800);
 
-    return () => unsub();
+    return () => {
+      clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, [currentUser?.id]);
 
   const handleRemoveFriend = async (friend: Friend, e: React.MouseEvent) => {

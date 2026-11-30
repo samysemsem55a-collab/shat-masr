@@ -19,7 +19,8 @@ import {
   Volume2,
   VolumeX,
   ShieldAlert,
-  X
+  X,
+  Share2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../types/chat';
@@ -134,55 +135,55 @@ const COLOR_META: Record<
 > = {
   red: {
     label: 'الأحمر',
-    bg: 'bg-[#e51a2e]',
-    tokenStyle: 'bg-gradient-to-b from-[#ff384d] via-[#e51a2e] to-[#b00d1e] border-rose-200',
-    capStyle: 'bg-gradient-to-br from-rose-200 via-[#ff384d] to-[#c40f22]',
-    pinOuter: '#990b19',
-    pinInnerLight: '#ff4d5f',
-    pinInnerDark: '#e51a2e',
-    ring: 'ring-rose-300',
-    softBg: 'bg-rose-50 dark:bg-rose-950/40',
+    bg: 'bg-[#e11d48]',
+    tokenStyle: 'bg-gradient-to-b from-[#fb7185] via-[#e11d48] to-[#9f1239] border-rose-200',
+    capStyle: 'bg-gradient-to-br from-rose-200 via-[#e11d48] to-[#9f1239]',
+    pinOuter: '#9f1239',
+    pinInnerLight: '#fb7185',
+    pinInnerDark: '#e11d48',
+    ring: 'ring-rose-400',
+    softBg: 'bg-rose-50 dark:bg-rose-950/50',
     text: 'text-rose-700 dark:text-rose-300',
-    border: 'border-[#e51a2e]',
+    border: 'border-[#e11d48]',
   },
   green: {
     label: 'الأخضر',
-    bg: 'bg-[#0ea94b]',
-    tokenStyle: 'bg-gradient-to-b from-[#25d468] via-[#0ea94b] to-[#087332] border-emerald-200',
-    capStyle: 'bg-gradient-to-br from-emerald-200 via-[#25d468] to-[#0c8f3f]',
-    pinOuter: '#07612a',
-    pinInnerLight: '#36e67a',
-    pinInnerDark: '#0ea94b',
-    ring: 'ring-emerald-300',
-    softBg: 'bg-emerald-50 dark:bg-emerald-950/40',
+    bg: 'bg-[#16a34a]',
+    tokenStyle: 'bg-gradient-to-b from-[#4ade80] via-[#16a34a] to-[#14532d] border-emerald-200',
+    capStyle: 'bg-gradient-to-br from-emerald-200 via-[#16a34a] to-[#14532d]',
+    pinOuter: '#14532d',
+    pinInnerLight: '#4ade80',
+    pinInnerDark: '#16a34a',
+    ring: 'ring-emerald-400',
+    softBg: 'bg-emerald-50 dark:bg-emerald-950/50',
     text: 'text-emerald-700 dark:text-emerald-300',
-    border: 'border-[#0ea94b]',
+    border: 'border-[#16a34a]',
   },
   yellow: {
     label: 'الأصفر',
-    bg: 'bg-[#ffd200]',
-    tokenStyle: 'bg-gradient-to-b from-[#ffe64d] via-[#ffd200] to-[#cc9200] border-yellow-100',
-    capStyle: 'bg-gradient-to-br from-yellow-100 via-[#ffe133] to-[#e6b000]',
-    pinOuter: '#996b00',
-    pinInnerLight: '#ffea59',
-    pinInnerDark: '#ffd200',
-    ring: 'ring-amber-200',
-    softBg: 'bg-amber-50 dark:bg-amber-950/40',
+    bg: 'bg-[#eab308]',
+    tokenStyle: 'bg-gradient-to-b from-[#fde047] via-[#eab308] to-[#a16207] border-amber-200',
+    capStyle: 'bg-gradient-to-br from-yellow-200 via-[#eab308] to-[#a16207]',
+    pinOuter: '#a16207',
+    pinInnerLight: '#fde047',
+    pinInnerDark: '#eab308',
+    ring: 'ring-amber-300',
+    softBg: 'bg-amber-50 dark:bg-amber-950/50',
     text: 'text-amber-700 dark:text-amber-300',
-    border: 'border-[#e6b800]',
+    border: 'border-[#eab308]',
   },
   blue: {
     label: 'الأزرق',
-    bg: 'bg-[#0088e8]',
-    tokenStyle: 'bg-gradient-to-b from-[#33a8ff] via-[#0088e8] to-[#00559e] border-sky-200',
-    capStyle: 'bg-gradient-to-br from-sky-200 via-[#33a8ff] to-[#006ec4]',
-    pinOuter: '#004785',
-    pinInnerLight: '#47b2ff',
-    pinInnerDark: '#0088e8',
-    ring: 'ring-sky-300',
-    softBg: 'bg-sky-50 dark:bg-sky-950/40',
+    bg: 'bg-[#0284c7]',
+    tokenStyle: 'bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0c4a6e] border-sky-200',
+    capStyle: 'bg-gradient-to-br from-sky-200 via-[#0284c7] to-[#0c4a6e]',
+    pinOuter: '#0c4a6e',
+    pinInnerLight: '#38bdf8',
+    pinInnerDark: '#0284c7',
+    ring: 'ring-sky-400',
+    softBg: 'bg-sky-50 dark:bg-sky-950/50',
     text: 'text-sky-700 dark:text-sky-300',
-    border: 'border-[#0088e8]',
+    border: 'border-[#0284c7]',
   },
 };
 
@@ -192,77 +193,75 @@ const LudoTeardropPin: React.FC<{
   highlighted?: boolean;
 }> = ({ color, uid, highlighted }) => {
   const meta = COLOR_META[color];
-  const shellGradId = `ludoShell_${uid}`;
-  const coreGradId = `ludoCore_${uid}`;
+  const shellGradId = `ludoDiscRim_${uid}`;
+  const coreGradId = `ludoDiscCore_${uid}`;
   return (
     <svg
-      viewBox="0 0 36 46"
+      viewBox="0 0 40 40"
       className="w-full h-full overflow-visible select-none"
       aria-hidden="true"
     >
       <defs>
         <linearGradient id={shellGradId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="48%" stopColor="#f1f5f9" />
-          <stop offset="100%" stopColor="#94a3b8" />
+          <stop offset="0%" stopColor="#f8fafc" />
+          <stop offset="48%" stopColor="#cbd5e1" />
+          <stop offset="100%" stopColor="#64748b" />
         </linearGradient>
-        <radialGradient id={coreGradId} cx="32%" cy="28%" r="72%">
+        <radialGradient id={coreGradId} cx="34%" cy="30%" r="72%">
           <stop offset="0%" stopColor={meta.pinInnerLight} />
-          <stop offset="65%" stopColor={meta.pinInnerDark} />
+          <stop offset="68%" stopColor={meta.pinInnerDark} />
           <stop offset="100%" stopColor={meta.pinOuter} />
         </radialGradient>
       </defs>
-      {/* Active golden pulse ring when playable */}
       {highlighted && (
-        <ellipse
-          cx="18"
-          cy="43"
-          rx="13.5"
-          ry="4.2"
+        <circle
+          cx="20"
+          cy="20"
+          r="18"
           fill="none"
           stroke="#fde047"
-          strokeWidth="2.2"
+          strokeWidth="2.4"
           className="animate-ping"
-          style={{ transformOrigin: '18px 43px' }}
+          style={{ transformOrigin: '20px 20px' }}
         />
       )}
-      {/* Ground drop shadow beneath pin tip */}
-      <ellipse cx="18" cy="43.5" rx="9" ry="2.8" fill="rgba(0,0,0,0.48)" />
-      {/* 3D Metallic White/Silver Teardrop Pin Body */}
-      <path
-        d="M18 2C9.7 2 3 8.7 3 17c0 10.2 12.2 21.8 14.3 23.7a1 1 0 0 0 1.4 0C20.8 38.8 33 27.2 33 17 33 8.7 26.3 2 18 2z"
+      <ellipse cx="20" cy="36.5" rx="12" ry="3" fill="rgba(0,0,0,0.5)" />
+      {/* 3D Metallic Disc Rim */}
+      <circle
+        cx="20"
+        cy="20"
+        r="15.5"
         fill={`url(#${shellGradId})`}
         stroke={highlighted ? '#fef08a' : '#0f172a'}
-        strokeWidth={highlighted ? '2.4' : '1.6'}
+        strokeWidth={highlighted ? '2.2' : '1.4'}
       />
-      {/* Subtle rim bevel inside shell */}
+      {/* Colored Glossy Disc Domed Core */}
       <circle
-        cx="18"
-        cy="17"
-        r="11.2"
-        fill="none"
-        stroke="rgba(255,255,255,0.85)"
-        strokeWidth="0.9"
-      />
-      {/* Colored 3D Inner Sphere */}
-      <circle
-        cx="18"
-        cy="17"
-        r="9.4"
+        cx="20"
+        cy="19.5"
+        r="11.6"
         fill={`url(#${coreGradId})`}
         stroke="#ffffff"
-        strokeWidth="1.3"
+        strokeWidth="1.2"
       />
-      {/* Specular Gloss Highlights */}
+      {/* Subtle Inner Pin Ring */}
+      <circle
+        cx="20"
+        cy="19.5"
+        r="6.2"
+        fill="none"
+        stroke="rgba(255,255,255,0.45)"
+        strokeWidth="1"
+      />
+      {/* Specular Gloss Highlight */}
       <ellipse
-        cx="14.5"
-        cy="13.5"
-        rx="3.1"
-        ry="2"
-        transform="rotate(-26 14.5 13.5)"
-        fill="rgba(255,255,255,0.85)"
+        cx="16"
+        cy="15.2"
+        rx="3.4"
+        ry="1.8"
+        transform="rotate(-28 16 15.2)"
+        fill="rgba(255,255,255,0.78)"
       />
-      <circle cx="21.5" cy="20.5" r="1.2" fill="rgba(255,255,255,0.4)" />
     </svg>
   );
 };
@@ -570,27 +569,56 @@ function getBoardCellMeta(r: number, c: number) {
   return { type: 'track' as const, startColor, isStar };
 }
 
-const LudoStaticBoard = React.memo(() => {
+const CLOCKWISE_COLORS: LudoColor[] = ['red', 'green', 'yellow', 'blue'];
+
+function rotateCoords(r: number, c: number, steps: 0 | 1 | 2 | 3): [number, number] {
+  if (steps === 0) return [r, c];
+  if (steps === 1) return [c, 14 - r];
+  if (steps === 2) return [14 - r, 14 - c];
+  return [14 - c, r];
+}
+
+const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0 }) => {
+  const invSteps = ((4 - rotSteps) % 4) as 0 | 1 | 2 | 3;
+
+  const yardFrames = (
+    [
+      { top: 1, left: 1, color: 'border-rose-300' },
+      { top: 1, left: 10, color: 'border-emerald-300' },
+      { top: 10, left: 10, color: 'border-amber-300' },
+      { top: 10, left: 1, color: 'border-sky-300' },
+    ] as const
+  ).map((yf) => {
+    const [r1, c1] = rotateCoords(yf.top, yf.left, rotSteps);
+    const [r2, c2] = rotateCoords(yf.top + 3, yf.left + 3, rotSteps);
+    return {
+      top: Math.min(r1, r2),
+      left: Math.min(c1, c2),
+      color: yf.color,
+    };
+  });
+
   return (
     <div className="absolute inset-0 rounded-[15px] overflow-hidden">
       <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))] w-full h-full">
         {Array.from({ length: 225 }).map((_, i) => {
           const r = Math.floor(i / 15);
           const c = i % 15;
-          const cell = getBoardCellMeta(r, c);
+          const [lr, lc] = rotateCoords(r, c, invSteps);
+          const cell = getBoardCellMeta(lr, lc);
 
           if (cell.type === 'yard') {
             const bgMap: Record<LudoColor, string> = {
-              red: 'bg-[#e51a2e]',
-              green: 'bg-[#0ea94b]',
-              yellow: 'bg-[#ffd200]',
-              blue: 'bg-[#0088e8]',
+              red: 'bg-[#e11d48]',
+              green: 'bg-[#16a34a]',
+              yellow: 'bg-[#eab308]',
+              blue: 'bg-[#0284c7]',
             };
             const isInnerWhite =
-              (r >= 1 && r <= 4 && c >= 1 && c <= 4) ||
-              (r >= 1 && r <= 4 && c >= 10 && c <= 13) ||
-              (r >= 10 && r <= 13 && c >= 10 && c <= 13) ||
-              (r >= 10 && r <= 13 && c >= 1 && c <= 4);
+              (lr >= 1 && lr <= 4 && lc >= 1 && lc <= 4) ||
+              (lr >= 1 && lr <= 4 && lc >= 10 && lc <= 13) ||
+              (lr >= 10 && lr <= 13 && lc >= 10 && lc <= 13) ||
+              (lr >= 10 && lr <= 13 && lc >= 1 && lc <= 4);
             return (
               <div
                 key={i}
@@ -600,62 +628,49 @@ const LudoStaticBoard = React.memo(() => {
           }
 
           if (cell.type === 'goal') {
-            return <div key={i} className="bg-slate-900" />;
+            return <div key={i} className="bg-white" />;
           }
 
           if (cell.type === 'home') {
             const homeBg: Record<LudoColor, string> = {
-              red: 'bg-[#e51a2e]',
-              green: 'bg-[#0ea94b]',
-              yellow: 'bg-[#ffd200]',
-              blue: 'bg-[#0088e8]',
+              red: 'bg-[#e11d48]',
+              green: 'bg-[#16a34a]',
+              yellow: 'bg-[#eab308]',
+              blue: 'bg-[#0284c7]',
             };
             return (
               <div
                 key={i}
-                className={`${homeBg[cell.color]} border-[0.5px] border-slate-900/35`}
+                className={`${homeBg[cell.color]} shadow-[inset_-0.5px_-0.5px_0_0_rgba(255,255,255,0.45)]`}
               />
             );
           }
 
           const startBg: Record<LudoColor, string> = {
-            red: 'bg-[#e51a2e] text-white',
-            green: 'bg-[#0ea94b] text-white',
-            yellow: 'bg-[#ffd200] text-slate-900',
-            blue: 'bg-[#0088e8] text-white',
+            red: 'bg-[#e11d48] text-white',
+            green: 'bg-[#16a34a] text-white',
+            yellow: 'bg-[#eab308] text-white',
+            blue: 'bg-[#0284c7] text-white',
           };
-
-          const entryArrow =
-            r === 7 && c === 0
-              ? { char: '→', cls: 'text-[#e51a2e] font-black' }
-              : r === 0 && c === 7
-              ? { char: '↓', cls: 'text-[#0ea94b] font-black' }
-              : r === 7 && c === 14
-              ? { char: '←', cls: 'text-[#d97706] font-black' }
-              : r === 14 && c === 7
-              ? { char: '↑', cls: 'text-[#0088e8] font-black' }
-              : null;
 
           return (
             <div
               key={i}
-              className={`border-[0.5px] border-slate-400/75 flex items-center justify-center relative ${
+              className={`shadow-[inset_-0.5px_-0.5px_0_0_rgba(148,163,184,0.65)] flex items-center justify-center relative ${
                 cell.startColor
                   ? startBg[cell.startColor]
                   : cell.isStar
-                  ? 'bg-amber-100 shadow-[inset_0_0_4px_rgba(245,158,11,0.45)]'
+                  ? 'bg-amber-50'
                   : 'bg-white'
               }`}
             >
               {(cell.startColor || cell.isStar) && (
                 <svg
                   viewBox="0 0 24 24"
-                  className={`w-[68%] h-[68%] ${
+                  className={`w-[64%] h-[64%] ${
                     cell.startColor
-                      ? cell.startColor === 'yellow'
-                        ? 'text-slate-900 drop-shadow-[0_1px_0_rgba(255,255,255,0.65)]'
-                        : 'text-white drop-shadow-xs'
-                      : 'text-amber-500 drop-shadow-[0_1px_1px_rgba(180,83,9,0.35)]'
+                      ? 'text-white drop-shadow-xs'
+                      : 'text-amber-500 drop-shadow-[0_1px_1px_rgba(180,83,9,0.28)]'
                   }`}
                   fill="currentColor"
                   aria-hidden="true"
@@ -663,23 +678,13 @@ const LudoStaticBoard = React.memo(() => {
                   <path d="M12 2.4l2.75 5.58 6.16.9-4.46 4.35 1.05 6.13L12 16.46l-5.5 2.9 1.05-6.13L3.09 8.88l6.16-.9L12 2.4z" />
                 </svg>
               )}
-              {!cell.startColor && !cell.isStar && entryArrow && (
-                <span className={`text-[10px] sm:text-xs leading-none ${entryArrow.cls}`}>
-                  {entryArrow.char}
-                </span>
-              )}
             </div>
           );
         })}
       </div>
 
-      {/* Inner White Yard Frames with vivid colored bevel */}
-      {[
-        { top: 1, left: 1, color: 'border-[#b00d1e]/55' },
-        { top: 1, left: 10, color: 'border-[#087332]/55' },
-        { top: 10, left: 10, color: 'border-[#b45309]/55' },
-        { top: 10, left: 1, color: 'border-[#00559e]/55' },
-      ].map((yPos, yi) => (
+      {/* Inner Classic Yard Frames with clean rounded contours */}
+      {yardFrames.map((yPos, yi) => (
         <div
           key={yi}
           style={{
@@ -688,11 +693,11 @@ const LudoStaticBoard = React.memo(() => {
             width: `${(4 / 15) * 100}%`,
             height: `${(4 / 15) * 100}%`,
           }}
-          className={`absolute rounded-xl border-2 ${yPos.color} shadow-[inset_0_2px_6px_rgba(0,0,0,0.14)] pointer-events-none`}
+          className={`absolute rounded-2xl border ${yPos.color} shadow-[inset_0_2px_6px_rgba(15,23,42,0.1)] pointer-events-none`}
         />
       ))}
 
-      {/* Crisp 4-Triangle SVG Center Home Zone (Rows 6..8, Cols 6..8) */}
+      {/* Clean Classic Center Crown Goal Zone (Rows 6..8, Cols 6..8) */}
       <div
         style={{
           top: `${(6 / 15) * 100}%`,
@@ -700,60 +705,32 @@ const LudoStaticBoard = React.memo(() => {
           width: '20%',
           height: '20%',
         }}
-        className="absolute pointer-events-none shadow-[inset_0_0_8px_rgba(0,0,0,0.35)]"
+        className="absolute pointer-events-none flex items-center justify-center p-1"
       >
-        <svg viewBox="0 0 100 100" className="w-full h-full block" aria-hidden="true">
-          <defs>
-            <linearGradient id="ludoTriRed" x1="0" y1="0" x2="1" y2="0.5">
-              <stop offset="0%" stopColor="#ff2e4c" />
-              <stop offset="100%" stopColor="#c40f22" />
-            </linearGradient>
-            <linearGradient id="ludoTriGreen" x1="0.5" y1="0" x2="0.5" y2="1">
-              <stop offset="0%" stopColor="#1ed662" />
-              <stop offset="100%" stopColor="#0a8f3d" />
-            </linearGradient>
-            <linearGradient id="ludoTriYellow" x1="1" y1="0.5" x2="0" y2="0.5">
-              <stop offset="0%" stopColor="#ffe438" />
-              <stop offset="100%" stopColor="#e6a800" />
-            </linearGradient>
-            <linearGradient id="ludoTriBlue" x1="0.5" y1="1" x2="0.5" y2="0">
-              <stop offset="0%" stopColor="#2caeff" />
-              <stop offset="100%" stopColor="#006ec4" />
-            </linearGradient>
-          </defs>
-          <polygon points="0,0 50,50 0,100" fill="url(#ludoTriRed)" />
-          <polygon points="0,0 100,0 50,50" fill="url(#ludoTriGreen)" />
-          <polygon points="100,0 100,100 50,50" fill="url(#ludoTriYellow)" />
-          <polygon points="0,100 100,100 50,50" fill="url(#ludoTriBlue)" />
-
-          <path d="M13 43 L24 50 L13 57 Z" fill="rgba(255,255,255,0.92)" />
-          <path d="M43 13 L50 24 L57 13 Z" fill="rgba(255,255,255,0.92)" />
-          <path d="M87 43 L76 50 L87 57 Z" fill="rgba(15,23,42,0.8)" />
-          <path d="M43 87 L50 76 L57 87 Z" fill="rgba(255,255,255,0.92)" />
-
-          <line x1="0" y1="0" x2="100" y2="100" stroke="#0f172a" strokeWidth="1.8" />
-          <line x1="100" y1="0" x2="0" y2="100" stroke="#0f172a" strokeWidth="1.8" />
-          <rect x="0.7" y="0.7" width="98.6" height="98.6" fill="none" stroke="#0f172a" strokeWidth="1.5" />
-
-          <circle cx="50" cy="50" r="13.5" fill="#fef08a" stroke="#b45309" strokeWidth="2.2" />
-          <path d="M44 53 L45 46 L48 49 L50 44.5 L52 49 L55 46 L56 53 Z" fill="#b45309" />
-        </svg>
+        <div className="w-full h-full rounded-2xl bg-[radial-gradient(circle_at_center,#fffbeb_0%,#fef3c7_68%,#fde68a_100%)] border border-amber-400 shadow-[inset_0_2px_8px_rgba(245,158,11,0.2)] flex items-center justify-center">
+          <div className="w-[54%] h-[54%] rounded-full bg-gradient-to-br from-amber-300 via-amber-500 to-amber-600 border border-white/90 shadow-[0_2px_8px_rgba(245,158,11,0.45)] flex items-center justify-center">
+            <Crown className="w-[62%] h-[62%] text-white" />
+          </div>
+        </div>
       </div>
 
       {/* Yard Base Sockets */}
       {(['red', 'green', 'yellow', 'blue'] as LudoColor[]).map((color) =>
-        YARD_SLOTS[color].map(([sr, sc], idx) => (
-          <div
-            key={`slot_${color}_${idx}`}
-            style={{
-              top: `${((sr + 0.5) / 15) * 100}%`,
-              left: `${((sc + 0.5) / 15) * 100}%`,
-              width: `${(0.95 / 15) * 100}%`,
-              height: `${(0.95 / 15) * 100}%`,
-            }}
-            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ${COLOR_META[color].bg} shadow-[inset_0_2px_4px_rgba(0,0,0,0.28),0_1px_2px_rgba(0,0,0,0.2)] pointer-events-none`}
-          />
-        ))
+        YARD_SLOTS[color].map(([sr, sc], idx) => {
+          const [vr, vc] = rotateCoords(sr, sc, rotSteps);
+          return (
+            <div
+              key={`slot_${color}_${idx}`}
+              style={{
+                top: `${((vr + 0.5) / 15) * 100}%`,
+                left: `${((vc + 0.5) / 15) * 100}%`,
+                width: `${(0.95 / 15) * 100}%`,
+                height: `${(0.95 / 15) * 100}%`,
+              }}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/85 ${COLOR_META[color].bg} shadow-[inset_0_2px_4px_rgba(0,0,0,0.4),0_1px_2px_rgba(0,0,0,0.28)] pointer-events-none`}
+            />
+          );
+        })
       )}
     </div>
   );
@@ -790,6 +767,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [showInvitePicker, setShowInvitePicker] = useState(false);
   const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
   const [isLudoMicOn, setIsLudoMicOn] = useState(false);
+  const draftShareMatchIdRef = useRef<string>(`ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const [exitConfirmMode, setExitConfirmMode] = useState<'close_window' | 'leave_match' | null>(null);
   const [boardBurst, setBoardBurst] = useState<{
     id: number;
@@ -1128,7 +1106,12 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (!isLudoSoundMutedRef.current) sounds.playCoinsReward();
   };
 
-  const createOnlineLobby = async (count: 2 | 3 | 4, wagerOverride?: number): Promise<LudoMatchState | null> => {
+  const createOnlineLobby = async (
+    count: 2 | 3 | 4,
+    wagerOverride?: number,
+    customMatchId?: string,
+    activateImmediately: boolean = true
+  ): Promise<LudoMatchState | null> => {
     const activeWager = typeof wagerOverride === 'number' ? wagerOverride : wager;
     if (!isStrictOwner && activeWager > 0 && coinsRef.current < activeWager) {
       toast.warning(`رصيدك أقل من رهان ${activeWager} كوينز`);
@@ -1155,7 +1138,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             joined: false,
           }
     );
-    const matchId = `ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const matchId = customMatchId || `ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    if (customMatchId) {
+      draftShareMatchIdRef.current = `ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    }
     const match: LudoMatchState = {
       id: matchId,
       hostId: currentUser.id,
@@ -1174,23 +1160,97 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    settledMatchIdRef.current = '';
-    setInvitedTargetIds(new Set());
-    setMatchMode('online');
-    setActiveMatch(match);
-    setOnlineHostRef({ hostId: currentUser.id, matchId });
+    if (activateImmediately) {
+      settledMatchIdRef.current = '';
+      setInvitedTargetIds(new Set());
+      setMatchMode('online');
+      setActiveMatch(match);
+      setOnlineHostRef({ hostId: currentUser.id, matchId });
+    }
     await createLudoMatch(match);
     return match;
   };
 
-  const startOnlineLobbyAndInvite = async (target: User, count: 2 | 3 | 4 = playerCount, wagerOverride?: number) => {
-    let lobby =
+  const getLudoShareUrl = (): string => {
+    const targetMatchId =
+      activeMatch && matchMode === 'online' && activeMatch.hostId === currentUser.id
+        ? activeMatch.id
+        : draftShareMatchIdRef.current;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    return `${origin}${pathname}?ludoMatch=${encodeURIComponent(targetMatchId)}&ludoHost=${encodeURIComponent(currentUser.id)}`;
+  };
+
+  const ensureShareableOnlineLobby = async (): Promise<LudoMatchState | null> => {
+    if (
       activeMatch &&
       matchMode === 'online' &&
       activeMatch.status === 'lobby' &&
       activeMatch.hostId === currentUser.id
-        ? activeMatch
-        : await createOnlineLobby(count, wagerOverride);
+    ) {
+      return activeMatch;
+    }
+    return createOnlineLobby(playerCount, undefined, draftShareMatchIdRef.current, false);
+  };
+
+  const handleCopyInviteLink = async () => {
+    const shareUrl = getLudoShareUrl();
+    ensureShareableOnlineLobby().catch(() => {});
+    let copied = false;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      }
+    } catch {}
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {}
+    }
+    if (copied) {
+      toast.success('تم نسخ رابط الدعوة! يمكنك إرساله لأصدقائك للانضمام مباشرة 🎲');
+    } else {
+      toast.error('تعذر نسخ الرابط تلقائياً، يمكنك نسخه يدوياً');
+    }
+  };
+
+  const handleNativeSocialShare = async () => {
+    const shareUrl = getLudoShareUrl();
+    ensureShareableOnlineLobby().catch(() => {});
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'دعوة لعب لودو في شات مصر 🎲',
+          text: `انضم الآن للعب اللودو مع ${currentUser.name || 'صديقك'} في شات مصر!`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    await handleCopyInviteLink();
+  };
+
+  const startOnlineLobbyAndInvite = async (target: User, count: 2 | 3 | 4 = playerCount, wagerOverride?: number) => {
+    const hasOpenLobby = Boolean(
+      activeMatch &&
+      matchMode === 'online' &&
+      activeMatch.status === 'lobby' &&
+      activeMatch.hostId === currentUser.id
+    );
+    let lobby = hasOpenLobby
+      ? activeMatch!
+      : await createOnlineLobby(count, wagerOverride, undefined, false);
     if (!lobby) return;
 
     const seatIdx = lobby.seats.findIndex((s, i) => i > 0 && !s.joined && !s.userId);
@@ -1211,7 +1271,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           : s
       );
       lobby = { ...lobby, seats: updatedSeats };
-      setActiveMatch(lobby);
+      if (hasOpenLobby) {
+        setActiveMatch(lobby);
+      }
       writes.push(updateLudoMatch(lobby.hostId, lobby.id, { seats: updatedSeats }));
     }
 
@@ -1227,7 +1289,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     );
 
     setInvitedTargetIds((prev) => new Set([...prev, target.id]));
-    toast.success(`تم إرسال دعوة اللودو إلى ${target.name} 🎲`);
+    toast.success(
+      hasOpenLobby
+        ? `تم إرسال دعوة اللودو إلى ${target.name} 🎲`
+        : `تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`
+    );
     await Promise.all(writes);
   };
 
@@ -1563,6 +1629,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     [allOnlineUsers, currentUser.id]
   );
 
+  // Viewer-relative viewpoint rotation so EVERY player always sees their own color & avatar in Bottom-Right ("تحت يمين")
+  const mySeatColor = useMemo<LudoColor>(() => {
+    if (!activeMatch) return 'yellow';
+    const found = activeMatch.seats.find((s) => s.userId === currentUser.id);
+    return found?.color || 'yellow';
+  }, [activeMatch, currentUser.id]);
+
+  const boardRotSteps = useMemo<0 | 1 | 2 | 3>(() => {
+    const idx = CLOCKWISE_COLORS.indexOf(mySeatColor);
+    return (((2 - idx + 4) % 4) as 0 | 1 | 2 | 3);
+  }, [mySeatColor]);
+
   // Build grouped tokens per visual coordinate so overlapping pieces display cleanly side-by-side
   const positionedTokens = useMemo(() => {
     if (!activeMatch) return [];
@@ -1587,7 +1665,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         const key = `${color}_${tokenIdx}`;
         const stepProg = steppingTokens[key];
         const progress = typeof stepProg === 'number' ? stepProg : committedProg;
-        const [row, col] = getTokenBoardCoords(color, progress, tokenIdx);
+        const [rawRow, rawCol] = getTokenBoardCoords(color, progress, tokenIdx);
+        const [row, col] = rotateCoords(rawRow, rawCol, boardRotSteps);
         const isMovable =
           isMyTurn &&
           activeMatch.phase === 'move' &&
@@ -1628,7 +1707,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       }
       return { ...t, renderRow: t.row + offsetY, renderCol: t.col + offsetX, stackCount: count };
     });
-  }, [activeMatch, steppingTokens, isMyTurn, movableTokenIndices]);
+  }, [activeMatch, steppingTokens, isMyTurn, movableTokenIndices, boardRotSteps]);
 
 
 
@@ -1795,6 +1874,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               <span>إنشاء طاولة أونلاين ودعوة المتصلين 🎲</span>
             </button>
           </div>
+
+          {/* Clean Compact Ludo Share Action */}
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={handleNativeSocialShare}
+              className="px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 border border-indigo-200 dark:border-indigo-700/70 text-indigo-700 dark:text-indigo-200 text-xs font-black flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span>مشاركة</span>
+            </button>
+          </div>
         </div>
 
         {/* Quick Invite Online Users Section */}
@@ -1847,15 +1938,19 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     );
   }
 
-  const renderCornerSeatPod = (seatColor: LudoColor, align: 'left' | 'right') => {
+  const topLeftSeatColor = CLOCKWISE_COLORS[(0 - boardRotSteps + 4) % 4];
+  const topRightSeatColor = CLOCKWISE_COLORS[(1 - boardRotSteps + 4) % 4];
+  const bottomLeftSeatColor = CLOCKWISE_COLORS[(3 - boardRotSteps + 4) % 4];
+  const bottomRightSeatColor = CLOCKWISE_COLORS[(2 - boardRotSteps + 4) % 4];
+
+  const renderCornerSeatPod = (seatColor: LudoColor, align: 'left' | 'right', isTopRow: boolean) => {
     const seatIdx = activeMatch.seats.findIndex((s) => s.color === seatColor);
     if (seatIdx === -1) {
-      return <div key={`spacer_${seatColor}`} className="h-[64px] sm:h-[68px]" aria-hidden="true" />;
+      return <div key={`spacer_${seatColor}`} className="h-[62px] sm:h-[66px]" aria-hidden="true" />;
     }
     const seat = activeMatch.seats[seatIdx];
     const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx;
     const isSelfSeat = seat.userId === currentUser.id;
-    const isTopRow = seatColor === 'red' || seatColor === 'green';
     const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
     const isReacting = visibleReaction && visibleReaction.color === seat.color;
 
@@ -1982,32 +2077,17 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           </div>
         )}
 
-        {/* Main Row Matching Screenshot: [Avatar] + [Dice + Mic] */}
+        {/* Top/Inner Controls Row: Integrated 3D Dice + Mic + Score */}
         <div
           className={`flex items-center justify-between gap-1.5 overflow-visible ${
-            align === 'left' ? 'flex-row' : 'flex-row-reverse'
+            align === 'left' ? 'flex-row-reverse' : 'flex-row'
           }`}
         >
-          {/* Outer Corner: Avatar with color dot */}
-          <div className="relative shrink-0">
-            {avatarBox}
-            <span
-              className={`absolute -top-1 ${
-                align === 'left' ? '-left-1' : '-right-1'
-              } w-3 h-3 rounded-full border ${seatAccentBar[seat.color]} shadow-xs`}
-            />
-          </div>
-
-          {/* Inner Side Next to Avatar: Integrated 3D Dice + Mic */}
-          <div
-            className={`flex items-center gap-1.5 overflow-visible ${
-              align === 'left' ? 'flex-row' : 'flex-row-reverse'
-            }`}
-          >
+          <div className="flex items-center gap-1.5 overflow-visible">
             {diceSlot}
             <div className="flex flex-col items-center justify-center gap-0.5 shrink-0">
               {micBadgeNextToAvatar}
-              <div className="flex items-center gap-0.5 bg-black/30 rounded-md px-1 py-[1px] border border-white/15">
+              <div className="flex items-center gap-0.5 bg-black/35 rounded-md px-1 py-[1px] border border-white/15">
                 <span className="w-2.5 h-3 shrink-0 inline-flex">
                   <LudoTeardropPin color={seat.color} uid={`hud_${seat.color}`} />
                 </span>
@@ -2017,22 +2097,25 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Dedicated Clean Footer Strip: Full Uncovered Player Name */}
-        <div
-          className={`flex items-center justify-between gap-1 px-1.5 py-[2px] rounded-md bg-black/35 border border-white/10 ${
-            align === 'left' ? 'flex-row text-left' : 'flex-row-reverse text-right'
-          }`}
-        >
-          <span className="text-[10px] sm:text-[11px] font-black text-white drop-shadow-xs truncate flex-1">
-            {seat.name}
-          </span>
           {isTurn && (
-            <span className="px-1 py-[0.5px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-tight">
+            <span className="px-1.5 py-[1px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-tight shadow-xs">
               {isMyTurn ? 'دورك' : 'يلعب'}
             </span>
           )}
+        </div>
+
+        {/* Bottom-Right Anchored Player Avatar & Name Strip (always cleanly aligned for thumb reach without clipping) */}
+        <div dir="rtl" className="flex items-center justify-start gap-1.5 px-1.5 py-[2px] rounded-md bg-black/35 border border-white/10">
+          <div className="relative shrink-0">
+            {avatarBox}
+            <span
+              className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border ${seatAccentBar[seat.color]} shadow-xs`}
+            />
+          </div>
+          <span className="text-[10px] sm:text-[11px] font-black text-white drop-shadow-xs truncate text-right flex-1">
+            {seat.name}
+          </span>
         </div>
       </div>
     );
@@ -2043,7 +2126,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       dir="rtl"
       className={
         fullWindow
-          ? 'w-full h-full overflow-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 py-1.5 sm:py-2 gap-1.5 select-none'
+          ? 'w-full h-full overflow-y-auto overflow-x-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 pt-1.5 sm:pt-2 pb-[max(env(safe-area-inset-bottom,0px),10px)] gap-1.5 select-none'
           : 'space-y-2.5 bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 rounded-2xl p-2.5 sm:p-3.5 shadow-xl'
       }
     >
@@ -2095,6 +2178,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               </>
             )}
 
+            {activeMatch.status === 'lobby' && (
+              <button
+                type="button"
+                onClick={handleNativeSocialShare}
+                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+                title="مشاركة الطاولة"
+              >
+                <Share2 className="w-3 h-3" />
+                <span>مشاركة</span>
+              </button>
+            )}
+
             {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
               <>
                 <button
@@ -2128,14 +2223,23 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
       )}
 
-      {/* Lobby Invite Picker Drawer */}
-      {activeMatch.status === 'lobby' && (showInvitePicker || activeMatch.hostId === currentUser.id) && (
+      {/* Lobby Invite Picker Drawer (opens only when host toggles دعوة so board stays uncluttered) */}
+      {activeMatch.status === 'lobby' && showInvitePicker && (
         <div className="bg-[#0a2a6b]/95 border border-amber-300/40 rounded-xl p-2 shadow-sm space-y-1.5 shrink-0 max-w-[460px] w-full mx-auto">
-          <span className="block text-[10.5px] font-black text-amber-200">
-            {activeMatch.hostId === currentUser.id
-              ? 'ادعُ لاعبين آخرين أو اضغط "بدء اللعب الآن" لملء المقاعد الفارغة ببوتات ذكية:'
-              : 'في انتظار المضيف لبدء المباراة...'}
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-black text-amber-200">
+              {activeMatch.hostId === currentUser.id
+                ? 'اختر لاعباً لدعوته لطاولة اللودو:'
+                : 'في انتظار المضيف لبدء المباراة...'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowInvitePicker(false)}
+              className="text-[10px] font-bold text-white/75 hover:text-white px-1.5 py-0.5 rounded bg-white/10 cursor-pointer"
+            >
+              إغلاق
+            </button>
+          </div>
           {activeMatch.hostId === currentUser.id && availableOnlineUsers.length > 0 && (
             <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
               {availableOnlineUsers.slice(0, 12).map((u) => {
@@ -2162,36 +2266,34 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
       )}
 
-      {/* Ludo King Center Arena: Top 2 Corner HUDs -> 3D Beveled 15x15 Board -> Bottom 2 Corner HUDs */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 py-2.5 w-full max-w-[450px] mx-auto relative overflow-visible">
-        {/* Top 2 Corner HUDs aligned directly above Red (Left) and Green (Right) yards */}
+      {/* Ludo Center Arena: Top 2 Corner HUDs -> Sleek Clean 15x15 Board -> Bottom 2 Corner HUDs (Viewer ALWAYS Bottom-Right) */}
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 py-2 pb-3 w-full max-w-[450px] mx-auto relative overflow-visible">
+        {/* Top 2 Corner HUDs */}
         <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
-          {renderCornerSeatPod('red', 'left')}
-          {renderCornerSeatPod('green', 'right')}
+          {renderCornerSeatPod(topLeftSeatColor, 'left', true)}
+          {renderCornerSeatPod(topRightSeatColor, 'right', true)}
         </div>
 
-        {/* Layered Beveled Gold & Obsidian Frame around Realistic 15x15 Ludo Board */}
+        {/* Clean Crisp 15x15 Ludo Board */}
         <div
           dir="ltr"
           style={
             fullWindow
-              ? { width: 'min(calc(100vw - 20px), calc(100dvh - 332px), 430px)' }
+              ? { width: 'min(calc(100vw - 24px), calc(100dvh - 348px), 404px)', minWidth: '240px' }
               : undefined
           }
           className={`relative shrink-0 overflow-visible ${
             fullWindow ? '' : 'w-full max-w-[392px]'
-          } aspect-square p-1.5 rounded-[22px] bg-gradient-to-br from-amber-200 via-amber-500 to-amber-800 shadow-[0_18px_40px_rgba(0,0,0,0.62),inset_0_2px_3px_rgba(255,255,255,0.7)] select-none`}
+          } aspect-square rounded-[16px] bg-white border-2 border-amber-300/85 shadow-[0_18px_40px_rgba(0,0,0,0.48)] select-none`}
         >
-          <div className="w-full h-full p-[2px] rounded-[17px] bg-slate-950/90 relative overflow-visible">
-            <div className="relative w-full h-full rounded-[15px] bg-white overflow-visible">
-              {/* Memoized Static 15x15 Board (zero re-renders during dice roll or piece movement) */}
-              <LudoStaticBoard />
+          {/* Memoized Static 15x15 Board (rotated cleanly per viewer) */}
+          <LudoStaticBoard rotSteps={boardRotSteps} />
 
               {/* Unclipped Game Pieces Layer (GPU 60fps transitions) */}
               {positionedTokens.map((token) => {
                 const meta = COLOR_META[token.color];
-                const widthPct = token.stackCount > 1 ? 5.8 : 6.9;
-                const heightPct = token.stackCount > 1 ? 7.4 : 8.8;
+                const widthPct = token.stackCount > 1 ? 5.8 : 6.8;
+                const heightPct = token.stackCount > 1 ? 5.8 : 6.8;
                 return (
                   <button
                     key={token.key}
@@ -2208,9 +2310,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                       width: `${widthPct}%`,
                       height: `${heightPct}%`,
                     }}
-                    className={`absolute -translate-x-1/2 -translate-y-[76%] bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
                       token.isStepActive
-                        ? 'z-40 scale-125 -translate-y-[94%] transition-[top,left,transform] duration-[175ms] ease-linear drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
+                        ? 'z-40 scale-125 -translate-y-[66%] transition-[top,left,transform] duration-[175ms] ease-linear drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
                         : token.isMovable
                         ? 'z-30 scale-120 animate-bounce cursor-pointer transition-[top,left,transform] duration-200 ease-out drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
                         : 'z-20 cursor-default transition-[top,left,transform] duration-200 ease-out'
@@ -2227,36 +2329,37 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               })}
 
               {/* Ephemeral On-Board Celebration Burst (Star Safe Square / Home Goal / Capture) */}
-              {boardBurst && (
-                <div
-                  key={boardBurst.id}
-                  style={{
-                    top: `${((boardBurst.row + 0.5) / 15) * 100}%`,
-                    left: `${((boardBurst.col + 0.5) / 15) * 100}%`,
-                  }}
-                  className="ludo-star-burst-pop absolute z-50 pointer-events-none whitespace-nowrap"
-                >
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-black shadow-xl border ${
-                      boardBurst.tone === 'home'
-                        ? 'bg-gradient-to-r from-amber-300 via-yellow-300 to-emerald-300 text-slate-950 border-white'
-                        : boardBurst.tone === 'capture'
-                        ? 'bg-gradient-to-r from-rose-600 to-orange-500 text-white border-amber-200'
-                        : 'bg-gradient-to-r from-amber-400 to-yellow-200 text-slate-950 border-white'
-                    }`}
+              {boardBurst && (() => {
+                const [burstRow, burstCol] = rotateCoords(boardBurst.row, boardBurst.col, boardRotSteps);
+                return (
+                  <div
+                    key={boardBurst.id}
+                    style={{
+                      top: `${((burstRow + 0.5) / 15) * 100}%`,
+                      left: `${((burstCol + 0.5) / 15) * 100}%`,
+                    }}
+                    className="ludo-star-burst-pop absolute z-50 pointer-events-none whitespace-nowrap"
                   >
-                    {boardBurst.label}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-black shadow-xl border ${
+                        boardBurst.tone === 'home'
+                          ? 'bg-gradient-to-r from-amber-300 via-yellow-300 to-emerald-300 text-slate-950 border-white'
+                          : boardBurst.tone === 'capture'
+                          ? 'bg-gradient-to-r from-rose-600 to-orange-500 text-white border-amber-200'
+                          : 'bg-gradient-to-r from-amber-400 to-yellow-200 text-slate-950 border-white'
+                      }`}
+                    >
+                      {boardBurst.label}
+                    </span>
+                  </div>
+                );
+              })()}
         </div>
 
-        {/* Bottom 2 Corner HUDs aligned directly below Blue (Left) and Yellow (Right) yards */}
+        {/* Bottom 2 Corner HUDs (Viewer's own avatar & name ALWAYS Bottom-Right) */}
         <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
-          {renderCornerSeatPod('blue', 'left')}
-          {renderCornerSeatPod('yellow', 'right')}
+          {renderCornerSeatPod(bottomLeftSeatColor, 'left', false)}
+          {renderCornerSeatPod(bottomRightSeatColor, 'right', false)}
         </div>
       </div>
 

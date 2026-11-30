@@ -89,6 +89,8 @@ class RealtimeSocketManager {
   private consecutiveFailures = 0;
   private wasDisconnected = false;
   private heartbeatTimer: any = null;
+  private disconnectGraceTimer: any = null;
+  private lastPongAt = Date.now();
   private tokenProvider: ((forceRefresh?: boolean) => Promise<string | null>) | null = null;
   private networkRecoveryHandler: (() => Promise<void>) | null = null;
   private visibilityBound = false;
@@ -181,7 +183,15 @@ class RealtimeSocketManager {
   }
 
   private notifyStatusListeners(status: boolean) {
-    this.connectionState = status ? 'connected' : (this.reconnectAttempts > 0 ? 'reconnecting' : 'disconnected');
+    const nextState: 'connected' | 'reconnecting' | 'disconnected' = status
+      ? 'connected'
+      : this.reconnectAttempts > 0
+      ? 'reconnecting'
+      : 'disconnected';
+    if (this.connectionState === nextState && status === this.isConnectedState) {
+      return;
+    }
+    this.connectionState = nextState;
     this.connectionStateListeners.forEach((cb) => {
       try {
         cb(this.connectionState);
@@ -196,17 +206,39 @@ class RealtimeSocketManager {
     });
   }
 
+  private scheduleDisconnectedStatus() {
+    clearTimeout(this.disconnectGraceTimer);
+    if (this.consecutiveFailures >= 3) {
+      this.notifyStatusListeners(false);
+      return;
+    }
+    // Brief grace window so silent 1-2s proxy/network blips recover without flashing "disconnected"
+    this.disconnectGraceTimer = setTimeout(() => {
+      if (!this.isConnectedState) {
+        this.notifyStatusListeners(false);
+      }
+    }, 4500);
+  }
+
   private startHeartbeat() {
     this.stopHeartbeat();
+    this.lastPongAt = Date.now();
     this.heartbeatTimer = setInterval(() => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
       }
       if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+        // Detect silently stalled half-open sockets (>42s without any incoming message/pong)
+        if (Date.now() - this.lastPongAt > 42000) {
+          try {
+            this.socket.close();
+          } catch {}
+          return;
+        }
         this.send('HEARTBEAT', { userId: this.currentUser?.id, timestamp: Date.now() });
         this.send('PING', { timestamp: Date.now() });
       }
-    }, 15000);
+    }, 14000);
   }
 
   private stopHeartbeat() {
@@ -273,9 +305,11 @@ class RealtimeSocketManager {
 
       this.socket.onopen = () => {
         console.log('[RealtimeSocket] Connected to real-time server 🚀');
+        clearTimeout(this.disconnectGraceTimer);
         const reconnected = this.wasDisconnected;
         this.isConnecting = false;
         this.isConnectedState = true;
+        this.lastPongAt = Date.now();
         this.reconnectAttempts = 0;
         const hadPrevFailures = this.consecutiveFailures > 0;
         this.consecutiveFailures = 0;
@@ -323,6 +357,7 @@ class RealtimeSocketManager {
       };
 
       this.socket.onmessage = (event) => {
+        this.lastPongAt = Date.now();
         try {
           const action = JSON.parse(event.data);
           this.handleIncoming(action);
@@ -339,13 +374,14 @@ class RealtimeSocketManager {
         this.stopHeartbeat();
         this.reconnectAttempts += 1;
         this.consecutiveFailures += 1;
-        this.notifyStatusListeners(false);
+        this.scheduleDisconnectedStatus();
 
-        if (this.consecutiveFailures >= 3 && this.networkRecoveryHandler) {
+        if (this.consecutiveFailures >= 2 && this.networkRecoveryHandler) {
           this.networkRecoveryHandler().catch(() => {});
         }
 
-        const retryMs = Math.min(5000, 1200 + Math.min(3, this.consecutiveFailures) * 800);
+        const baseDelay = this.consecutiveFailures <= 1 ? 550 : Math.min(4000, 900 * Math.min(4, this.consecutiveFailures));
+        const retryMs = baseDelay + Math.floor(Math.random() * 350);
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = setTimeout(() => {
           this.connect();
@@ -355,7 +391,7 @@ class RealtimeSocketManager {
       this.socket.onerror = (err) => {
         console.warn('[RealtimeSocket] Socket notice:', err);
         this.isConnectedState = false;
-        this.notifyStatusListeners(false);
+        this.scheduleDisconnectedStatus();
       };
     } catch (e) {
       console.warn('[RealtimeSocket] Failed to create socket:', e);
@@ -363,11 +399,11 @@ class RealtimeSocketManager {
       this.isConnectedState = false;
       this.wasDisconnected = true;
       this.consecutiveFailures += 1;
-      this.notifyStatusListeners(false);
+      this.scheduleDisconnectedStatus();
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => {
         this.connect();
-      }, 2000);
+      }, 1500);
     }
   }
 

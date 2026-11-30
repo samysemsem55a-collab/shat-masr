@@ -94,6 +94,7 @@ import {
   subscribeToUnreadMessagesCount,
   resetDirectChatUnreadInDB,
   resetAllDirectChatsUnreadInDB,
+  acknowledgePrivateMessageDelivered,
   loadUserThemeSettings,
   updatePresenceCurrentRoom,
   markUserPresenceOffline,
@@ -124,6 +125,7 @@ import {
   LudoInvite,
   subscribeToIncomingLudoInvites,
   respondToLudoInvite,
+  createAndSendPendingLudoInvite,
   subscribeToLudoAccepts,
   markLudoAcceptSeen,
   AppUpdateNotice
@@ -464,7 +466,7 @@ export default function App() {
   });
   const [presenceClock, setPresenceClock] = useState<number>(() => getServerNowMs());
   useEffect(() => {
-    const id = setInterval(() => setPresenceClock(getServerNowMs()), 10000);
+    const id = setInterval(() => setPresenceClock(getServerNowMs()), 20000);
     return () => clearInterval(id);
   }, []);
   const [registeredUsersCount, setRegisteredUsersCount] = useState<number>(() => {
@@ -477,14 +479,25 @@ export default function App() {
   });
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<User[]>([]);
 
+  const prevTrulyOnlineRef = useRef<User[]>([]);
   const trulyOnlineUsers = useMemo(() => {
     const now = getServerNowMs();
-    return globalOnlineUsers.filter((u) => {
+    const filtered = globalOnlineUsers.filter((u) => {
       if (!u || !u.id) return false;
       if (u.id === currentUser.id) return currentUser.status !== 'offline';
       return isUserTrulyOnline(u, now);
     });
+    if (areUserListsEqual(prevTrulyOnlineRef.current, filtered, currentUser.id)) {
+      return prevTrulyOnlineRef.current;
+    }
+    prevTrulyOnlineRef.current = filtered;
+    return filtered;
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
+
+  const authoritativeRegisteredCount = useMemo(
+    () => Math.max(allRegisteredUsers.length, registeredUsersCount, trulyOnlineUsers.length),
+    [allRegisteredUsers.length, registeredUsersCount, trulyOnlineUsers.length]
+  );
 
   // Friend Requests State
   const [pendingFriendRequests, setPendingFriendRequests] = useState<FriendRequest[]>([]);
@@ -534,6 +547,7 @@ export default function App() {
   const [quickLudoInviteUser, setQuickLudoInviteUser] = useState<User | null>(null);
   const [pendingLudoStartRequest, setPendingLudoStartRequest] = useState<PendingLudoStartRequest | null>(null);
   const [isLudoFullWindowOpen, setIsLudoFullWindowOpen] = useState(false);
+  const handledDeepLinkLudoRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
@@ -1110,9 +1124,12 @@ export default function App() {
       });
 
       unsubRegisteredUsers = subscribeToRegisteredUsersCount((count, users) => {
-        setRegisteredUsersCount((prev) => (count >= 1 && prev !== count ? count : prev));
+        setRegisteredUsersCount((prev) => (count >= 1 && (count > 1 || prev <= 1) && prev !== count ? count : prev));
         if (users && users.length > 0) {
-          setAllRegisteredUsers(users);
+          setAllRegisteredUsers((prev) => {
+            if (users.length <= 1 && prev.length > 1) return prev;
+            return users;
+          });
         }
       });
     }, 80);
@@ -1547,6 +1564,9 @@ export default function App() {
         (!!me.sessionId && rawMsg.recipientId === me.sessionId);
 
       if (rawMsg.senderId !== me.id && isForMe) {
+        if (rawMsg.id && rawMsg.senderId) {
+          acknowledgePrivateMessageDelivered(getConvId(me.id, rawMsg.senderId), rawMsg.id).catch(() => {});
+        }
         const isViewingThisSender =
           (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
           isInsidePrivateChatRef.current &&
@@ -2682,7 +2702,8 @@ export default function App() {
     const me = currentUserRef.current;
     const updated: User = {
       ...me,
-      avatar: newAvatarUrl
+      avatar: newAvatarUrl,
+      hasCustomAvatar: true,
     };
     setCurrentUser(updated);
     realtimeSocket.updateAvatar(me.id, newAvatarUrl);
@@ -2856,7 +2877,41 @@ export default function App() {
 
   // Logout Confirmation Modal & Safe State Purge
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
-  const [exitConfirmKind, setExitConfirmKind] = useState<'room' | 'private' | 'ludo' | null>(null);
+  const [exitConfirmKind, setExitConfirmKind] = useState<'ludo' | 'app' | null>(null);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser?.id || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const deepMatchId = (params.get('ludoMatch') || '').trim();
+    const deepHostId = (params.get('ludoHost') || '').trim();
+    if (!deepMatchId || !deepHostId || handledDeepLinkLudoRef.current === deepMatchId) return;
+    handledDeepLinkLudoRef.current = deepMatchId;
+
+    try {
+      params.delete('ludoMatch');
+      params.delete('ludoHost');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(window.history.state, '', nextUrl);
+    } catch {}
+
+    setAcceptedLudoMatchRef({ hostId: deepHostId, matchId: deepMatchId });
+    closeAllModals();
+    setActiveRoom(null);
+    setCurrentTab('games');
+    setIsLudoFullWindowOpen(true);
+
+    if (deepHostId !== currentUser.id) {
+      respondToLudoInvite({
+        userId: currentUser.id,
+        hostId: deepHostId,
+        matchId: deepMatchId,
+        acceptorUser: currentUser,
+        status: 'accepted',
+      }).catch(() => {});
+    }
+    toast.success('تم فتح طاولة اللودو مباشرة 🎲');
+  }, [isProfileReady, currentUser, closeAllModals]);
 
   const handleLogout = useCallback(() => {
     setIsLogoutModalOpen(true);
@@ -2920,15 +2975,19 @@ export default function App() {
     setRecentlyViewedUnreadIds([]);
     markAllNotificationsRead();
   }, [markAllNotificationsRead]);
-  const openOnlineUsers = useCallback(() => setIsOnlineUsersOpen(true), []);
+  const openOnlineUsers = useCallback(() => {
+    closeAllModals();
+    setIsOnlineUsersOpen(true);
+  }, [closeAllModals]);
   const openFriendRequests = useCallback(() => {
+    closeAllModals();
     setSeenFriendRequestIds((prev) => {
       const next = new Set(prev);
       pendingFriendRequests.forEach((r) => next.add(r.id));
       return next;
     });
     setIsFriendRequestsOpen(true);
-  }, [pendingFriendRequests]);
+  }, [closeAllModals, pendingFriendRequests]);
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);
     setIsAdminOpen(true);
@@ -3089,7 +3148,8 @@ export default function App() {
       if (isOnlineUsersOpen) { setIsOnlineUsersOpen(false); return; }
       if (isPrivateChatDrawerOpen) {
         if (isInsidePrivateChat) {
-          setExitConfirmKind('private');
+          setIsInsidePrivateChat(false);
+          setTargetChatUser(null);
         } else {
           setIsPrivateChatDrawerOpen(false);
         }
@@ -3105,29 +3165,33 @@ export default function App() {
       if (isSettingsOpen) { setIsSettingsOpen(false); return; }
       if (isWallpapersModalOpen) { setIsWallpapersModalOpen(false); return; }
 
-      // 1.5. Confirm before leaving active 1-on-1 private chat
+      // Exit active 1-on-1 private chat directly without exit confirmation
       if (isInsidePrivateChat) {
-        setExitConfirmKind('private');
+        setIsInsidePrivateChat(false);
+        setTargetChatUser(null);
         return;
       }
 
-      // 2. Confirm before leaving active room chat
+      // Exit active public room directly without exit confirmation
       if (activeRoom) {
-        setExitConfirmKind('room');
+        handleLeaveRoom(activeRoom);
         return;
       }
 
-      // 2.5 Confirm before leaving full-window Ludo
+      // Confirm before leaving full-window Ludo
       if (isLudoFullWindowOpen) {
         setExitConfirmKind('ludo');
         return;
       }
 
-      // 3. Return to 'home' tab
+      // Return to 'home' tab
       if (currentTab !== 'home') {
         setCurrentTab('home');
         return;
       }
+
+      // Confirm before exiting the app itself from root home
+      setExitConfirmKind('app');
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -3770,7 +3834,7 @@ export default function App() {
             onOpenLeaderboard={openLeaderboard}
             onOpenMissions={openMissions}
             totalActiveUsersCount={trulyOnlineUsers.length}
-            registeredUsersCount={allRegisteredUsers.length > 0 ? allRegisteredUsers.length : registeredUsersCount}
+            registeredUsersCount={authoritativeRegisteredCount}
             cumulativeVisitorsCount={cumulativeVisitorsCount}
             onOpenOnlineUsers={openOnlineUsers}
             onClaimSharedRewardCoins={handleClaimSharedRewardCoins}
@@ -3792,7 +3856,7 @@ export default function App() {
               room={{
                 ...activeRoom,
                 activeUsers: roomActiveCount,
-                visitorsCount: Math.max(cumulativeVisitorsCount, registeredUsersCount, allRegisteredUsers.length).toLocaleString()
+                visitorsCount: Math.max(cumulativeVisitorsCount, authoritativeRegisteredCount).toLocaleString()
               }}
               currentUser={currentUser}
               messages={activeRoomMessages}
@@ -3897,6 +3961,23 @@ export default function App() {
                     onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
                     onOpenLudoFullWindow={() => setIsLudoFullWindowOpen(true)}
                     onLaunchLudo={(req) => {
+                      if (req.type === 'invite_user') {
+                        const target = req.targetUser;
+                        if (!target?.id || target.id === currentUserRef.current.id) return;
+                        createAndSendPendingLudoInvite({
+                          hostUser: currentUserRef.current,
+                          targetUser: target,
+                          playerCount: req.playerCount,
+                          wager: req.wager,
+                        })
+                          .then(() => {
+                            toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+                          })
+                          .catch(() => {
+                            toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
+                          });
+                        return;
+                      }
                       setPendingLudoStartRequest(req);
                       closeAllModals();
                       setActiveRoom(null);
@@ -4050,11 +4131,20 @@ export default function App() {
         onInviteToMic={handleInviteUserToMic}
         onOpenPrivateChatWith={handleOpenPrivateChatWith}
         onInviteToLudo={(target) => {
-          closeAllModals();
-          setActiveRoom(null);
-          setQuickLudoInviteUser(target);
-          setCurrentTab('games');
-          setIsLudoFullWindowOpen(true);
+          if (!target?.id || target.id === currentUserRef.current.id) return;
+          setIsOnlineUsersOpen(false);
+          createAndSendPendingLudoInvite({
+            hostUser: currentUserRef.current,
+            targetUser: target,
+            playerCount: 2,
+            wager: 0,
+          })
+            .then(() => {
+              toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+            })
+            .catch(() => {
+              toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
+            });
         }}
       />
 
@@ -4183,7 +4273,7 @@ export default function App() {
         />
       )}
 
-      {/* Back / Exit Confirmation Modal for Chat & Ludo */}
+      {/* Back / Exit Confirmation Modal strictly for Ludo & App */}
       {exitConfirmKind && (
         <div
           dir="rtl"
@@ -4195,14 +4285,12 @@ export default function App() {
             className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4 text-right"
           >
             <h3 className="text-sm font-black text-slate-900 dark:text-white">
-              {exitConfirmKind === 'ludo' ? 'تأكيد الخروج من اللعبة' : 'تأكيد الخروج من الدردشة'}
+              {exitConfirmKind === 'ludo' ? 'تأكيد الخروج من اللعبة' : 'تأكيد الخروج من التطبيق'}
             </h3>
             <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
               {exitConfirmKind === 'ludo'
-                ? 'هل تريد الخروج من اللعبة فعلاً؟'
-                : exitConfirmKind === 'room'
-                ? 'هل تريد الخروج من غرفة الدردشة فعلاً؟'
-                : 'هل تريد الخروج من المحادثة الخاصة فعلاً؟'}
+                ? 'هل تريد الخروج من لعبة اللودو فعلاً؟'
+                : 'هل تريد الخروج من تطبيق شات مصر فعلاً؟'}
             </p>
             <div className="flex items-center gap-2">
               <button
@@ -4210,13 +4298,15 @@ export default function App() {
                 onClick={() => {
                   const kind = exitConfirmKind;
                   setExitConfirmKind(null);
-                  if (kind === 'room') {
-                    handleLeaveRoom(activeRoom);
-                  } else if (kind === 'private') {
-                    setIsInsidePrivateChat(false);
-                    setTargetChatUser(null);
-                  } else if (kind === 'ludo') {
+                  if (kind === 'ludo') {
                     setIsLudoFullWindowOpen(false);
+                  } else if (kind === 'app') {
+                    toast.info('نراك قريباً في شات مصر 👋');
+                    try {
+                      if (window.history.length > 2) {
+                        window.history.go(-2);
+                      }
+                    } catch {}
                   }
                 }}
                 className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"

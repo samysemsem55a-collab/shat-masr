@@ -113,6 +113,9 @@ const ForumCommentsModal: React.FC<{
       await addForumComment(post.id, currentUser, commentText, post.authorId);
       setCommentText('');
       contributeToSharedRoomMission('forum', currentUser.id, 1);
+      toast.success('تم إضافة تعليقك بنجاح 💬');
+    } catch {
+      toast.error('تعذر إرسال التعليق، حاول مجدداً');
     } finally {
       setIsSending(false);
     }
@@ -666,7 +669,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onOpenMissions,
   onClaimSharedRewardCoins,
   totalActiveUsersCount = 1,
-  registeredUsersCount = 1,
+  registeredUsersCount = 0,
   cumulativeVisitorsCount = 15480,
   onOpenOnlineUsers,
   onOpenUserProfile,
@@ -1152,7 +1155,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             </div>
             <div className="flex items-baseline gap-1 leading-tight mt-0.5">
               <span className="text-xs sm:text-sm font-black text-amber-950 tabular-nums">
-                {Math.max(0, registeredUsersCount || 0).toLocaleString()}
+                {Math.max(registeredUsersCount || 0, totalActiveUsersCount || 0, 1).toLocaleString()}
                 <span className="text-[9px] sm:text-[9.5px] font-bold text-rose-800 mr-0.5">عضو</span>
               </span>
             </div>
@@ -1252,12 +1255,12 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             const gradientTheme = isLiveAudio
               ? 'from-[#4c1d95]/95 via-[#6d28d9]/90 to-[#be185d]/95 border-purple-300/50'
               : isEgypt1
-              ? 'from-[#7c2d12]/95 via-[#991b1b]/90 to-[#b45309]/95 border-amber-300/50'
+              ? 'from-[#881337]/95 via-[#be123c]/90 to-[#d97706]/95 border-amber-300/65'
               : 'from-[#0c4a6e]/95 via-[#1d4ed8]/90 to-[#0f766e]/95 border-sky-300/50';
             const coverBgImage = isEgypt1
               ? "url('/assets/wallpapers/nature_nile_sunset.jpg')"
               : "url('/assets/wallpapers/nature_starry_oasis.jpg')";
-            const ctaColor = isEgypt1 ? 'text-[#991b1b]' : 'text-[#1e40af]';
+            const ctaColor = isEgypt1 ? 'text-[#9f1239]' : 'text-[#1e40af]';
             const canManageThisRoom =
               isOwner ||
               room.ownerId === currentUser.id ||
@@ -1789,21 +1792,56 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   giftsReceivedCount: 0
                 };
 
+                const postNaturalThemes = [
+                  'bg-gradient-to-br from-sky-50/92 via-white/88 to-cyan-50/90 dark:from-slate-900/92 dark:via-slate-900/90 dark:to-sky-950/75 border-sky-200/85 dark:border-sky-800/60 hover:border-sky-300',
+                  'bg-gradient-to-br from-emerald-50/92 via-white/88 to-teal-50/90 dark:from-slate-900/92 dark:via-slate-900/90 dark:to-emerald-950/75 border-emerald-200/85 dark:border-emerald-800/60 hover:border-emerald-300',
+                  'bg-gradient-to-br from-amber-50/92 via-white/88 to-orange-50/88 dark:from-slate-900/92 dark:via-slate-900/90 dark:to-amber-950/70 border-amber-200/85 dark:border-amber-800/60 hover:border-amber-300',
+                  'bg-gradient-to-br from-indigo-50/90 via-white/88 to-rose-50/85 dark:from-slate-900/92 dark:via-slate-900/90 dark:to-indigo-950/75 border-indigo-200/85 dark:border-indigo-800/60 hover:border-indigo-300',
+                ];
+                const postScenicWallpapers = [
+                  "url('/assets/wallpapers/nature_nile_sunset.jpg')",
+                  "url('/assets/wallpapers/sea_alexandria.jpg')",
+                  "url('/assets/wallpapers/nature_clear_sky.jpg')",
+                  "url('/assets/wallpapers/nature_green_meadow.jpg')",
+                  "url('/assets/wallpapers/nature_starry_oasis.jpg')",
+                ];
+                let postHash = 0;
+                for (let ch = 0; ch < post.id.length; ch++) {
+                  postHash = (postHash * 31 + post.id.charCodeAt(ch)) | 0;
+                }
+                const postNaturalSurface = postNaturalThemes[Math.abs(postHash) % postNaturalThemes.length];
+                const postScenicBg = postScenicWallpapers[Math.abs(postHash) % postScenicWallpapers.length];
+
                 return (
                   <div
                     key={post.id}
                     id={`forum-post-${post.id}`}
                     data-post-id={post.id}
-                    className={`rounded-2xl p-2.5 sm:p-3 shadow-sm transition-all border ${
+                    className={`relative overflow-hidden rounded-2xl p-2.5 sm:p-3 shadow-sm transition-all border ${
                       highlightedPostId === post.id
-                        ? 'bg-white dark:bg-slate-900 border-rose-400 ring-2 ring-rose-300 dark:ring-rose-700'
+                        ? 'bg-gradient-to-br from-rose-50/90 via-white/88 to-sky-50/85 dark:bg-slate-900/92 border-rose-400 ring-2 ring-rose-300 dark:ring-rose-700'
                         : post.isPinned
-                        ? 'bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-700/80 ring-1 ring-amber-200/60 dark:ring-amber-800/30'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                        ? 'bg-gradient-to-br from-amber-50/92 via-white/88 to-orange-50/88 dark:from-slate-900/92 dark:via-slate-900/90 dark:to-amber-950/75 border-amber-300 dark:border-amber-700/80 ring-1 ring-amber-200/60 dark:ring-amber-800/30'
+                        : postNaturalSurface
                     }`}
                   >
+                    {/* Natural Scenic Wallpaper Layer */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        backgroundImage: postScenicBg,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center',
+                      }}
+                      className="absolute inset-0 opacity-25 dark:opacity-20 pointer-events-none"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-b from-white/75 via-white/65 to-white/85 dark:from-slate-950/78 dark:via-slate-900/72 dark:to-slate-950/86 pointer-events-none"
+                    />
+                    <div className="relative z-10">
                     {post.isPinned && (
-                      <div className="mb-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 border border-rose-300 dark:border-rose-700 text-[#9d174d] dark:text-rose-200 text-[10.5px] font-black">
+                      <div className="mb-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100/95 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-700 text-[#9d174d] dark:text-rose-200 text-[10.5px] font-black">
                         <Pin className="w-3 h-3 text-[#be185d] dark:text-rose-300" />
                         <span>منشور مثبت من الإدارة 📌</span>
                       </div>
@@ -1975,7 +2013,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       const displayText = isLong && !isExpanded ? `${rawText.slice(0, 180)}...` : rawText;
                       const parts = displayText.split(/(@[^\s،.!؟]+)/g);
                       return (
-                        <div className="mt-2 bg-slate-50 dark:bg-slate-800/80 rounded-xl p-2.5 border border-slate-200/80 dark:border-slate-700/70">
+                        <div className="mt-2 bg-white/80 dark:bg-slate-900/80 backdrop-blur-[2px] rounded-xl p-2.5 border border-slate-200/80 dark:border-slate-700/70">
                           <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">
                             {parts.map((part, idx) =>
                               part.startsWith('@') ? (
@@ -2086,6 +2124,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                           <span>مراسلة</span>
                         </button>
                       )}
+                    </div>
                     </div>
                   </div>
                 );

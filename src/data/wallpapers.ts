@@ -2,6 +2,18 @@ import { ChatWallpaper } from '../types/chat';
 
 export const CHAT_WALLPAPERS: ChatWallpaper[] = [
   {
+    id: 'wp_clean_default',
+    name: 'الافتراضي الهادئ ☁️',
+    description: 'خلفية ناعمة ونظيفة بدون صور أو نقوش لتركيز ووضوح كامل للمحادثات الخاصة.',
+    thumbnail: '☁️',
+    style: {
+      backgroundColor: '#f6f8fc'
+    },
+    priceCoins: 0,
+    isPremium: false,
+    tag: 'الافتراضي النظيف'
+  },
+  {
     id: 'wp_white_gold_doodle',
     name: 'نقوش ذهبية على خلفية بيضاء 👑',
     description: 'خلفية بيضاء راقية برسومات ونقوش ذهبية هادئة مريحة وواضحة للمحادثات الخاصة.',
@@ -14,7 +26,7 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'الخلفية الرسمية'
+    tag: 'رسومات شات خاصة'
   },
   {
     id: 'wp_nature_nile_sunset',
@@ -32,19 +44,19 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
     tag: 'مناظر طبيعية 🌿'
   },
   {
-    id: 'wp_nature_green_meadow',
-    name: 'المساحات الخضراء والربيع 🌿',
-    description: 'مروج خضراء هادئة تحت ضوء الصباح المريح للعين.',
-    thumbnail: '🌿',
+    id: 'wp_nature_sea_alexandria',
+    name: 'بحر الإسكندرية والشاطئ 🌊',
+    description: 'مشهد طبيعي صافٍ لأمواج البحر الفيروزية والشاطئ تحت سماء مشرقة.',
+    thumbnail: '🌊',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.22), rgba(15, 23, 42, 0.40)), url('/assets/wallpapers/nature_green_meadow.jpg')",
+      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.22), rgba(15, 23, 42, 0.40)), url('/assets/wallpapers/sea_alexandria.jpg')",
       backgroundSize: 'cover',
       backgroundPosition: 'center',
       backgroundRepeat: 'no-repeat'
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'مناظر طبيعية 🌿'
+    tag: 'مناظر طبيعية 🌊'
   },
   {
     id: 'wp_nature_clear_sky',
@@ -79,7 +91,7 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
   {
     id: 'wp_doodle_custom',
     name: 'نقوش وتطريز الشات الرسمية 💬',
-    description: 'الخلفية الكلاسيكية بنقوش التطريز العربية الهادئة للمحادثات العامة والخاصة.',
+    description: 'الخلفية الكلاسيكية بنقوش التطريز العربية الهادئة للمحادثات الخاصة.',
     thumbnail: '💬',
     style: {
       backgroundImage: "linear-gradient(to bottom, rgba(13, 20, 36, 0.42), rgba(13, 20, 36, 0.58)), url('/assets/wallpapers/chat_embroidery_official.jpg')",
@@ -89,7 +101,7 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'نقوش كلاسيكية'
+    tag: 'رسومات شات خاصة'
   },
   {
     id: 'wp_egypt_gold',
@@ -133,7 +145,7 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'مجاني للجميع'
+    tag: 'رسومات شات خاصة'
   },
   {
     id: 'wp_cairo_night',
@@ -215,12 +227,14 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
   }
 ];
 
-export const DEFAULT_CHAT_WALLPAPER_ID = 'wp_white_gold_doodle';
+export const DEFAULT_CHAT_WALLPAPER_ID = 'wp_clean_default';
 
 export function getWallpaperStyleById(wallpaperId?: string): React.CSSProperties {
-  if (!wallpaperId) return CHAT_WALLPAPERS[0].style;
+  if (!wallpaperId || wallpaperId === 'default' || wallpaperId === 'wp_clean_default') {
+    return {};
+  }
   const found = CHAT_WALLPAPERS.find(w => w.id === wallpaperId);
-  return found ? found.style : CHAT_WALLPAPERS[0].style;
+  return found ? found.style : {};
 }
 
 export interface RoomBackgroundTheme {
@@ -255,12 +269,12 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     isDark: true
   },
   {
-    id: 'nature_green_meadow',
-    name: 'المروج الخضراء 🌿',
+    id: 'nature_sea_alexandria',
+    name: 'بحر الإسكندرية والشاطئ 🌊',
     category: 'nature',
-    previewLabel: 'طبيعة • أخضر',
+    previewLabel: 'طبيعة • بحر',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(255, 255, 255, 0.35), rgba(240, 253, 244, 0.5)), url('/assets/wallpapers/nature_green_meadow.jpg')",
+      backgroundImage: "linear-gradient(to bottom, rgba(255, 255, 255, 0.30), rgba(224, 242, 254, 0.45)), url('/assets/wallpapers/sea_alexandria.jpg')",
       backgroundSize: 'cover',
       backgroundPosition: 'center'
     },

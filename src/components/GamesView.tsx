@@ -123,6 +123,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'ludo' | 'tictactoe' | 'leaderboard'>('ludo');
   const [ludoPlayersCount, setLudoPlayersCount] = useState<2 | 3 | 4>(2);
   const [ludoWager, setLudoWager] = useState<number>(0);
+  const [pendingLudoInviteIds, setPendingLudoInviteIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (externalLudoMatchRef || externalQuickInviteUser) {
@@ -957,7 +958,17 @@ export const GamesView: React.FC<GamesViewProps> = ({
                     </div>
                     <button
                       type="button"
+                      disabled={Boolean(pendingLudoInviteIds[u.id])}
                       onClick={() => {
+                        setPendingLudoInviteIds((prev) => ({ ...prev, [u.id]: true }));
+                        setTimeout(() => {
+                          setPendingLudoInviteIds((prev) => {
+                            if (!prev[u.id]) return prev;
+                            const next = { ...prev };
+                            delete next[u.id];
+                            return next;
+                          });
+                        }, 8000);
                         if (onLaunchLudo) {
                           onLaunchLudo({
                             type: 'invite_user',
@@ -965,14 +976,16 @@ export const GamesView: React.FC<GamesViewProps> = ({
                             playerCount: ludoPlayersCount,
                             wager: ludoWager,
                           });
-                        } else {
-                          onOpenLudoFullWindow?.();
                         }
                       }}
-                      className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 text-white text-[11px] font-black flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+                      className={`px-2.5 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1 shrink-0 shadow-xs transition ${
+                        pendingLudoInviteIds[u.id]
+                          ? 'bg-emerald-600/90 cursor-default'
+                          : 'bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 cursor-pointer'
+                      }`}
                     >
                       <Send className="w-3 h-3" />
-                      <span>دعوة لودو</span>
+                      <span>{pendingLudoInviteIds[u.id] ? 'بانتظار القبول ⏳' : 'دعوة لودو'}</span>
                     </button>
                   </div>
                 ))}

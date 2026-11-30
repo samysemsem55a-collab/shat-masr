@@ -152,7 +152,7 @@ try {
     db = initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true
       },
       dbId || undefined
@@ -216,6 +216,14 @@ if (typeof window !== 'undefined' && db) {
       enableNetwork(db).catch(() => {});
     }
   });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false && db && isBrowserMarkedOffline) {
+        isBrowserMarkedOffline = false;
+        enableNetwork(db).catch(() => {});
+      }
+    });
+  }
 }
 
 export async function getFreshAuthToken(forceRefresh: boolean = false): Promise<string | null> {
@@ -249,10 +257,21 @@ export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'permission-denied') {
+      try {
+        await getDocFromServer(doc(db, 'config', 'app_version'));
+        return;
+      } catch {}
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn("Please check your Firebase configuration.");
     }
   }
+}
+
+if (typeof window !== 'undefined' && db) {
+  testConnection().catch(() => {});
 }
 
 export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: number; projectId: string }> {
@@ -262,7 +281,12 @@ export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: 
     await getDocFromServer(doc(db, 'stats', 'visitors'));
     return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
   } catch {
-    return { ok: false, latencyMs: Date.now() - start, projectId: firebaseConfig.projectId };
+    try {
+      await getDocFromServer(doc(db, 'config', 'app_version'));
+      return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
+    } catch {
+      return { ok: false, latencyMs: Date.now() - start, projectId: firebaseConfig.projectId };
+    }
   }
 }
 
@@ -1348,9 +1372,60 @@ export function subscribeToUserProfile(
   };
 }
 
+function readSavedCustomProfile(uid: string): {
+  name?: string;
+  avatar?: string;
+  hasCustomName?: boolean;
+  hasCustomAvatar?: boolean;
+  googleDisplayName?: string;
+  googlePhotoURL?: string;
+} | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = localStorage.getItem(`shat_masr_custom_profile_${uid}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCustomProfileOverrides(user: Partial<User> & { id?: string }): void {
+  if (typeof window === 'undefined' || !user?.id) return;
+  try {
+    const prev = readSavedCustomProfile(user.id) || {};
+    const next = {
+      ...prev,
+      ...(user.name ? { name: user.name } : {}),
+      ...(user.avatar ? { avatar: user.avatar } : {}),
+      ...(typeof user.hasCustomName === 'boolean' ? { hasCustomName: user.hasCustomName } : {}),
+      ...(typeof user.hasCustomAvatar === 'boolean' ? { hasCustomAvatar: user.hasCustomAvatar } : {}),
+      ...(user.googleDisplayName !== undefined ? { googleDisplayName: user.googleDisplayName } : {}),
+      ...(user.googlePhotoURL !== undefined ? { googlePhotoURL: user.googlePhotoURL } : {}),
+    };
+    localStorage.setItem(`shat_masr_custom_profile_${user.id}`, JSON.stringify(next));
+  } catch {}
+}
+
 // Sync/Save User Profile in Firestore `users/{user.id}` and RTDB `presence/{user.id}` metadata
 export async function syncUserProfileToFirebase(user: User): Promise<void> {
   const nowTs = getServerNowMs();
+  const savedCustom = readSavedCustomProfile(user.id);
+  const inferredCustomName =
+    Boolean(user.hasCustomName || savedCustom?.hasCustomName) ||
+    Boolean(
+      user.googleDisplayName &&
+        user.name &&
+        user.name.trim() !== user.googleDisplayName.trim() &&
+        !user.name.startsWith('زائر_')
+    );
+  const inferredCustomAvatar =
+    Boolean(user.hasCustomAvatar || savedCustom?.hasCustomAvatar) ||
+    Boolean(
+      user.googlePhotoURL &&
+        user.avatar &&
+        user.avatar.trim() !== user.googlePhotoURL.trim()
+    );
+
   const profilePayload = {
     id: user.id,
     name: user.name,
@@ -1385,11 +1460,29 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     status: user.status || 'online',
     sessionId: user.sessionId || '',
     isGuest: !!user.isGuest,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+    ...(user.googleDisplayName ? { googleDisplayName: user.googleDisplayName } : {}),
+    ...(user.googlePhotoURL ? { googlePhotoURL: user.googlePhotoURL } : {}),
     updatedAt: nowTs
   };
 
+  saveCustomProfileOverrides({
+    id: user.id,
+    name: user.name,
+    avatar: user.avatar,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+    googleDisplayName: user.googleDisplayName,
+    googlePhotoURL: user.googlePhotoURL,
+  });
+
   try {
-    localStorage.setItem('arab_chat_user', JSON.stringify(user));
+    localStorage.setItem('arab_chat_user', JSON.stringify({
+      ...user,
+      hasCustomName: inferredCustomName,
+      hasCustomAvatar: inferredCustomAvatar,
+    }));
   } catch {}
   liveChatBus?.postMessage({
     type: 'USER_PROFILE_SYNC',
@@ -1476,17 +1569,18 @@ export async function updateUserActivityStatus(
 }
 
 // Shared Firestore `users` + RTDB `presence` multiplexer so multiple views share 1 live Watch target
-type UsersSnapshotListener = (usersMap: Map<string, User>) => void;
+type UsersSnapshotListener = (usersMap: Map<string, User>, meta?: { fromCache: boolean }) => void;
 const sharedFsUsersListeners = new Set<UsersSnapshotListener>();
 const sharedFsUsersCache = new Map<string, User>();
 let sharedFsUsersUnsub: (() => void) | null = null;
 let sharedFsUsersHasInitial = false;
+let sharedFsUsersLastFromCache = true;
 
 function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => void {
   sharedFsUsersListeners.add(listener);
   if (sharedFsUsersHasInitial) {
     try {
-      listener(new Map(sharedFsUsersCache));
+      listener(new Map(sharedFsUsersCache), { fromCache: sharedFsUsersLastFromCache });
     } catch {}
   }
   if (!sharedFsUsersUnsub && db) {
@@ -1494,14 +1588,16 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
       sharedFsUsersUnsub = onSnapshot(
         collection(db, 'users'),
         (snap) => {
+          const isFromCache = Boolean(snap.metadata?.fromCache);
           if (
-            ((snap.metadata?.fromCache && snap.empty) ||
-              (typeof navigator !== 'undefined' && navigator.onLine === false && snap.empty)) &&
-            sharedFsUsersCache.size > 0
+            (isFromCache && snap.empty && sharedFsUsersCache.size > 0) ||
+            (isFromCache && snap.docs.length <= 1 && sharedFsUsersCache.size > 1) ||
+            (typeof navigator !== 'undefined' && navigator.onLine === false && snap.docs.length <= 1 && sharedFsUsersCache.size > 1)
           ) {
             return;
           }
           sharedFsUsersHasInitial = true;
+          sharedFsUsersLastFromCache = isFromCache;
           sharedFsUsersCache.clear();
           snap.docs.forEach((docSnap) => {
             const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
@@ -1538,6 +1634,8 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
               profileBanner: data.profileBanner || '',
               favoriteMusicUrl: data.favoriteMusicUrl || '',
               bio: data.bio || '',
+              hasCustomName: Boolean(data.hasCustomName),
+              hasCustomAvatar: Boolean(data.hasCustomAvatar),
               lastSeen,
               status: data.status || 'offline',
               isOnline: false
@@ -1545,7 +1643,7 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
           });
           sharedFsUsersListeners.forEach((cb) => {
             try {
-              cb(new Map(sharedFsUsersCache));
+              cb(new Map(sharedFsUsersCache), { fromCache: isFromCache });
             } catch {}
           });
         },
@@ -2343,20 +2441,24 @@ export function subscribeToFriendRequests(
 
   loadResolvedCache();
 
-  const emit = () => {
-    loadResolvedCache();
-    const acceptedFriendIds = new Set<string>(firestoreFriendsSet);
+  const localFriendsSet = new Set<string>();
+  const syncLocalFriendsSet = () => {
+    localFriendsSet.clear();
     try {
       const friendsRaw = localStorage.getItem(`user_friends_${userId}`);
       if (friendsRaw) {
         const parsedFriends: Friend[] = JSON.parse(friendsRaw);
-        parsedFriends.forEach(f => {
-          if (f.id) acceptedFriendIds.add(f.id);
-          if (f.friendId) acceptedFriendIds.add(f.friendId);
+        parsedFriends.forEach((f) => {
+          if (f.id) localFriendsSet.add(f.id);
+          if (f.friendId) localFriendsSet.add(f.friendId);
         });
       }
     } catch {}
+  };
+  syncLocalFriendsSet();
 
+  let lastEmittedSignature = '';
+  const emit = () => {
     const combinedById = new Map<string, FriendRequest>();
     const sources = hasServerSnapshot
       ? [socketMap, receiverIdMap, toIdMap]
@@ -2370,7 +2472,8 @@ export function subscribeToFriendRequests(
           req.status === 'pending' &&
           sId &&
           sId !== userId &&
-          !acceptedFriendIds.has(sId) &&
+          !firestoreFriendsSet.has(sId) &&
+          !localFriendsSet.has(sId) &&
           !resolvedSenderIds.has(sId)
         ) {
           combinedById.set(id, req);
@@ -2390,6 +2493,11 @@ export function subscribeToFriendRequests(
     const list = Array.from(bySender.values()).sort(
       (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
     );
+    const sig = list.map((r) => `${r.id}:${r.senderId}:${r.createdAt || 0}`).join('|');
+    if (sig === lastEmittedSignature && lastEmittedSignature !== '') {
+      return;
+    }
+    lastEmittedSignature = sig;
     try {
       localStorage.setItem(localKey, JSON.stringify(list));
     } catch {}
@@ -2414,8 +2522,14 @@ export function subscribeToFriendRequests(
     snap: any,
     targetMap: Map<string, FriendRequest>
   ) => {
-    hasServerSnapshot = true;
+    if (snap.metadata?.fromCache && snap.empty && localSeedMap.size > 0 && !hasServerSnapshot) {
+      return;
+    }
+    if (!snap.metadata?.fromCache) {
+      hasServerSnapshot = true;
+    }
     targetMap.clear();
+    let resolvedChanged = false;
     snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
       const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
       const sId = String(data.fromId || data.senderId || '');
@@ -2442,14 +2556,19 @@ export function subscribeToFriendRequests(
           createdAt: createdMs
         });
       } else {
-        resolvedIds.add(docSnap.id);
-        persistResolvedCache();
+        if (!resolvedIds.has(docSnap.id)) {
+          resolvedIds.add(docSnap.id);
+          resolvedChanged = true;
+        }
         socketMap.delete(docSnap.id);
         localSeedMap.delete(docSnap.id);
         toIdMap.delete(docSnap.id);
         receiverIdMap.delete(docSnap.id);
       }
     });
+    if (resolvedChanged) {
+      persistResolvedCache();
+    }
     emit();
   };
 
@@ -2944,6 +3063,16 @@ export async function updateNotificationPreferences(
   return true;
 }
 
+// Shared multiplexer for friends list per userId so RoomsView, PrivateChatView & FriendsList share 1 listener
+const sharedFriendsSubs = new Map<
+  string,
+  {
+    listeners: Set<(friends: Friend[]) => void>;
+    latest: Friend[];
+    cleanup: () => void;
+  }
+>();
+
 export function subscribeToFriendsList(
   currentUserId: string,
   onFriends: (friends: Friend[]) => void
@@ -2952,126 +3081,160 @@ export function subscribeToFriendsList(
     onFriends([]);
     return () => {};
   }
-  const localKey = `user_friends_${currentUserId}`;
 
-  const loadLocal = (): Friend[] => {
-    try {
-      const raw = localStorage.getItem(localKey);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  };
+  let entry = sharedFriendsSubs.get(currentUserId);
+  if (!entry) {
+    const localKey = `user_friends_${currentUserId}`;
+    const loadLocal = (): Friend[] => {
+      try {
+        const raw = localStorage.getItem(localKey);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    };
 
-  let currentFriendsMap: { [id: string]: Friend } = {};
-  loadLocal().forEach((f) => {
-    const id = f.friendId || f.id;
-    if (id) currentFriendsMap[id] = f;
-  });
-
-  const rtdbOnlineSet = new Set<string>();
-  const onlineStatusMap = new Map<string, User['status']>();
-  const lastSeenMap = new Map<string, number>();
-
-  const emitUpdatedFriends = () => {
-    const now = getServerNowMs();
-    const list = Object.values(currentFriendsMap).map((f) => {
-      const fId = f.friendId || f.id;
-      const seen = lastSeenMap.get(fId) ?? (f as any).lastSeen ?? 0;
-      const isOnline = rtdbOnlineSet.has(fId) && seen > 0 && (now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS);
-      return {
-        ...f,
-        isOnline,
-        ...(seen ? { lastSeen: seen } : {}),
-        status: isOnline ? (onlineStatusMap.get(fId) || f.status || 'online') : 'offline'
-      };
+    let currentFriendsMap: { [id: string]: Friend } = {};
+    loadLocal().forEach((f) => {
+      const id = f.friendId || f.id;
+      if (id) currentFriendsMap[id] = f;
     });
-    onFriends(list);
-  };
 
-  emitUpdatedFriends();
+    const rtdbOnlineSet = new Set<string>();
+    const onlineStatusMap = new Map<string, User['status']>();
+    const lastSeenMap = new Map<string, number>();
 
-  let unsubFirestore: (() => void) | null = null;
-  let unsubRtdbPresence: (() => void) | null = null;
+    const listeners = new Set<(friends: Friend[]) => void>();
+    const sharedEntry = {
+      listeners,
+      latest: [] as Friend[],
+      cleanup: () => {},
+    };
 
-  // 1. Firestore onSnapshot on users/{currentUserId}/friends (authoritative friend list)
-  if (db) {
-    try {
-      const friendsCol = collection(db, 'users', currentUserId, 'friends');
-      unsubFirestore = onSnapshot(
-        friendsCol,
-        (snapshot) => {
-          const nextMap: { [id: string]: Friend } = {};
-          snapshot.docs.forEach((docSnap) => {
-            const data = docSnap.data();
-            const fId = docSnap.id;
-            nextMap[fId] = {
-              id: fId,
-              friendId: fId,
-              name: data.name || 'صديق',
-              avatar: data.avatar || '',
-              countryFlag: data.countryFlag || '🇪🇬',
-              role: data.role || 'عضو مميز',
-              vipBadge: data.vipBadge || '',
-              bio: data.bio || '',
-              status: data.status,
-              addedAt: data.addedAt || getServerNowMs()
-            };
-          });
-          currentFriendsMap = nextMap;
-          try {
-            localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
-          } catch {}
-          emitUpdatedFriends();
-        },
-        (err) => {
-          console.warn('Firestore friends list onSnapshot notice:', err);
-        }
-      );
-    } catch {}
+    const emitUpdatedFriends = () => {
+      const now = getServerNowMs();
+      const list = Object.values(currentFriendsMap).map((f) => {
+        const fId = f.friendId || f.id;
+        const seen = lastSeenMap.get(fId) ?? (f as any).lastSeen ?? 0;
+        const isOnline = rtdbOnlineSet.has(fId) && seen > 0 && (now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS);
+        return {
+          ...f,
+          isOnline,
+          ...(seen ? { lastSeen: seen } : {}),
+          status: isOnline ? (onlineStatusMap.get(fId) || f.status || 'online') : 'offline'
+        };
+      });
+      sharedEntry.latest = list;
+      listeners.forEach((cb) => {
+        try {
+          cb(list);
+        } catch {}
+      });
+    };
+
+    emitUpdatedFriends();
+
+    let unsubFirestore: (() => void) | null = null;
+    let unsubRtdbPresence: (() => void) | null = null;
+
+    if (db) {
+      try {
+        const friendsCol = collection(db, 'users', currentUserId, 'friends');
+        unsubFirestore = onSnapshot(
+          friendsCol,
+          (snapshot) => {
+            if (snapshot.metadata?.fromCache && snapshot.empty && Object.keys(currentFriendsMap).length > 0) {
+              return;
+            }
+            const nextMap: { [id: string]: Friend } = {};
+            snapshot.docs.forEach((docSnap) => {
+              const data = docSnap.data();
+              const fId = docSnap.id;
+              nextMap[fId] = {
+                id: fId,
+                friendId: fId,
+                name: data.name || 'صديق',
+                avatar: data.avatar || '',
+                countryFlag: data.countryFlag || '🇪🇬',
+                role: data.role || 'عضو مميز',
+                vipBadge: data.vipBadge || '',
+                bio: data.bio || '',
+                status: data.status,
+                addedAt: data.addedAt || getServerNowMs()
+              };
+            });
+            currentFriendsMap = nextMap;
+            try {
+              localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
+            } catch {}
+            emitUpdatedFriends();
+          },
+          (err) => {
+            console.warn('Firestore friends list onSnapshot notice:', err);
+          }
+        );
+      } catch {}
+    }
+
+    unsubRtdbPresence = subscribeSharedRtdbPresence((val) => {
+      const now = getServerNowMs();
+      rtdbOnlineSet.clear();
+      if (val && typeof val === 'object') {
+        Object.entries(val).forEach(([uid, uData]: [string, any]) => {
+          if (!uData || typeof uData !== 'object') return;
+          const seen = resolveTimestampMs(uData.lastSeen ?? uData.lastSeenMs) || 0;
+          if (seen) lastSeenMap.set(uid, seen);
+          if (uData.isOnline === true && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
+            rtdbOnlineSet.add(uid);
+            onlineStatusMap.set(uid, (uData.status as User['status']) || 'online');
+          } else {
+            onlineStatusMap.delete(uid);
+          }
+        });
+      }
+      emitUpdatedFriends();
+    });
+
+    const handleBroadcast = (e: MessageEvent) => {
+      if (e.data?.type === 'FRIENDS_LIST_UPDATED') {
+        const local = loadLocal();
+        const nextMap: { [id: string]: Friend } = {};
+        local.forEach((f) => {
+          const id = f.friendId || f.id;
+          if (id) nextMap[id] = f;
+        });
+        currentFriendsMap = nextMap;
+        emitUpdatedFriends();
+      } else if (e.data?.type === 'USER_PROFILE_SYNC' && e.data.userId && e.data.user?.status) {
+        onlineStatusMap.set(e.data.userId, e.data.user.status);
+        emitUpdatedFriends();
+      }
+    };
+    liveChatBus?.addEventListener('message', handleBroadcast);
+
+    sharedEntry.cleanup = () => {
+      if (unsubFirestore) unsubFirestore();
+      if (unsubRtdbPresence) unsubRtdbPresence();
+      liveChatBus?.removeEventListener('message', handleBroadcast);
+    };
+
+    sharedFriendsSubs.set(currentUserId, sharedEntry);
+    entry = sharedEntry;
   }
 
-  // 2. RTDB ONLY presence join via shared listener (60s freshness rule)
-  unsubRtdbPresence = subscribeSharedRtdbPresence((val) => {
-    const now = getServerNowMs();
-    rtdbOnlineSet.clear();
-    if (val && typeof val === 'object') {
-      Object.entries(val).forEach(([uid, uData]: [string, any]) => {
-        if (!uData || typeof uData !== 'object') return;
-        const seen = resolveTimestampMs(uData.lastSeen ?? uData.lastSeenMs) || 0;
-        if (seen) lastSeenMap.set(uid, seen);
-        if (uData.isOnline === true && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
-          rtdbOnlineSet.add(uid);
-          onlineStatusMap.set(uid, (uData.status as User['status']) || 'online');
-        } else {
-          onlineStatusMap.delete(uid);
-        }
-      });
-    }
-    emitUpdatedFriends();
-  });
-
-  const handleBroadcast = (e: MessageEvent) => {
-    if (e.data?.type === 'FRIENDS_LIST_UPDATED') {
-      const local = loadLocal();
-      const nextMap: { [id: string]: Friend } = {};
-      local.forEach((f) => {
-        const id = f.friendId || f.id;
-        if (id) nextMap[id] = f;
-      });
-      currentFriendsMap = nextMap;
-      emitUpdatedFriends();
-    } else if (e.data?.type === 'USER_PROFILE_SYNC' && e.data.userId && e.data.user?.status) {
-      onlineStatusMap.set(e.data.userId, e.data.user.status);
-      emitUpdatedFriends();
-    }
-  };
-  liveChatBus?.addEventListener('message', handleBroadcast);
+  entry.listeners.add(onFriends);
+  try {
+    onFriends(entry.latest);
+  } catch {}
 
   return () => {
-    if (unsubFirestore) unsubFirestore();
-    if (unsubRtdbPresence) unsubRtdbPresence();
-    liveChatBus?.removeEventListener('message', handleBroadcast);
+    const active = sharedFriendsSubs.get(currentUserId);
+    if (!active) return;
+    active.listeners.delete(onFriends);
+    if (active.listeners.size === 0) {
+      active.cleanup();
+      sharedFriendsSubs.delete(currentUserId);
+    }
   };
 }
 
@@ -3481,7 +3644,7 @@ export async function verifyFirebasePhoneOtp(
   }
 }
 
-// 12. Google Authentication via Firebase Auth
+// 12. Google Authentication via Firebase Auth (preserves existing saved custom name & avatar)
 export async function signInWithGoogle(
   currentUser: User
 ): Promise<{ success: boolean; user?: User; error?: string }> {
@@ -3497,24 +3660,77 @@ export async function signInWithGoogle(
     const email = (firebaseUser.email || '').toLowerCase().trim();
     const newUid = firebaseUser.uid;
     const isOwner = email === 'samielsayed555@gmail.com';
-    const cleanedBadges = (currentUser.badges || []).filter((b) => !b.includes('زائر'));
+    const googleDisplayName = (firebaseUser.displayName || '').trim();
+    const googlePhotoURL = (firebaseUser.photoURL || '').trim();
+
+    // Load previously persisted Firestore & local profile for this Google UID so custom edits are NEVER overwritten
+    let remoteSavedProfile: Partial<User> | null = null;
+    if (db && newUid) {
+      try {
+        const userRef = doc(db, 'users', newUid);
+        const serverSnap = await getDocFromServer(userRef).catch(() => getDoc(userRef).catch(() => null));
+        if (serverSnap && serverSnap.exists()) {
+          remoteSavedProfile = serverSnap.data({ serverTimestamps: 'estimate' }) as Partial<User>;
+        }
+      } catch {}
+    }
+    const localSavedCustom = readSavedCustomProfile(newUid);
+
+    const savedName = (remoteSavedProfile?.name || localSavedCustom?.name || '').trim();
+    const savedAvatar = (remoteSavedProfile?.avatar || localSavedCustom?.avatar || '').trim();
+    const savedGoogleName = (remoteSavedProfile?.googleDisplayName || localSavedCustom?.googleDisplayName || '').trim();
+    const savedGooglePhoto = (remoteSavedProfile?.googlePhotoURL || localSavedCustom?.googlePhotoURL || '').trim();
+
+    const isDefaultGuestName = (n: string) => !n || n.startsWith('زائر_') || n === 'ضيف عربي' || n === 'عضو شات مصر';
+    const hasCustomName =
+      Boolean(remoteSavedProfile?.hasCustomName || localSavedCustom?.hasCustomName) ||
+      Boolean(savedName && !isDefaultGuestName(savedName) && savedName !== googleDisplayName && savedName !== savedGoogleName);
+
+    const isDefaultOrLegacyAvatar = (a: string) => !a || a.includes('dicebear.com');
+    const hasCustomAvatar =
+      Boolean(remoteSavedProfile?.hasCustomAvatar || localSavedCustom?.hasCustomAvatar) ||
+      Boolean(savedAvatar && !isDefaultOrLegacyAvatar(savedAvatar) && savedAvatar !== googlePhotoURL && savedAvatar !== savedGooglePhoto);
+
+    const resolvedName =
+      (hasCustomName && savedName ? savedName : '') ||
+      (savedName && !isDefaultGuestName(savedName) ? savedName : '') ||
+      googleDisplayName ||
+      (!isDefaultGuestName(currentUser.name) ? currentUser.name : '') ||
+      'عضو شات مصر';
+
+    const resolvedAvatar =
+      (hasCustomAvatar && savedAvatar ? savedAvatar : '') ||
+      (savedAvatar && !isDefaultOrLegacyAvatar(savedAvatar) ? savedAvatar : '') ||
+      googlePhotoURL ||
+      currentUser.avatar;
+
+    const baseMerged: User = {
+      ...currentUser,
+      ...(remoteSavedProfile || {}),
+    };
+
+    const cleanedBadges = (baseMerged.badges || []).filter((b) => !b.includes('زائر'));
     const nextRole = isOwner
       ? 'owner'
-      : currentUser.role === 'owner' || currentUser.role === 'guest'
+      : baseMerged.role === 'owner' || baseMerged.role === 'guest'
       ? 'member'
-      : currentUser.role;
+      : baseMerged.role || 'member';
     const nextVipBadge = isOwner
       ? 'مالك المنصة والإدارة العليا 👑'
-      : currentUser.vipBadge && currentUser.vipBadge.includes('زائر')
+      : baseMerged.vipBadge && baseMerged.vipBadge.includes('زائر')
       ? 'عضو مسجل 🌐'
-      : currentUser.vipBadge;
+      : baseMerged.vipBadge || '';
 
     const updatedUser: User = {
-      ...currentUser,
+      ...baseMerged,
       id: newUid,
       email: email,
-      name: firebaseUser.displayName || currentUser.name,
-      avatar: firebaseUser.photoURL || currentUser.avatar,
+      name: resolvedName,
+      avatar: resolvedAvatar,
+      hasCustomName,
+      hasCustomAvatar,
+      googleDisplayName,
+      googlePhotoURL,
       isEmailVerified: firebaseUser.emailVerified || true,
       isGuest: false,
       role: nextRole,
@@ -3527,6 +3743,7 @@ export async function signInWithGoogle(
     }
     localStorage.setItem('arab_chat_userId', newUid);
     localStorage.setItem('arab_chat_user', JSON.stringify(updatedUser));
+    saveCustomProfileOverrides(updatedUser);
 
     await syncUserProfileToFirebase(updatedUser);
 
@@ -5190,16 +5407,22 @@ export function subscribeToRegisteredUsersCount(
     }
   } catch {}
 
-  return subscribeSharedFirestoreUsers((usersMap) => {
+  return subscribeSharedFirestoreUsers((usersMap, meta) => {
     const users = Array.from(usersMap.values());
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (!isBrowserOnline && users.length <= 1 && lastCount > 1) {
-      return;
-    }
+    // Never downgrade a real member count to 0 or 1 from a partial cache/offline snapshot
     if (users.length === 0 && lastCount > 0) {
       return;
     }
-    const nextCount = users.length;
+    if (users.length <= 1 && lastCount > 1 && (meta?.fromCache || !isBrowserOnline)) {
+      return;
+    }
+    // Even if cache metadata isn't flagged, guard against transient 1-doc wipe while keeping monotonic count until real >1 server list arrives
+    if (users.length <= 1 && lastCount > 1) {
+      onUpdate(lastCount, users);
+      return;
+    }
+    const nextCount = Math.max(users.length, lastCount > 1 && meta?.fromCache ? lastCount : users.length);
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
@@ -5530,6 +5753,9 @@ export async function toggleStoryLike(
       });
       localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(updated));
       liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORIES_CHANGED' } }));
+      }
     }
   } catch {}
 
@@ -5626,11 +5852,23 @@ export function subscribeToStoryComments(
       onUpdate(readLocal());
     }
   };
+  const handleCustomSync = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (detail?.type === 'STORY_COMMENTS_CHANGED' && detail?.storyId === storyId) {
+      onUpdate(readLocal());
+    }
+  };
   liveChatBus?.addEventListener('message', handleBus);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('shat_masr_sync_event', handleCustomSync);
+  }
 
   return () => {
     if (unsubFs) unsubFs();
     liveChatBus?.removeEventListener('message', handleBus);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('shat_masr_sync_event', handleCustomSync);
+    }
   };
 }
 
@@ -5666,6 +5904,9 @@ export async function addStoryComment(
       });
       localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(updated));
       liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORIES_CHANGED' } }));
+      }
     }
   } catch {}
 
@@ -5676,6 +5917,9 @@ export async function addStoryComment(
     list.push(comment);
     localStorage.setItem(localKey, JSON.stringify(list));
     liveChatBus?.postMessage({ type: 'STORY_COMMENTS_CHANGED', storyId });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORY_COMMENTS_CHANGED', storyId } }));
+    }
   } catch {}
 
   if (db) {
@@ -6689,6 +6933,9 @@ export async function toggleForumPostLike(
     }
   } catch {}
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
 
   if (db) {
     try {
@@ -6733,34 +6980,69 @@ export function subscribeToForumComments(
   postId: string,
   onUpdate: (comments: ForumComment[]) => void
 ): () => void {
+  if (!postId) return () => {};
   const localKey = `shat_masr_forum_comments_${postId}`;
-  try {
-    const raw = localStorage.getItem(localKey);
-    if (raw) onUpdate(JSON.parse(raw));
-  } catch {}
+  const readLocal = (): ForumComment[] => {
+    try {
+      const raw = localStorage.getItem(localKey);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  };
+  const initial = readLocal();
+  if (initial.length > 0) onUpdate(initial);
 
-  if (!db) return () => {};
-  try {
-    const q = query(collection(db, 'forum_posts', postId, 'comments'), orderBy('createdAt', 'asc'), limit(50));
-    return onSnapshot(
-      q,
-      (snap) => {
-        const list: ForumComment[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as any)
-        }));
-        try {
-          localStorage.setItem(localKey, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `forum_posts/${postId}/comments`);
-      }
-    );
-  } catch {
-    return () => {};
+  let unsubFs: (() => void) | null = null;
+  if (db) {
+    try {
+      const q = query(collection(db, 'forum_posts', postId, 'comments'), orderBy('createdAt', 'asc'), limit(50));
+      unsubFs = onSnapshot(
+        q,
+        (snap) => {
+          const list: ForumComment[] = snap.docs.map((d) => {
+            const data = d.data() as any;
+            return {
+              id: d.id,
+              ...data,
+              createdAt: resolveTimestampMs(data.createdAt) ?? Date.now()
+            };
+          });
+          try {
+            localStorage.setItem(localKey, JSON.stringify(list));
+          } catch {}
+          onUpdate(list);
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, `forum_posts/${postId}/comments`);
+        }
+      );
+    } catch {}
   }
+
+  const handleBus = (e: MessageEvent) => {
+    if (e.data?.type === 'FORUM_COMMENTS_CHANGED' && e.data?.postId === postId) {
+      onUpdate(readLocal());
+    }
+  };
+  const handleCustomSync = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (detail?.type === 'FORUM_COMMENTS_CHANGED' && detail?.postId === postId) {
+      onUpdate(readLocal());
+    }
+  };
+  liveChatBus?.addEventListener('message', handleBus);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('shat_masr_sync_event', handleCustomSync);
+  }
+
+  return () => {
+    if (unsubFs) unsubFs();
+    liveChatBus?.removeEventListener('message', handleBus);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('shat_masr_sync_event', handleCustomSync);
+    }
+  };
 }
 
 export async function addForumComment(
@@ -6781,16 +7063,22 @@ export async function addForumComment(
   };
 
   let resolvedAuthorId = postAuthorId || '';
-  if (!resolvedAuthorId) {
-    try {
-      const rawPosts = localStorage.getItem(LOCAL_FORUM_KEY);
-      if (rawPosts) {
-        const list: ForumPost[] = JSON.parse(rawPosts);
-        const found = list.find((p) => p.id === postId);
-        if (found?.authorId) resolvedAuthorId = found.authorId;
+  try {
+    const rawPosts = localStorage.getItem(LOCAL_FORUM_KEY);
+    if (rawPosts) {
+      const list: ForumPost[] = JSON.parse(rawPosts);
+      const updated = list.map((p) => {
+        if (p.id !== postId) return p;
+        if (!resolvedAuthorId && p.authorId) resolvedAuthorId = p.authorId;
+        return { ...p, commentsCount: (p.commentsCount || 0) + 1 };
+      });
+      localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(updated));
+      liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
       }
-    } catch {}
-  }
+    }
+  } catch {}
 
   const localKey = `shat_masr_forum_comments_${postId}`;
   try {
@@ -6798,6 +7086,10 @@ export async function addForumComment(
     const list: ForumComment[] = raw ? JSON.parse(raw) : [];
     list.push(comment);
     localStorage.setItem(localKey, JSON.stringify(list));
+    liveChatBus?.postMessage({ type: 'FORUM_COMMENTS_CHANGED', postId });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_COMMENTS_CHANGED', postId } }));
+    }
   } catch {}
 
   if (db) {
@@ -10090,6 +10382,7 @@ export async function respondToLudoInvite(params: {
         acceptorId: acceptorUser.id,
         acceptorName: acceptorUser.name || 'لاعب',
         acceptorAvatar: acceptorUser.avatar || '',
+        inviteStatus: 'accepted',
         status: 'unread',
         createdAtMs: now,
       }),
@@ -10159,6 +10452,10 @@ export function subscribeToLudoAccepts(
       (snap) => {
         const now = Date.now();
         const list: LudoAcceptNotice[] = snap.docs
+          .filter((d) => {
+            const data = d.data() as any;
+            return !data.inviteStatus || data.inviteStatus === 'accepted';
+          })
           .map((d) => {
             const data = d.data() as any;
             return {
@@ -10217,6 +10514,83 @@ export async function sendLudoReaction(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
   }
+}
+
+export async function createAndSendPendingLudoInvite(params: {
+  hostUser: User;
+  targetUser: User;
+  playerCount?: 2 | 3 | 4;
+  wager?: number;
+}): Promise<string> {
+  const { hostUser, targetUser, playerCount = 2, wager = 0 } = params;
+  if (!db || !hostUser?.id || !targetUser?.id) return '';
+  const now = getServerNowMs();
+  const matchId = `ludo_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  const colors: LudoColor[] =
+    playerCount === 2 ? ['red', 'yellow'] : playerCount === 3 ? ['red', 'green', 'yellow'] : ['red', 'green', 'yellow', 'blue'];
+  const seats: LudoSeat[] = colors.map((color, idx) => {
+    if (idx === 0) {
+      return {
+        color,
+        playerType: 'human',
+        userId: hostUser.id,
+        name: hostUser.name,
+        avatar: hostUser.avatar || '',
+        joined: true,
+      };
+    }
+    if (idx === 1) {
+      return {
+        color,
+        playerType: 'human',
+        userId: targetUser.id,
+        name: targetUser.name,
+        avatar: targetUser.avatar || '',
+        joined: false,
+      };
+    }
+    return {
+      color,
+      playerType: 'empty',
+      userId: '',
+      name: `في انتظار لاعب`,
+      avatar: '',
+      joined: false,
+    };
+  });
+  const match: LudoMatchState = {
+    id: matchId,
+    hostId: hostUser.id,
+    hostName: hostUser.name,
+    playerCount,
+    wager: Number(wager) || 0,
+    status: 'lobby',
+    seats,
+    tokens: {
+      red: [-1, -1, -1, -1],
+      green: [-1, -1, -1, -1],
+      yellow: [-1, -1, -1, -1],
+      blue: [-1, -1, -1, -1],
+    },
+    turnIndex: 0,
+    diceValue: null,
+    phase: 'roll',
+    consecutiveSixes: 0,
+    lastActionText: 'طاولة اللودو جاهزة • في انتظار قبول الدعوة 🎲',
+    winnerColor: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await createLudoMatch(match);
+  await sendLudoInvite({
+    matchId,
+    hostUser,
+    targetUserId: targetUser.id,
+    seatColor: seats[1]?.color || 'yellow',
+    playerCount,
+    wager: Number(wager) || 0,
+  });
+  return matchId;
 }
 
 
