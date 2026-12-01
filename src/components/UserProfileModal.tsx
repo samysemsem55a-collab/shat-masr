@@ -111,9 +111,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     const unsubOutgoing =
       currentUser?.id && targetUid !== currentUser.id
         ? subscribeToOutgoingFriendRequests(currentUser.id, (pendingTargetIds) => {
-            if (pendingTargetIds.has(targetUid)) {
-              setFriendRequestSent(true);
-            }
+            setFriendRequestSent(pendingTargetIds.has(targetUid));
           })
         : () => {};
 

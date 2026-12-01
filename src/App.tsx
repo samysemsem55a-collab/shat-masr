@@ -278,6 +278,8 @@ export default function App() {
 
   const [targetChatUser, setTargetChatUser] = useState<User | null>(null);
   const [isInsidePrivateChat, setIsInsidePrivateChat] = useState<boolean>(false);
+  const [pendingForumJump, setPendingForumJump] = useState<{ postId: string; openSection: 'likes' | 'comments'; seq: number } | null>(null);
+  const [pendingStoryJump, setPendingStoryJump] = useState<{ storyId: string; openSection: 'likes' | 'comments'; seq: number } | null>(null);
 
   // Per-sender unread incoming message tracking (persisted per user + synced live with Firestore)
   const [unreadSendersMap, setUnreadSendersMap] = useState<Record<string, UnreadSenderSummary>>(() => {
@@ -3004,6 +3006,44 @@ export default function App() {
     });
     setIsFriendRequestsOpen(true);
   }, [closeAllModals, pendingFriendRequests]);
+
+  const handleBellNotificationClick = useCallback(
+    (n: RealtimeUserNotification) => {
+      if (!n) return;
+      if (n.kind === 'friend_request') {
+        openFriendRequests();
+        return;
+      }
+      if (n.kind === 'forum_like' || n.kind === 'forum_comment') {
+        closeAllModals();
+        setActiveRoom(null);
+        setIsLudoFullWindowOpen(false);
+        setCurrentTab('home');
+        if (n.refId) {
+          setPendingForumJump({
+            postId: n.refId,
+            openSection: n.kind === 'forum_like' ? 'likes' : 'comments',
+            seq: Date.now(),
+          });
+        }
+        return;
+      }
+      if (n.kind === 'story_like' || n.kind === 'story_comment') {
+        closeAllModals();
+        setActiveRoom(null);
+        setIsLudoFullWindowOpen(false);
+        setCurrentTab('home');
+        if (n.refId) {
+          setPendingStoryJump({
+            storyId: n.refId,
+            openSection: n.kind === 'story_like' ? 'likes' : 'comments',
+            seq: Date.now(),
+          });
+        }
+      }
+    },
+    [closeAllModals, openFriendRequests]
+  );
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);
     setIsAdminOpen(true);
@@ -3503,7 +3543,7 @@ export default function App() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug truncate">
+                  <p className="text-xs font-black leading-snug break-words whitespace-normal">
                     طلب صداقة جديد من {friendReqBanner.senderName} 🤝
                   </p>
                   <p className="text-[10.5px] text-emerald-100 truncate">
@@ -3950,6 +3990,10 @@ export default function App() {
             onCloseRoom={handleCloseRoom}
             onOpenRadio={openRadio}
             isRadioPlaying={isRadioPlaying}
+            pendingForumJump={pendingForumJump}
+            onConsumeForumJump={() => setPendingForumJump(null)}
+            pendingStoryJump={pendingStoryJump}
+            onConsumeStoryJump={() => setPendingStoryJump(null)}
           />
         </div>
 
@@ -4194,6 +4238,7 @@ export default function App() {
         unreadCount={unreadNotificationsCount}
         highlightedUnreadIds={recentlyViewedUnreadIds}
         notificationBgPresetId={readSavedNotificationBgPresetId(currentUser)}
+        onNotificationClick={handleBellNotificationClick}
       />
 
       <SettingsModal

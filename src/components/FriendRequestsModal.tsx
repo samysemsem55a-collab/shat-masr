@@ -85,7 +85,7 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-xs font-black text-slate-900 dark:text-white truncate">{req.senderName}</h4>
+                    <h4 className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal leading-snug">{req.senderName}</h4>
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
                       <Clock className="w-2.5 h-2.5" />
                       {formatArabicDate(req.createdAt)}

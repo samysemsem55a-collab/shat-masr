@@ -20,7 +20,8 @@ import {
   VolumeX,
   ShieldAlert,
   X,
-  Share2
+  Share2,
+  Search
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../types/chat';
@@ -784,6 +785,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [invitedTargetIds, setInvitedTargetIds] = useState<Set<string>>(new Set());
   const [visibleReaction, setVisibleReaction] = useState<LudoReaction | null>(null);
   const [showInvitePicker, setShowInvitePicker] = useState(false);
+  const [inviteSearchQuery, setInviteSearchQuery] = useState('');
   const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
   const [isLudoMicOn, setIsLudoMicOn] = useState(false);
   const draftShareMatchIdRef = useRef<string>(`ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
@@ -1014,10 +1016,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (req.type === 'bot') {
       startLocalBotGame(req.playerCount, req.wager);
     } else if (req.type === 'online_lobby') {
-      toast.info('اختر صديقاً من القائمة لإرسال الدعوة — ستفتح الطاولة فور قبوله 🎲');
-      setTimeout(() => {
-        document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 120);
+      setInviteSearchQuery('');
+      setShowInvitePicker(true);
     } else if (req.type === 'invite_user') {
       startOnlineLobbyAndInvite(req.targetUser, req.playerCount, req.wager);
     }
@@ -1317,6 +1317,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         : `تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`
     );
     if (!hasOpenLobby && fullWindow && onCloseWindow) {
+      setShowInvitePicker(false);
       onCloseWindow();
     }
     await Promise.all(writes);
@@ -1808,6 +1809,136 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     </div>
   );
 
+  const filteredOnlineUsersForInvite = useMemo(() => {
+    const q = inviteSearchQuery.trim().toLowerCase();
+    if (!q) return availableOnlineUsers;
+    return availableOnlineUsers.filter(
+      (u) =>
+        (u.name || '').toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q)
+    );
+  }, [availableOnlineUsers, inviteSearchQuery]);
+
+  const isInviteModalHostAllowed = !activeMatch || activeMatch.hostId === currentUser.id;
+  const invitePickerModal = showInvitePicker && (
+    <div
+      dir="rtl"
+      onClick={() => setShowInvitePicker(false)}
+      className="fixed inset-0 z-[380] bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="دعوة لاعب متصل للودو"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+      >
+        <div className="p-4 bg-gradient-to-l from-indigo-600 via-blue-600 to-violet-600 text-white flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+              <UserPlus className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-black truncate">
+                {isInviteModalHostAllowed ? 'دعوة صديق لطاولة اللودو 🎲' : 'طاولة اللودو'}
+              </h3>
+              <p className="text-[11px] text-indigo-100">
+                المتصلون الآن: {availableOnlineUsers.length} • طاولة {activeMatch ? activeMatch.playerCount : playerCount} لاعبين
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowInvitePicker(false)}
+            className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer transition"
+            aria-label="إغلاق"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {!isInviteModalHostAllowed ? (
+          <div className="p-6 text-center text-xs font-bold text-slate-600 dark:text-slate-300">
+            في انتظار المضيف لدعوة اللاعبين أو بدء المباراة...
+          </div>
+        ) : (
+          <div className="p-3.5 space-y-3 flex-1 min-h-0 flex flex-col">
+            <div className="relative shrink-0">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={inviteSearchQuery}
+                onChange={(e) => setInviteSearchQuery(e.target.value)}
+                placeholder="ابحث عن عضو متصل بالاسم..."
+                className="w-full pr-9 pl-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            {filteredOnlineUsersForInvite.length === 0 ? (
+              <div className="py-8 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                {availableOnlineUsers.length === 0
+                  ? 'لا يوجد أعضاء متصلون آخرون حالياً — يمكنك مشاركة رابط الدعوة!'
+                  : 'لا توجد نتائج مطابقة لبحثك'}
+              </div>
+            ) : (
+              <div className="space-y-2 overflow-y-auto flex-1 pr-0.5">
+                {filteredOnlineUsersForInvite.map((u) => {
+                  const alreadyInvited =
+                    invitedTargetIds.has(u.id) ||
+                    Boolean(activeMatch?.seats.some((s) => s.userId === u.id));
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600 transition"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AvatarWithFrame user={u} size="sm" showOnlineDot />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal leading-snug">
+                              {u.name}
+                            </span>
+                            <VerifiedBadge verified={u.verified} size="xs" />
+                          </div>
+                          <span className="text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                            متصل الآن
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={alreadyInvited}
+                        onClick={() => startOnlineLobbyAndInvite(u, activeMatch ? activeMatch.playerCount : playerCount)}
+                        className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1.5 shrink-0 shadow-xs transition ${
+                          alreadyInvited
+                            ? 'bg-emerald-600/90 cursor-default'
+                            : 'bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 cursor-pointer active:scale-95'
+                        }`}
+                      >
+                        {alreadyInvited ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>بانتظار القبول ⏳</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send className="w-3 h-3" />
+                            <span>دعوة لودو</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   if (!activeMatch) {
     return (
       <div
@@ -1815,6 +1946,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         className={fullWindow ? 'w-full h-full overflow-y-auto overscroll-contain max-w-4xl mx-auto px-3 sm:px-5 pt-3 pb-6 space-y-3.5' : 'space-y-4'}
       >
         {exitConfirmModal}
+        {invitePickerModal}
 
         {/* Setup & Lobby Header Card */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
@@ -1903,8 +2035,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                toast.info('اختر صديقاً من القائمة بالأسفل لإرسال الدعوة — ستفتح اللعبة فور قبوله 🎲');
-                document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                setInviteSearchQuery('');
+                setShowInvitePicker(true);
               }}
               className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer"
             >
@@ -1918,7 +2050,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                setInviteSearchQuery('');
+                setShowInvitePicker(true);
               }}
               className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/70 border border-amber-200 dark:border-amber-700/70 text-amber-800 dark:text-amber-200 text-xs font-black flex items-center gap-1.5 cursor-pointer transition active:scale-95"
             >
@@ -1954,31 +2087,39 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5">
-              {availableOnlineUsers.slice(0, 16).map((u) => (
-                <div
-                  key={u.id}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AvatarWithFrame user={u} size="xs" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs font-black text-slate-900 dark:text-white truncate">{u.name}</span>
-                        <VerifiedBadge verified={u.verified} size="xs" />
-                      </div>
-                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">متصل الآن</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => startOnlineLobbyAndInvite(u, playerCount)}
-                    className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 text-white text-[11px] font-black flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+              {availableOnlineUsers.slice(0, 16).map((u) => {
+                const alreadyInvited = invitedTargetIds.has(u.id);
+                return (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
                   >
-                    <Send className="w-3 h-3" />
-                    <span>دعوة لودو</span>
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AvatarWithFrame user={u} size="xs" showOnlineDot />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal">{u.name}</span>
+                          <VerifiedBadge verified={u.verified} size="xs" />
+                        </div>
+                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">متصل الآن</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={alreadyInvited}
+                      onClick={() => startOnlineLobbyAndInvite(u, playerCount)}
+                      className={`px-2.5 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1 shrink-0 shadow-xs transition ${
+                        alreadyInvited
+                          ? 'bg-emerald-600/90 cursor-default'
+                          : 'bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 cursor-pointer'
+                      }`}
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>{alreadyInvited ? 'بانتظار القبول ⏳' : 'دعوة لودو'}</span>
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -2299,62 +2440,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         )}
       </div>
 
-      {/* Lobby Invite Picker Overlay (unobstructed & clickable even on compact screens) */}
-      {showInvitePicker && (
-        <div
-          onClick={() => setShowInvitePicker(false)}
-          className="fixed inset-0 z-[360] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-3"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[#0a2a6b] border-2 border-amber-300/60 rounded-2xl p-3 shadow-2xl space-y-2 max-w-[420px] w-full"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-black text-amber-200">
-                {activeMatch.hostId === currentUser.id
-                  ? 'اختر لاعباً لدعوته لطاولة اللودو:'
-                  : 'في انتظار المضيف لبدء المباراة...'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowInvitePicker(false)}
-                className="text-[11px] font-black text-white/90 hover:text-white px-2 py-0.5 rounded-lg bg-white/15 cursor-pointer"
-              >
-                إغلاق
-              </button>
-            </div>
-            {activeMatch.hostId === currentUser.id && (
-              availableOnlineUsers.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto">
-                  {availableOnlineUsers.slice(0, 16).map((u) => {
-                    const alreadyInvited = invitedTargetIds.has(u.id) || activeMatch.seats.some((s) => s.userId === u.id);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        disabled={alreadyInvited}
-                        onClick={() => startOnlineLobbyAndInvite(u, activeMatch.playerCount)}
-                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1.5 border transition cursor-pointer ${
-                          alreadyInvited
-                            ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
-                            : 'bg-white/10 hover:bg-white/20 text-white border-white/25'
-                        }`}
-                      >
-                        <span>{u.name}</span>
-                        {alreadyInvited ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5 text-amber-300" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-center py-3 text-xs text-sky-100/80">
-                  لا يوجد متصلون آخرون حالياً — يمكنك مشاركة رابط الطاولة!
-                </div>
-              )
-            )}
-          </div>
-        </div>
-      )}
+      {invitePickerModal}
 
       {/* Ludo Center Arena: Top 2 Corner HUDs -> Sleek Clean 15x15 Board -> Bottom 2 Corner HUDs (Viewer ALWAYS Bottom-Right) */}
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1 py-0.5 w-full max-w-[450px] mx-auto relative overflow-visible">

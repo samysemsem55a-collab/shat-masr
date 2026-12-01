@@ -22,6 +22,7 @@ interface NotificationsModalProps {
   unreadCount?: number;
   highlightedUnreadIds?: string[];
   notificationBgPresetId?: string;
+  onNotificationClick?: (notification: RealtimeUserNotification) => void;
 }
 
 function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
@@ -86,6 +87,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   unreadCount = 0,
   highlightedUnreadIds = [],
   notificationBgPresetId,
+  onNotificationClick,
 }) => {
   const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'friend_request', 'app_update', 'info']);
   const highlightedSet = new Set(highlightedUnreadIds);
@@ -95,14 +97,22 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     .filter((n) => allowedKinds.has(n.kind))
     .map((n) => {
       const meta = getCategoryMeta(n.kind);
+      const actor = n.actorName?.trim();
+      const computedTitle =
+        n.kind === 'info' && actor
+          ? actor
+          : actor && n.kind !== 'app_update'
+          ? `${meta.title} • ${actor}`
+          : meta.title;
       return {
         id: n.id,
+        raw: n,
         icon: meta.icon,
         catLabel: meta.catLabel,
         badgeClass: meta.badgeClass,
         accentBorderClass: meta.accentBorderClass,
         iconBgClass: meta.iconBgClass,
-        title: n.kind === 'info' && n.actorName ? n.actorName : meta.title,
+        title: computedTitle,
         desc: n.message,
         time: formatRelativeArabicTime(n.createdAt),
         isNew: !n.isRead || highlightedSet.has(n.id),
@@ -185,6 +195,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 key={n.id}
                 onClick={() => {
                   if (n.isDbUnread && onMarkAsRead) onMarkAsRead(n.id);
+                  if (onNotificationClick) {
+                    onNotificationClick(n.raw);
+                    onClose();
+                  }
                 }}
                 data-preserve-light={n.isNew && !activePreset.isDark ? 'true' : undefined}
                 style={
@@ -197,10 +211,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       } as React.CSSProperties)
                     : undefined
                 }
-                className={`p-3 rounded-2xl border flex items-start gap-3 transition-colors shadow-sm ${n.accentBorderClass} ${
+                className={`p-3 rounded-2xl border flex items-start gap-3 transition-colors shadow-sm cursor-pointer ${n.accentBorderClass} ${
                   n.isNew
-                    ? 'notif-bubble-shimmer cursor-pointer'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                    ? 'notif-bubble-shimmer'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700'
                 }`}
               >
                 {n.isNew && (
@@ -210,16 +224,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   <span>{n.icon}</span>
                 </div>
                 <div className="relative z-10 flex-1 space-y-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
                     <h4
-                      className={`text-xs font-black flex items-center gap-1.5 min-w-0 ${
+                      className={`text-xs font-black flex flex-wrap items-center gap-1.5 min-w-0 ${
                         n.isNew ? '' : 'text-slate-900 dark:text-white'
                       }`}
                     >
                       <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${n.badgeClass}`}>
                         {n.catLabel}
                       </span>
-                      <span className="truncate">{n.title}</span>
+                      <span className="break-words whitespace-normal leading-snug">{n.title}</span>
                       {n.isNew && (
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
@@ -252,7 +266,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                     </div>
                   </div>
                   <p
-                    className={`text-xs leading-relaxed ${
+                    className={`text-xs leading-relaxed break-words whitespace-normal ${
                       n.isNew ? 'font-bold opacity-95' : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >

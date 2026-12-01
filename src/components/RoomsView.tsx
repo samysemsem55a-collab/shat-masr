@@ -83,6 +83,10 @@ interface RoomsViewProps {
   onCloseRoom?: (roomId: string) => void;
   onOpenRadio?: () => void;
   isRadioPlaying?: boolean;
+  pendingForumJump?: { postId: string; openSection: 'likes' | 'comments'; seq: number } | null;
+  onConsumeForumJump?: () => void;
+  pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
+  onConsumeStoryJump?: () => void;
 }
 
 
@@ -682,6 +686,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onCloseRoom,
   onOpenRadio,
   isRadioPlaying = false,
+  pendingForumJump = null,
+  onConsumeForumJump,
+  pendingStoryJump = null,
+  onConsumeStoryJump,
 }) => {
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
   const [forumLimit, setForumLimit] = useState<number>(20);
@@ -934,6 +942,28 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       return () => clearTimeout(timer);
     }
   }, [highlightedPostId, forumPosts]);
+
+  useEffect(() => {
+    if (!pendingForumJump?.postId) return;
+    setForumFilter('all');
+    const found = forumPosts.some((p) => p.id === pendingForumJump.postId);
+    if (!found && forumLimit < 60) {
+      setForumLimit(60);
+      return;
+    }
+    if (!found && forumPosts.length === 0) return;
+    setHighlightedPostId(pendingForumJump.postId);
+    if (found) {
+      if (pendingForumJump.openSection === 'likes') {
+        setCommentsModalPostId(null);
+        setLikesModalPostId(pendingForumJump.postId);
+      } else {
+        setLikesModalPostId(null);
+        setCommentsModalPostId(pendingForumJump.postId);
+      }
+    }
+    onConsumeForumJump?.();
+  }, [pendingForumJump?.seq, pendingForumJump?.postId, pendingForumJump?.openSection, forumPosts, forumLimit, onConsumeForumJump]);
 
   // Record real unique views ONLY when a post actually enters the user's viewport (strictly once per viewer)
   useEffect(() => {
@@ -1230,6 +1260,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         onOpenUserProfile={onOpenUserProfile}
         unreadStoryNotifsCount={unreadStoryNotifsCount}
         onOpenNotifications={onOpenNotifications}
+        pendingStoryJump={pendingStoryJump}
+        onConsumeStoryJump={onConsumeStoryJump}
       />
 
       {/* 2. Top Compact Rooms Strip: Dual Create Buttons + Egypt 1 & 2 + Newly Created Member/Voice Rooms */}

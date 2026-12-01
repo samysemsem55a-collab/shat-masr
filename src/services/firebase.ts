@@ -2421,9 +2421,12 @@ export async function sendFriendRequest(
         senderAvatar: sender.avatar || '',
         receiverId,
         status: 'pending',
+        respondedAt: null,
+        requestNonce: `${now}_${Math.random().toString(36).slice(2, 7)}`,
         timestamp: now,
         createdAtMs: now,
-        createdAt: serverTimestamp()
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
       });
     } catch (e) {
       try {
@@ -2474,6 +2477,7 @@ export function subscribeToFriendRequests(
   const firestoreFriendsSet = new Set<string>();
   const resolvedAtById = new Map<string, number>();
   const resolvedAtBySender = new Map<string, number>();
+  const resolvedRecordedAt = new Map<string, number>();
   let hasServerSnapshot = false;
   let hasFriendsServerSnapshot = false;
   let prevFirestoreFriends = new Set<string>();
@@ -2587,7 +2591,7 @@ export function subscribeToFriendRequests(
     const list = Array.from(bySender.values()).sort(
       (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
     );
-    const sig = list.map((r) => `${r.id}:${r.senderId}:${r.createdAt || 0}`).join('|');
+    const sig = list.map((r) => `${r.id}:${r.senderId}:${r.senderName}:${r.createdAt || 0}`).join('|');
     if (sig === lastEmittedSignature && lastEmittedSignature !== '') {
       return;
     }
@@ -2635,6 +2639,17 @@ export function subscribeToFriendRequests(
         resolveTimestampMs(data.timestamp) ??
         0;
       if (data.status === 'pending') {
+        if (!snap.metadata?.fromCache && !data.respondedAt) {
+          const localRecordedMs = Math.max(
+            resolvedRecordedAt.get(docSnap.id) || 0,
+            resolvedRecordedAt.get(sId) || 0
+          );
+          if (!localRecordedMs || Date.now() - localRecordedMs >= 15000) {
+            if (resolvedAtById.delete(docSnap.id) || resolvedAtBySender.delete(sId)) {
+              resolvedChanged = true;
+            }
+          }
+        }
         if (isSuppressedByResolution(docSnap.id, sId, createdMs)) return;
         trackPendingRequestId(sId, rId, docSnap.id);
         const sName = data.fromName || data.senderName || 'عضو شات مصر';
@@ -2758,8 +2773,10 @@ export function subscribeToFriendRequests(
       const reqId = e.data.requestId;
       const resolvedSenderId = e.data.senderId;
       const resolvedAt = typeof e.data.resolvedAt === 'number' ? e.data.resolvedAt : getServerNowMs();
+      const recordedLocalNow = Date.now();
       if (reqId) {
         resolvedAtById.set(reqId, resolvedAt);
+        resolvedRecordedAt.set(reqId, recordedLocalNow);
         toIdMap.delete(reqId);
         receiverIdMap.delete(reqId);
         socketMap.delete(reqId);
@@ -2767,10 +2784,12 @@ export function subscribeToFriendRequests(
       }
       if (resolvedSenderId) {
         resolvedAtBySender.set(resolvedSenderId, resolvedAt);
+        resolvedRecordedAt.set(resolvedSenderId, recordedLocalNow);
         [toIdMap, receiverIdMap, socketMap, localSeedMap].forEach((m) => {
           Array.from(m.entries()).forEach(([key, val]) => {
             if (val.fromId === resolvedSenderId || val.senderId === resolvedSenderId) {
               resolvedAtById.set(key, resolvedAt);
+              resolvedRecordedAt.set(key, recordedLocalNow);
               m.delete(key);
             }
           });
@@ -4654,7 +4673,11 @@ export function subscribeToUnreadMessagesCount(
         const bySender = new Map<string, UnreadMessageRecord>();
         snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
           const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-          const participants: string[] = Array.isArray(data.participants) ? data.participants : [];
+          const participants: string[] = Array.isArray(data.participants)
+            ? data.participants
+            : docSnap.id.includes('_')
+            ? docSnap.id.split('_')
+            : [];
           const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
           if (!peerId) return;
 
@@ -5894,7 +5917,7 @@ const DELETED_STORIES_KEY = 'shat_masr_deleted_stories_v1';
 
 export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => void): () => void {
   const filterValid = (list: StoryItem[]) => {
-    const now = Date.now();
+    const now = getServerNowMs();
     const deleted = readDeletedIdsStorage(DELETED_STORIES_KEY);
     return list
       .filter((s) => s?.id && !deleted.has(s.id) && typeof s.expiresAt === 'number' && s.expiresAt > now)
@@ -5920,9 +5943,12 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
       unsubFs = onSnapshot(
         q,
         (snap) => {
+          if (snap.metadata?.fromCache && snap.empty && readLocal().length > 0) {
+            return;
+          }
           const items: StoryItem[] = snap.docs.map((d) => {
             const data = d.data() as any;
-            const createdAt = resolveTimestampMs(data.createdAt) ?? Date.now();
+            const createdAt = resolveTimestampMs(data.createdAt) ?? getServerNowMs();
             const expiresAt = resolveTimestampMs(data.expiresAt) ?? (createdAt + 86400000);
             return {
               id: d.id,
@@ -5974,7 +6000,7 @@ export async function createStory(
   user: User,
   payload: { mediaType: 'image' | 'text'; imageUrl?: string; caption: string; bgGradient?: string }
 ): Promise<StoryItem> {
-  const now = Date.now();
+  const now = getServerNowMs();
   const id = `story_${now}_${Math.random().toString(36).slice(2, 7)}`;
   const story: StoryItem = {
     id,
@@ -10673,7 +10699,7 @@ export function subscribeToIncomingLudoInvites(
     unsub = onSnapshot(
       q,
       (snap) => {
-        const now = Date.now();
+        const now = getServerNowMs();
         const list: LudoInvite[] = snap.docs
           .map((d) => {
             const data = d.data() as any;
@@ -10688,7 +10714,7 @@ export function subscribeToIncomingLudoInvites(
               playerCount: (data.playerCount === 3 || data.playerCount === 4 ? data.playerCount : 2) as 2 | 3 | 4,
               wager: Number(data.wager) || 0,
               status: (data.status || 'pending') as LudoInvite['status'],
-              createdAt: resolveTimestampMs(data.createdAt) ?? (Number(data.createdAtMs) || now),
+              createdAt: resolveTimestampMs(data.createdAt ?? data.createdAtMs) ?? now,
             };
           })
           .filter((inv) => now - (inv.createdAt || now) < 600000)
@@ -10817,7 +10843,7 @@ export function subscribeToLudoAccepts(
     unsub = onSnapshot(
       q,
       (snap) => {
-        const now = Date.now();
+        const now = getServerNowMs();
         const list: LudoAcceptNotice[] = snap.docs
           .filter((d) => {
             const data = d.data() as any;
@@ -10833,7 +10859,7 @@ export function subscribeToLudoAccepts(
               acceptorName: String(data.acceptorName || 'لاعب'),
               acceptorAvatar: data.acceptorAvatar || '',
               status: (data.status || 'unread') as LudoAcceptNotice['status'],
-              createdAt: resolveTimestampMs(data.createdAtMs) ?? (Number(data.createdAt) || now),
+              createdAt: resolveTimestampMs(data.createdAtMs ?? data.createdAt) ?? now,
             };
           })
           .filter((a) => now - (a.createdAt || now) < 180000)

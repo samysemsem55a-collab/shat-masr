@@ -36,6 +36,8 @@ interface StoriesBarProps {
   onOpenUserProfile?: (user: User) => void;
   unreadStoryNotifsCount?: number;
   onOpenNotifications?: () => void;
+  pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
+  onConsumeStoryJump?: () => void;
 }
 
 const STORY_GRADIENTS = [
@@ -79,6 +81,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   onOpenUserProfile,
   unreadStoryNotifsCount = 0,
   onOpenNotifications,
+  pendingStoryJump = null,
+  onConsumeStoryJump,
 }) => {
   const [stories, setStories] = useState<StoryItem[]>([]);
   // Isolated single-user story viewer state (NEVER advances across different users)
@@ -167,6 +171,22 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     selectedUserId && selectedUserStories[activeItemIndex]
       ? selectedUserStories[activeItemIndex]
       : null;
+
+  useEffect(() => {
+    if (!pendingStoryJump?.storyId || storyGroups.length === 0) return;
+    for (const group of storyGroups) {
+      const idx = group.stories.findIndex((s) => s.id === pendingStoryJump.storyId);
+      if (idx >= 0) {
+        setSelectedUserId(group.userId);
+        setActiveItemIndex(idx);
+        setShowViewersModal(false);
+        setShowLikesSheet(pendingStoryJump.openSection === 'likes');
+        setShowCommentsSheet(pendingStoryJump.openSection === 'comments');
+        onConsumeStoryJump?.();
+        return;
+      }
+    }
+  }, [pendingStoryJump?.seq, pendingStoryJump?.storyId, pendingStoryJump?.openSection, storyGroups, onConsumeStoryJump]);
 
   // Close viewer automatically if the selected user has no remaining stories (e.g. after deletion)
   useEffect(() => {

@@ -1034,11 +1034,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           <div className="grid grid-cols-3 gap-2 text-[11px]">
             <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
               <span className="font-bold text-emerald-700">المتصلون الآن</span>
-              <span className="font-black tabular-nums">{Math.max(onlineUsersCount ?? 0, onlineMembersCount, 1).toLocaleString()}</span>
+              <span className="font-black tabular-nums">{(typeof onlineUsersCount === 'number' && onlineUsersCount > 0 ? onlineUsersCount : Math.max(onlineMembersCount, 1)).toLocaleString()}</span>
             </div>
             <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center justify-between">
               <span className="font-bold text-indigo-700">إجمالي الأعضاء</span>
-              <span className="font-black tabular-nums">{Math.max(registeredUsersCount ?? 0, usersList.length, 1).toLocaleString()}</span>
+              <span className="font-black tabular-nums">{(typeof registeredUsersCount === 'number' && registeredUsersCount > 0 ? registeredUsersCount : Math.max(usersList.length, 1)).toLocaleString()}</span>
             </div>
             <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between">
               <span className="font-bold text-amber-800">إجمالي الزوار</span>
