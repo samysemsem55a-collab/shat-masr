@@ -87,14 +87,26 @@ html.dark {
 
 /* Luxury gift floating shimmer */
 @keyframes floatGift {
-  0% { transform: translateY(0) scale(0.9); opacity: 0; }
-  20% { transform: translateY(-10px) scale(1.1); opacity: 1; }
-  80% { transform: translateY(-20px) scale(1.05); opacity: 1; }
-  100% { transform: translateY(-40px) scale(0.95); opacity: 0; }
+  0% { transform: translate3d(0, 0, 0) scale(0.9); opacity: 0; }
+  20% { transform: translate3d(0, -10px, 0) scale(1.1); opacity: 1; }
+  80% { transform: translate3d(0, -20px, 0) scale(1.05); opacity: 1; }
+  100% { transform: translate3d(0, -40px, 0) scale(0.95); opacity: 0; }
 }
 
 .animate-gift-float {
   animation: floatGift 3.5s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+/* Smooth 60 FPS Scrollable Lists & Layout Containment */
+.overflow-y-auto,
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+.perf-card-item,
+.chat-msg-row {
+  contain: layout style;
 }
 
 /* Authentic Dense WhatsApp Chat Wallpaper - Crisp, small icons, repeated seamlessly */
@@ -117,7 +129,7 @@ html.dark {
     radial-gradient(circle at 88% 82%, rgba(245, 158, 11, 0.07) 0%, transparent 50%),
     radial-gradient(circle at 50% 45%, rgba(16, 185, 129, 0.05) 0%, transparent 60%),
     linear-gradient(180deg, #ffffff 0%, #f4f7fb 100%);
-  background-attachment: fixed;
+  background-attachment: scroll;
 }
 
 /* Subtle Interactive Ripple Effect for Buttons */
@@ -863,34 +875,31 @@ html.dark .featured-shimmer-bronze {
 
 @keyframes radioGentleBob {
   0%, 100% {
-    transform: translateY(0px);
+    transform: translate3d(0, 0px, 0);
   }
   50% {
-    transform: translateY(-4px);
+    transform: translate3d(0, -4px, 0);
   }
 }
 
 @keyframes radioVividBounce {
   0%, 100% {
-    transform: translateY(2px);
+    transform: translate3d(0, 2px, 0);
   }
   50% {
-    transform: translateY(-8px);
+    transform: translate3d(0, -8px, 0);
   }
 }
 
 @keyframes radioVividColorShift {
   0% {
     background-position: 0% 50%;
-    filter: hue-rotate(0deg) saturate(1.35) brightness(1.06);
   }
   50% {
     background-position: 100% 50%;
-    filter: hue-rotate(180deg) saturate(1.5) brightness(1.12);
   }
   100% {
     background-position: 0% 50%;
-    filter: hue-rotate(360deg) saturate(1.35) brightness(1.06);
   }
 }
 
@@ -905,7 +914,7 @@ html.dark .featured-shimmer-bronze {
   animation:
     radioVividBounce 0.46s cubic-bezier(0.37, 0, 0.63, 1) infinite,
     radioVividColorShift 2.4s linear infinite;
-  will-change: transform, filter, background-position;
+  will-change: transform, background-position;
 }
 
 /* 3D Ludo Tumbling Dice */
@@ -1010,7 +1019,7 @@ html.dark .nature-app-bg {
     radial-gradient(circle at 88% 82%, rgba(245, 158, 11, 0.08) 0%, transparent 50%),
     radial-gradient(circle at 50% 45%, rgba(16, 185, 129, 0.07) 0%, transparent 60%),
     linear-gradient(180deg, #070c17 0%, #0b1222 100%);
-  background-attachment: fixed;
+  background-attachment: scroll;
 }
 
 /* Dark Surfaces & Cards */

@@ -927,80 +927,6 @@ export const GamesView: React.FC<GamesViewProps> = ({
             </div>
           </div>
 
-          {/* Quick Invite Online Players — Opens Game Only After Friend Accepts */}
-          <div id="games-ludo-online-invite-list" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-emerald-500" />
-                <span>ادعُ لاعباً متصلاً للودو ({availableOpponents.length})</span>
-              </h3>
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                طاولة {ludoPlayersCount} لاعبين
-              </span>
-            </div>
-
-            {availableOpponents.length === 0 ? (
-              <div className="text-center py-5 text-xs text-slate-500 dark:text-slate-400">
-                لا يوجد أعضاء متصلون حالياً — يمكنك بدء مباراة سريعة ضد الكمبيوتر بالأعلى!
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5">
-                {availableOpponents.slice(0, 16).map((u) => (
-                  <div
-                    key={u.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AvatarWithFrame user={u} size="xs" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1">
-                          <span className="text-xs font-black text-slate-900 dark:text-white truncate">{u.name}</span>
-                          <VerifiedBadge verified={u.verified} size="xs" />
-                        </div>
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">متصل الآن</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={Boolean(pendingLudoInviteIds[u.id])}
-                      onClick={() => {
-                        setPendingLudoInviteIds((prev) => ({ ...prev, [u.id]: true }));
-                        if (pendingInviteTimersRef.current[u.id]) {
-                          clearTimeout(pendingInviteTimersRef.current[u.id]);
-                        }
-                        pendingInviteTimersRef.current[u.id] = setTimeout(() => {
-                          delete pendingInviteTimersRef.current[u.id];
-                          setPendingLudoInviteIds((prev) => {
-                            if (!prev[u.id]) return prev;
-                            const next = { ...prev };
-                            delete next[u.id];
-                            return next;
-                          });
-                        }, 15000);
-                        if (onLaunchLudo) {
-                          onLaunchLudo({
-                            type: 'invite_user',
-                            targetUser: u,
-                            playerCount: ludoPlayersCount,
-                            wager: ludoWager,
-                          });
-                        }
-                      }}
-                      className={`px-2.5 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1 shrink-0 shadow-xs transition ${
-                        pendingLudoInviteIds[u.id]
-                          ? 'bg-emerald-600/90 cursor-default'
-                          : 'bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 cursor-pointer'
-                      }`}
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>{pendingLudoInviteIds[u.id] ? 'بانتظار القبول ⏳' : 'دعوة لودو'}</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
           {isLudoInviteModalOpen && (
             <div
               dir="rtl"
@@ -1121,7 +1047,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
                               }`}
                             >
                               <Send className="w-3 h-3" />
-                              <span>{pendingLudoInviteIds[u.id] ? 'بانتظار القبول ⏳' : 'دعوة لودو'}</span>
+                              <span>{pendingLudoInviteIds[u.id] ? 'بانتظار القبول ⏳' : 'دعوة'}</span>
                             </button>
                           </div>
                         ))}

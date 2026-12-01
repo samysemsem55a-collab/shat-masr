@@ -622,6 +622,7 @@ function areForumPostsEqual(a: ForumPost[], b: ForumPost[]): boolean {
     const p2 = b[i];
     if (
       p1.id !== p2.id ||
+      p1.createdAt !== p2.createdAt ||
       p1.text !== p2.text ||
       p1.likesCount !== p2.likesCount ||
       p1.commentsCount !== p2.commentsCount ||
@@ -692,7 +693,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onConsumeStoryJump,
 }) => {
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
-  const [forumLimit, setForumLimit] = useState<number>(20);
+  const [forumLimit, setForumLimit] = useState<number>(80);
   const [claimingMissionIds, setClaimingMissionIds] = useState<Record<string, boolean>>({});
   const [localClaimedMissionIds, setLocalClaimedMissionIds] = useState<Record<string, boolean>>({});
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
@@ -1856,7 +1857,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     key={post.id}
                     id={`forum-post-${post.id}`}
                     data-post-id={post.id}
-                    className={`relative overflow-hidden rounded-2xl p-2.5 sm:p-3 shadow-sm transition-all border ${
+                    className={`relative overflow-hidden rounded-2xl p-2.5 sm:p-3 shadow-sm transition-colors perf-card-item border ${
                       highlightedPostId === post.id
                         ? 'bg-gradient-to-br from-rose-50/90 via-white/88 to-sky-50/85 dark:bg-slate-900/92 border-rose-400 ring-2 ring-rose-300 dark:ring-rose-700'
                         : post.isPinned
@@ -2052,7 +2053,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       const displayText = isLong && !isExpanded ? `${rawText.slice(0, 180)}...` : rawText;
                       const parts = displayText.split(/(@[^\s،.!؟]+)/g);
                       return (
-                        <div className="mt-2 bg-white/80 dark:bg-slate-900/80 backdrop-blur-[2px] rounded-xl p-2.5 border border-slate-200/80 dark:border-slate-700/70">
+                        <div className="mt-2 bg-white/88 dark:bg-slate-900/88 rounded-xl p-2.5 border border-slate-200/80 dark:border-slate-700/70">
                           <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap break-words">
                             {parts.map((part, idx) =>
                               part.startsWith('@') ? (
@@ -2090,6 +2091,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                           alt="صورة المنشور"
                           className="w-full h-auto max-h-[230px] object-contain mx-auto group-hover:scale-[1.01] transition-transform duration-200"
                           loading="lazy"
+                          decoding="async"
                         />
                         <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-lg bg-slate-900/65 text-white text-[10px] font-bold backdrop-blur-xs">
                           🔍 تكبير
@@ -2173,7 +2175,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
               {forumPosts.length >= forumLimit && (
                 <button
                   type="button"
-                  onClick={() => setForumLimit((prev) => prev + 20)}
+                  onClick={() => setForumLimit((prev) => prev + 40)}
                   className="w-full py-2.5 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-black shadow-xs active:scale-98 transition cursor-pointer"
                 >
                   تحميل المزيد ({forumPosts.length}) ↓

@@ -245,7 +245,7 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({
               <div
                 key={user.id || idx}
                 onClick={() => onSelectUserForProfile(user)}
-                className={`p-1.5 sm:p-2 rounded-xl border flex items-center justify-between gap-1.5 cursor-pointer transition-all hover:bg-slate-50 dark:hover:bg-slate-800 shadow-2xs ${
+                className={`p-1.5 sm:p-2 rounded-xl border flex items-center justify-between gap-1.5 cursor-pointer transition-colors perf-card-item hover:bg-slate-50 dark:hover:bg-slate-800 shadow-2xs ${
                   rankMeta.isPrivileged
                     ? 'bg-gradient-to-l from-amber-50/40 via-white to-white dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-900 border-amber-200/80 dark:border-amber-800/60 hover:border-amber-300'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-500'

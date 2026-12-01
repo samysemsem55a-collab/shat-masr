@@ -4127,8 +4127,7 @@ export default function App() {
                         return;
                       }
                       if (req.type === 'online_lobby') {
-                        toast.info('اختر صديقاً من القائمة لإرسال الدعوة — ستفتح اللعبة فور قبوله 🎲');
-                        document.getElementById('games-ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        toast.info('اضغط على زر الدعوة لاختيار صديق متصل — ستفتح اللعبة فور قبوله 🎲');
                         return;
                       }
                       setPendingLudoStartRequest(req);

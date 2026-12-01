@@ -1731,8 +1731,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       let offsetY = 0;
       if (count > 1) {
         const angle = (idxInGroup / count) * Math.PI * 2;
-        offsetX = Math.cos(angle) * 0.16;
-        offsetY = Math.sin(angle) * 0.16;
+        offsetX = Math.cos(angle) * 0.14;
+        offsetY = Math.sin(angle) * 0.14;
       }
       return { ...t, renderRow: t.row + offsetY, renderCol: t.col + offsetX, stackCount: count };
     });
@@ -1924,7 +1924,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                         ) : (
                           <>
                             <Send className="w-3 h-3" />
-                            <span>دعوة لودو</span>
+                            <span>دعوة</span>
                           </>
                         )}
                       </button>
@@ -2068,61 +2068,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Quick Invite Online Users Section */}
-        <div id="ludo-online-invite-list" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-emerald-500" />
-              <span>ادعُ لاعباً متصلاً الآن ({availableOnlineUsers.length})</span>
-            </h3>
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-              طاولة {playerCount} لاعبين
-            </span>
-          </div>
-
-          {availableOnlineUsers.length === 0 ? (
-            <div className="text-center py-6 text-xs text-slate-500 dark:text-slate-400">
-              لا يوجد أعضاء متصلون حالياً — يمكنك بدء مباراة سريعة ضد البوتات الذكية بالأعلى!
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5">
-              {availableOnlineUsers.slice(0, 16).map((u) => {
-                const alreadyInvited = invitedTargetIds.has(u.id);
-                return (
-                  <div
-                    key={u.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AvatarWithFrame user={u} size="xs" showOnlineDot />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1">
-                          <span className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal">{u.name}</span>
-                          <VerifiedBadge verified={u.verified} size="xs" />
-                        </div>
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">متصل الآن</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={alreadyInvited}
-                      onClick={() => startOnlineLobbyAndInvite(u, playerCount)}
-                      className={`px-2.5 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1 shrink-0 shadow-xs transition ${
-                        alreadyInvited
-                          ? 'bg-emerald-600/90 cursor-default'
-                          : 'bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 cursor-pointer'
-                      }`}
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>{alreadyInvited ? 'بانتظار القبول ⏳' : 'دعوة لودو'}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
       </div>
     );
   }
@@ -2158,16 +2103,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     };
 
     const avatarBox = (
-      <div className={`w-9 h-9 rounded-lg border-2 ${avatarRingMap[seat.color]} shadow-md shrink-0 overflow-hidden bg-slate-900`}>
+      <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 ${avatarRingMap[seat.color]} shadow-md shrink-0 overflow-hidden bg-slate-900`}>
         {matchedAvatar ? (
           <img
             src={matchedAvatar}
             alt={seat.name}
             referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            className="w-full h-full rounded-full object-cover"
           />
         ) : (
-          <LudoPortraitSvg isBot={seat.playerType === 'bot'} color={seat.color} />
+          <div className="w-full h-full rounded-full overflow-hidden">
+            <LudoPortraitSvg isBot={seat.playerType === 'bot'} color={seat.color} />
+          </div>
         )}
       </div>
     );
@@ -2359,7 +2306,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             {activeMatch.hostId === currentUser.id && (
               <button
                 type="button"
-                onClick={() => setShowInvitePicker((v) => !v)}
+                onClick={() => {
+                  setInviteSearchQuery('');
+                  setShowInvitePicker(true);
+                }}
                 title="دعوة أصدقاء"
                 className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
               >
@@ -2474,8 +2424,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               {/* Unclipped Game Pieces Layer (GPU 60fps transitions) */}
               {positionedTokens.map((token) => {
                 const meta = COLOR_META[token.color];
-                const widthPct = token.stackCount > 1 ? 6.2 : 7.4;
-                const heightPct = token.stackCount > 1 ? 6.8 : 8.2;
+                const widthPct = token.stackCount > 1 ? 7.0 : 8.4;
+                const heightPct = token.stackCount > 1 ? 7.8 : 9.3;
                 return (
                   <button
                     key={token.key}

@@ -2810,7 +2810,16 @@ export function subscribeToFriendRequests(
       emit();
     }
   };
+  const handleLocalSync = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (detail) {
+      handleMsg({ data: detail } as MessageEvent);
+    }
+  };
   liveChatBus?.addEventListener('message', handleMsg);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('shat_masr_sync_event', handleLocalSync);
+  }
 
   return () => {
     if (unsubToId) unsubToId();
@@ -2818,6 +2827,9 @@ export function subscribeToFriendRequests(
     if (unsubFriendsCheck) unsubFriendsCheck();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleMsg);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('shat_masr_sync_event', handleLocalSync);
+    }
   };
 }
 
@@ -2911,13 +2923,23 @@ export async function acceptFriendRequestInDB(
   currentUserData?: Partial<User>,
   requestId?: string
 ): Promise<void> {
+  const friendId = String(friendData?.id || '').trim();
+  if (
+    !currentUserId ||
+    !friendId ||
+    currentUserId === friendId ||
+    currentUserId.includes('/') ||
+    friendId.includes('/')
+  ) {
+    throw new Error('Invalid friend request participant ID');
+  }
+
   const now = getServerNowMs();
-  const friendId = friendData.id;
 
   const currentFriendRecord: Friend = {
     id: friendId,
     friendId,
-    name: friendData.name,
+    name: friendData.name || 'عضو شات مصر',
     avatar: friendData.avatar || '',
     countryFlag: friendData.countryFlag || '🇪🇬',
     role: friendData.role || 'عضو مميز',
@@ -2938,7 +2960,181 @@ export async function acceptFriendRequestInDB(
     addedAt: now
   };
 
-  // 1. Local cache update for zero-lag & reload-safe UI
+  const isTransientAcceptErr = (err: any): boolean => {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      code.includes('unavailable') ||
+      code.includes('deadline-exceeded') ||
+      code.includes('aborted') ||
+      code.includes('resource-exhausted') ||
+      msg.includes('offline') ||
+      msg.includes('reach cloud firestore') ||
+      msg.includes('network') ||
+      msg.includes('failed to fetch') ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    );
+  };
+
+  const sanitizeReqId = (id?: string | null): string | null => {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (!clean || clean.includes('/')) return null;
+    return clean;
+  };
+
+  // 1. Persist to Firestore FIRST (with bounded lookup, batch write, and per-doc fallback on failure)
+  if (db) {
+    const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
+    const cleanPassedReqId = sanitizeReqId(requestId);
+    if (cleanPassedReqId) candidateReqIds.add(cleanPassedReqId);
+    const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
+    if (trackedIds) {
+      trackedIds.forEach((id) => {
+        const clean = sanitizeReqId(id);
+        if (clean) candidateReqIds.add(clean);
+      });
+    }
+
+    const reverseReqIds = new Set<string>();
+    try {
+      const lookupPromise = Promise.allSettled([
+        getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
+        getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', friendId))),
+        getDocs(query(collection(db, 'friendRequests'), where('toId', '==', friendId), where('fromId', '==', currentUserId))),
+        getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', friendId), where('senderId', '==', currentUserId))),
+      ]);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1600));
+      const lookupResults = await Promise.race([lookupPromise, timeoutPromise]);
+      if (Array.isArray(lookupResults)) {
+        const [byTo, byReceiver, revByTo, revByReceiver] = lookupResults;
+        if (byTo.status === 'fulfilled') byTo.value.docs.forEach((d) => candidateReqIds.add(d.id));
+        if (byReceiver.status === 'fulfilled') byReceiver.value.docs.forEach((d) => candidateReqIds.add(d.id));
+        if (revByTo.status === 'fulfilled') revByTo.value.docs.forEach((d) => reverseReqIds.add(d.id));
+        if (revByReceiver.status === 'fulfilled') revByReceiver.value.docs.forEach((d) => reverseReqIds.add(d.id));
+      }
+    } catch {}
+
+    const myFriendRef = doc(db, 'users', currentUserId, 'friends', friendId);
+    const peerFriendRef = doc(db, 'users', friendId, 'friends', currentUserId);
+    const myFriendPayload = { ...currentFriendRecord, timestamp: serverTimestamp() };
+    const peerFriendPayload = { ...peerFriendRecord, timestamp: serverTimestamp() };
+
+    let firestoreCommitted = false;
+    let fatalError: any = null;
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(myFriendRef, myFriendPayload, { merge: true });
+      batch.set(peerFriendRef, peerFriendPayload, { merge: true });
+
+      candidateReqIds.forEach((id) => {
+        batch.set(
+          doc(db!, 'friendRequests', id),
+          {
+            id,
+            fromId: friendId,
+            toId: currentUserId,
+            senderId: friendId,
+            receiverId: currentUserId,
+            status: 'accepted',
+            respondedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+      });
+
+      reverseReqIds.forEach((revId) => {
+        batch.set(
+          doc(db!, 'friendRequests', revId),
+          {
+            status: 'accepted',
+            respondedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+      });
+
+      await batch.commit();
+      firestoreCommitted = true;
+    } catch (batchErr) {
+      // Fallback: recover network and write documents individually so one secondary doc never blocks acceptance
+      await recoverFirebaseNetwork().catch(() => {});
+      const reqPromises: Promise<void>[] = [];
+      candidateReqIds.forEach((id) => {
+        reqPromises.push(
+          setDoc(
+            doc(db!, 'friendRequests', id),
+            {
+              id,
+              fromId: friendId,
+              toId: currentUserId,
+              senderId: friendId,
+              receiverId: currentUserId,
+              status: 'accepted',
+              respondedAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            },
+            { merge: true }
+          )
+        );
+      });
+      reverseReqIds.forEach((revId) => {
+        reqPromises.push(
+          setDoc(
+            doc(db!, 'friendRequests', revId),
+            {
+              status: 'accepted',
+              respondedAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            },
+            { merge: true }
+          )
+        );
+      });
+
+      const [myRes, peerRes] = await Promise.allSettled([
+        setDoc(myFriendRef, myFriendPayload, { merge: true }),
+        setDoc(peerFriendRef, peerFriendPayload, { merge: true }),
+        ...reqPromises
+      ]);
+
+      if (myRes.status === 'fulfilled' || peerRes.status === 'fulfilled') {
+        firestoreCommitted = true;
+      } else if (isTransientAcceptErr(batchErr) || isTransientAcceptErr(myRes.reason) || isTransientAcceptErr(peerRes.reason)) {
+        // Offline / transient backend unavailability: Firestore offline queue retains pending writes and retries when online
+        firestoreCommitted = true;
+        handleFirestoreError(batchErr, OperationType.WRITE, `friendRequests/accept/${friendId}`);
+      } else {
+        fatalError = myRes.reason || peerRes.reason || batchErr;
+      }
+    }
+
+    if (!firestoreCommitted && fatalError) {
+      handleFirestoreError(fatalError, OperationType.WRITE, `friendRequests/accept/${friendId}`);
+      throw fatalError;
+    }
+
+    activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
+
+    // Best-effort mark matching friend_request notifications as read in user notifications
+    try {
+      const notifSnap = await getDocs(
+        query(collection(db, 'users', currentUserId, 'notifications'), where('kind', '==', 'friend_request'))
+      );
+      const markReads: Promise<unknown>[] = [];
+      notifSnap.docs.forEach((d) => {
+        const nd = d.data() || {};
+        if (!nd.isRead && (nd.actorId === friendId || nd.refId === requestId || nd.refId === `freq_${friendId}_${currentUserId}`)) {
+          markReads.push(setDoc(d.ref, { isRead: true }, { merge: true }));
+        }
+      });
+      if (markReads.length > 0) Promise.allSettled(markReads).catch(() => {});
+    } catch {}
+  }
+
+  // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
   try {
     const localKey = `user_friends_${currentUserId}`;
     const raw = localStorage.getItem(localKey);
@@ -2976,86 +3172,23 @@ export async function acceptFriendRequestInDB(
     );
   } catch {}
 
-  // 2. Atomic Firestore writeBatch + resolve any legacy duplicate request docs
-  if (db) {
-    try {
-      const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
-      if (requestId) candidateReqIds.add(requestId);
-      const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
-      if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
-
-      const reverseReqIds = new Set<string>();
-      try {
-        const [byTo, byReceiver, revByTo, revByReceiver] = await Promise.all([
-          getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
-          getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', friendId))),
-          getDocs(query(collection(db, 'friendRequests'), where('toId', '==', friendId), where('fromId', '==', currentUserId))),
-          getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', friendId), where('senderId', '==', currentUserId))),
-        ]);
-        byTo.docs.forEach((d) => candidateReqIds.add(d.id));
-        byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
-        revByTo.docs.forEach((d) => reverseReqIds.add(d.id));
-        revByReceiver.docs.forEach((d) => reverseReqIds.add(d.id));
-      } catch {}
-
-      const batch = writeBatch(db);
-      batch.set(
-        doc(db, 'users', currentUserId, 'friends', friendId),
-        { ...currentFriendRecord, timestamp: serverTimestamp() },
-        { merge: true }
-      );
-      batch.set(
-        doc(db, 'users', friendId, 'friends', currentUserId),
-        { ...peerFriendRecord, timestamp: serverTimestamp() },
-        { merge: true }
-      );
-
-      candidateReqIds.forEach((id) => {
-        batch.set(
-          doc(db!, 'friendRequests', id),
-          {
-            id,
-            fromId: friendId,
-            toId: currentUserId,
-            senderId: friendId,
-            receiverId: currentUserId,
-            status: 'accepted',
-            respondedAt: serverTimestamp()
-          },
-          { merge: true }
-        );
-      });
-
-      reverseReqIds.forEach((revId) => {
-        batch.set(
-          doc(db!, 'friendRequests', revId),
-          {
-            status: 'accepted',
-            respondedAt: serverTimestamp()
-          },
-          { merge: true }
-        );
-      });
-
-      await batch.commit();
-      activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `friendRequests/accept/${friendId}`);
-      throw e;
-    }
-  }
-
-  liveChatBus?.postMessage({
+  const friendsUpdatedPayload = {
     type: 'FRIENDS_LIST_UPDATED',
     userId: currentUserId,
     friend: currentFriendRecord
-  });
-  liveChatBus?.postMessage({
+  };
+  const resolvedPayload = {
     type: 'FRIEND_REQUEST_RESOLVED',
     requestId: requestId || `freq_${friendId}_${currentUserId}`,
     senderId: friendId,
     resolvedAt: now
-  });
+  };
+  liveChatBus?.postMessage(friendsUpdatedPayload);
+  liveChatBus?.postMessage(resolvedPayload);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: friendsUpdatedPayload }));
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: resolvedPayload }));
+  }
 }
 
 export async function declineFriendRequestInDB(
@@ -3460,12 +3593,24 @@ export function subscribeToFriendsList(
         emitUpdatedFriends();
       }
     };
+    const handleLocalSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail) {
+        handleBroadcast({ data: detail } as MessageEvent);
+      }
+    };
     liveChatBus?.addEventListener('message', handleBroadcast);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('shat_masr_sync_event', handleLocalSync);
+    }
 
     sharedEntry.cleanup = () => {
       if (unsubFirestore) unsubFirestore();
       if (unsubRtdbPresence) unsubRtdbPresence();
       liveChatBus?.removeEventListener('message', handleBroadcast);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('shat_masr_sync_event', handleLocalSync);
+      }
     };
 
     sharedFriendsSubs.set(currentUserId, sharedEntry);
@@ -7022,14 +7167,16 @@ export function subscribeToForumPosts(
     try {
       const raw = localStorage.getItem(LOCAL_FORUM_KEY);
       const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
-      return filterDeleted(parsed).slice(0, pageLimit);
+      return filterDeleted(parsed)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, Math.max(pageLimit, 80));
     } catch {
       return [];
     }
   };
   const writeLocal = (list: ForumPost[]) => {
     try {
-      localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(filterDeleted(list).slice(0, 80)));
+      localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(filterDeleted(list).slice(0, 150)));
     } catch {}
   };
 
@@ -7038,14 +7185,24 @@ export function subscribeToForumPosts(
   let unsubFirestore: (() => void) | null = null;
   if (db) {
     try {
-      const q = query(collection(db, 'forum_posts'), orderBy('createdAt', 'desc'), limit(pageLimit));
+      const fetchLimit = Math.max(pageLimit, 150);
+      const q = query(collection(db, 'forum_posts'), limit(fetchLimit));
       unsubFirestore = onSnapshot(
         q,
         (snapshot) => {
+          if (snapshot.metadata?.fromCache && snapshot.empty && readLocal().length > 0) {
+            return;
+          }
           const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
+          const nowFallback = getServerNowMs();
           const list: ForumPost[] = snapshot.docs
             .map((d) => {
-              const data = d.data();
+              const data = d.data() || {};
+              const resolvedCreatedAt =
+                resolveTimestampMs(data.createdAtMs) ??
+                resolveTimestampMs(data.createdAt) ??
+                resolveTimestampMs(data.timestamp) ??
+                nowFallback;
               return {
                 id: data.id || d.id,
                 authorId: data.authorId || '',
@@ -7073,12 +7230,13 @@ export function subscribeToForumPosts(
                 viewedBy: Array.isArray(data.viewedBy) ? data.viewedBy : [],
                 viewers: data.viewers && typeof data.viewers === 'object' ? data.viewers : {},
                 mentions: Array.isArray(data.mentions) ? data.mentions : [],
-                createdAt: resolveTimestampMs(data.createdAt) ?? Date.now()
+                createdAt: resolvedCreatedAt
               };
             })
-            .filter((p) => !deleted.has(p.id));
+            .filter((p) => p.id && !deleted.has(p.id))
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
           writeLocal(list);
-          onUpdate(list);
+          onUpdate(list.slice(0, Math.max(pageLimit, 80)));
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'forum_posts');
@@ -7182,7 +7340,8 @@ export async function recordForumPostView(postId: string, viewer: User | string)
 }
 
 export async function createForumPost(user: User, text: string, imageUrl?: string): Promise<ForumPost> {
-  const id = `post_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const now = getServerNowMs();
+  const id = `post_${now}_${Math.random().toString(36).substring(2, 7)}`;
   const mentionMatches = Array.from(text.matchAll(/@([^\s،.!؟]+)/g)).map((m) => m[1].trim()).filter(Boolean);
   const post: ForumPost = {
     id,
@@ -7204,16 +7363,19 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
     viewedBy: [],
     viewers: {},
     mentions: mentionMatches,
-    createdAt: Date.now()
+    createdAt: now
   };
 
   try {
     const raw = localStorage.getItem(LOCAL_FORUM_KEY);
     const list: ForumPost[] = raw ? JSON.parse(raw) : [];
     list.unshift(post);
-    localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(list.slice(0, 80)));
+    localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(list.slice(0, 150)));
   } catch {}
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
   if (mentionMatches.length > 0) {
     liveChatBus?.postMessage({
       type: 'FORUM_MENTION_ALERT',
@@ -7226,7 +7388,7 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
 
   if (db) {
     try {
-      await setDoc(doc(db, 'forum_posts', id), post);
+      await setDoc(doc(db, 'forum_posts', id), { ...post, createdAtMs: now });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `forum_posts/${id}`);
     }
@@ -7260,6 +7422,9 @@ export async function toggleForumPostPin(
     }
   } catch {}
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
 
   if (db) {
     try {

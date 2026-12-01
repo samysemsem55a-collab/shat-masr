@@ -2104,7 +2104,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       ? 'bg-transparent border-0 shadow-none p-1 text-slate-900 dark:text-slate-100'
                       : isMe
                       ? 'bg-gradient-to-l from-[#1E96E8] to-[#2196F3] text-white border border-sky-400/30 rounded-tr-none shadow-sm'
-                      : 'bg-white/95 dark:bg-slate-800/95 backdrop-blur-md text-slate-900 dark:text-slate-100 border border-sky-100 dark:border-slate-700 rounded-tl-none shadow-xs'
+                      : 'bg-white/95 dark:bg-slate-800/95 text-slate-900 dark:text-slate-100 border border-sky-100 dark:border-slate-700 rounded-tl-none shadow-xs'
                   }`}
                     title="اسحب يميناً للرد السريع أو اضغط مطولاً للخيارات"
                   >
