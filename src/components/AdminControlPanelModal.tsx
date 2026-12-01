@@ -286,6 +286,9 @@ interface AdminControlPanelModalProps {
   initialTab?: AdminPanelTab;
   pendingPaymentsCountExternal?: number;
   pendingReportsCountExternal?: number;
+  registeredUsersCount?: number;
+  cumulativeVisitorsCount?: number;
+  onlineUsersCount?: number;
 }
 
 export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
@@ -297,6 +300,9 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   initialTab,
   pendingPaymentsCountExternal,
   pendingReportsCountExternal,
+  registeredUsersCount,
+  cumulativeVisitorsCount,
+  onlineUsersCount,
 }) => {
   const isAdminOrOwner = isUserAdminOrOwner(currentUser);
   const isPrimaryOwner =
@@ -1023,6 +1029,22 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               <span>فحص الآن</span>
             </button>
           </div>
+
+          {/* Unified Platform Stats Strip (Identical Source With Main Home) */}
+          <div className="grid grid-cols-3 gap-2 text-[11px]">
+            <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
+              <span className="font-bold text-emerald-700">المتصلون الآن</span>
+              <span className="font-black tabular-nums">{Math.max(onlineUsersCount ?? 0, onlineMembersCount, 1).toLocaleString()}</span>
+            </div>
+            <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center justify-between">
+              <span className="font-bold text-indigo-700">إجمالي الأعضاء</span>
+              <span className="font-black tabular-nums">{Math.max(registeredUsersCount ?? 0, usersList.length, 1).toLocaleString()}</span>
+            </div>
+            <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between">
+              <span className="font-bold text-amber-800">إجمالي الزوار</span>
+              <span className="font-black tabular-nums">{Math.max(cumulativeVisitorsCount ?? 0, registeredUsersCount ?? 0, usersList.length, 1).toLocaleString()}</span>
+            </div>
+          </div>
         </div>
 
         {/* Action Notice Banner */}
@@ -1391,7 +1413,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           ) : activeTab === 'bad_words' ? (
             <AdminBadWordsManager />
           ) : activeTab === 'reports' ? (
-            <ActivityReport allUsers={usersList} />
+            <ActivityReport allUsers={usersList} registeredUsersCount={registeredUsersCount} />
           ) : activeTab === 'secret_pms' && isPrimaryOwner ? (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 h-[58vh] min-h-[380px]">
               {/* Left Pane: Threads List */}

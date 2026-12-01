@@ -338,7 +338,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row flex items-center gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -447,7 +447,6 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 }}
                 className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
               >
-                {senderStyle.isPrivileged && <span className="text-[11px] leading-none shrink-0">{senderStyle.badge}</span>}
                 <span className="truncate">{msg.senderName}</span>
               </button>
               <span className={`font-black mx-0.5 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
@@ -478,7 +477,6 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               }}
               className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
             >
-              {senderStyle.isPrivileged && <span className="text-[11px] leading-none shrink-0">{senderStyle.badge}</span>}
               <span className="truncate">{msg.senderName}</span>
             </button>
             <span className={`font-black mx-1 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
@@ -496,7 +494,6 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               }}
               className={`text-[13px] sm:text-sm font-black cursor-pointer hover:underline ${senderNameClass}`}
             >
-              {senderStyle.isPrivileged && <span className="text-[11px] leading-none shrink-0">{senderStyle.badge}</span>}
               <span className="truncate">{msg.senderName}</span>
             </button>
             <span className={`font-black ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
@@ -547,7 +544,6 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               }}
               className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
             >
-              {senderStyle.isPrivileged && <span className="text-[11px] leading-none shrink-0">{senderStyle.badge}</span>}
               <span className="truncate">{msg.senderName}</span>
             </button>
 
@@ -613,11 +609,11 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             );
           })}
 
-          <div className="flex items-center gap-1.5 text-[10px] opacity-90 sm:opacity-85 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <div className="flex items-center gap-1.5 text-[10px] opacity-100 transition-opacity">
             <span className={`font-bold tabular-nums ${
               isDarkRoomBg
                 ? 'text-slate-100 chat-text-outline-dark'
-                : 'text-slate-800 chat-text-outline-light'
+                : 'text-slate-900 chat-text-outline-light'
             }`}>
               {formatArabicTime(msg.timestamp)}
             </span>
@@ -2410,7 +2406,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       {/* 1. COMPACT CALM LIGHT SKY-BLUE PINNED ROOM HEADER */}
       <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-0.5 pt-[calc(env(safe-area-inset-top,0px)+0.15rem)] flex items-center justify-between gap-1 shrink-0 shadow-xs z-30 bg-[#EAF5FD]/95 dark:bg-slate-900/95 border-sky-200/80 dark:border-slate-800">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
-        <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1">
+        <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
           <button
             type="button"
             onClick={onBack}
@@ -2633,27 +2629,27 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             </button>
           )}
 
-          {/* Visible Share Room Link Button on ALL Viewports */}
+          {/* Share Room Link Button (desktop/tablet inline; also inside mobile tools menu) */}
           <button
             type="button"
             onClick={handleShareRoom}
-            className="h-7.5 px-2 sm:h-8 sm:px-2.5 rounded-xl bg-[#1E96E8]/12 hover:bg-[#1E96E8]/20 text-[#1E96E8] text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-[#1E96E8]/12 hover:bg-[#1E96E8]/20 text-[#1E96E8] text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
             title="مشاركة رابط الغرفة"
             aria-label="مشاركة رابط الغرفة"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">مشاركة رابط الغرفة</span>
+            <span>مشاركة رابط الغرفة</span>
           </button>
 
-          {/* Invite Members Button */}
+          {/* Invite Members Button (desktop/tablet inline; also inside mobile tools menu) */}
           <button
             type="button"
             onClick={() => setIsInviteModalOpen(true)}
-            className="h-7.5 px-2 sm:h-8 sm:px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
             title="دعوة أعضاء للغرفة"
           >
             <Send className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">دعوة</span>
+            <span>دعوة</span>
           </button>
 
           <button
@@ -4221,19 +4217,27 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         </div>
       )}
 
-      {/* Floating Message Action Context Menu (Long-press & Right-click - Light Theme) */}
+      {/* Floating Message Action Context Menu (High-Contrast Light & Dark Mode) */}
       {activeContextMenu && (
         <div 
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in"
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in"
           onClick={() => setActiveContextMenu(null)}
         >
           <div 
-            className="w-full max-w-xs bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xl space-y-2 text-right animate-in zoom-in-95"
+            data-preserve-light="true"
+            className="w-full max-w-xs bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xl space-y-2 text-right text-slate-900 animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-              <span className="text-xs font-black text-slate-800">خيارات الرسالة</span>
-              <button onClick={() => setActiveContextMenu(null)} className="text-slate-400 hover:text-slate-800 p-1">
+              <div className="min-w-0 flex-1">
+                <span className="text-xs font-black text-slate-900 block">خيارات الرسالة</span>
+                {(activeContextMenu.msg.content || activeContextMenu.msg.text) && (
+                  <p className="text-[11px] font-bold text-slate-600 truncate mt-0.5">
+                    {activeContextMenu.msg.senderName}: {filterInappropriateText(activeContextMenu.msg.content || activeContextMenu.msg.text || '')}
+                  </p>
+                )}
+              </div>
+              <button onClick={() => setActiveContextMenu(null)} className="text-slate-500 hover:text-slate-900 p-1 shrink-0 cursor-pointer">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Dices,
   Users,
@@ -192,75 +192,74 @@ const LudoTeardropPin: React.FC<{
   uid: string;
   highlighted?: boolean;
 }> = ({ color, uid, highlighted }) => {
+  const reactUid = useId().replace(/:/g, '');
   const meta = COLOR_META[color];
-  const shellGradId = `ludoDiscRim_${uid}`;
-  const coreGradId = `ludoDiscCore_${uid}`;
+  const shellGradId = `ludoPinBody_${uid}_${reactUid}`;
+  const coreGradId = `ludoPinCore_${uid}_${reactUid}`;
   return (
     <svg
-      viewBox="0 0 40 40"
+      viewBox="0 0 40 44"
       className="w-full h-full overflow-visible select-none"
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id={shellGradId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#f8fafc" />
-          <stop offset="48%" stopColor="#cbd5e1" />
-          <stop offset="100%" stopColor="#64748b" />
-        </linearGradient>
-        <radialGradient id={coreGradId} cx="34%" cy="30%" r="72%">
+        <linearGradient id={shellGradId} x1="0.15" y1="0" x2="0.85" y2="1">
           <stop offset="0%" stopColor={meta.pinInnerLight} />
-          <stop offset="68%" stopColor={meta.pinInnerDark} />
+          <stop offset="55%" stopColor={meta.pinInnerDark} />
           <stop offset="100%" stopColor={meta.pinOuter} />
+        </linearGradient>
+        <radialGradient id={coreGradId} cx="38%" cy="32%" r="70%">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="72%" stopColor="#f8fafc" />
+          <stop offset="100%" stopColor="#cbd5e1" />
         </radialGradient>
       </defs>
       {highlighted && (
         <circle
           cx="20"
-          cy="20"
-          r="18"
+          cy="18"
+          r="17.5"
           fill="none"
           stroke="#fde047"
-          strokeWidth="2.4"
+          strokeWidth="2.5"
           className="animate-ping"
-          style={{ transformOrigin: '20px 20px' }}
+          style={{ transformOrigin: '20px 18px' }}
         />
       )}
-      <ellipse cx="20" cy="36.5" rx="12" ry="3" fill="rgba(0,0,0,0.5)" />
-      {/* 3D Metallic Disc Rim */}
-      <circle
-        cx="20"
-        cy="20"
-        r="15.5"
+      {/* Ground Drop Shadow */}
+      <ellipse cx="20" cy="40" rx="10.5" ry="2.8" fill="rgba(0,0,0,0.48)" />
+      {/* 3D Teardrop Map-Pin Pawn ("دبوس") */}
+      <path
+        d="M20 3.2 C11.4 3.2 6.2 9.4 6.2 16.8 C6.2 26.2 17.6 36.2 19.4 38.6 C19.7 39 20.3 39 20.6 38.6 C22.4 36.2 33.8 26.2 33.8 16.8 C33.8 9.4 28.6 3.2 20 3.2 Z"
         fill={`url(#${shellGradId})`}
         stroke={highlighted ? '#fef08a' : '#0f172a'}
-        strokeWidth={highlighted ? '2.2' : '1.4'}
+        strokeWidth={highlighted ? '2.1' : '1.35'}
+        strokeLinejoin="round"
       />
-      {/* Colored Glossy Disc Domed Core */}
+      {/* Crisp White Circular Pin Head */}
       <circle
         cx="20"
-        cy="19.5"
-        r="11.6"
+        cy="16.4"
+        r="8.8"
         fill={`url(#${coreGradId})`}
-        stroke="#ffffff"
-        strokeWidth="1.2"
+        stroke="rgba(15,23,42,0.22)"
+        strokeWidth="0.9"
       />
-      {/* Subtle Inner Pin Ring */}
+      {/* Inner Colored Pin Jewel */}
       <circle
         cx="20"
-        cy="19.5"
-        r="6.2"
-        fill="none"
-        stroke="rgba(255,255,255,0.45)"
-        strokeWidth="1"
+        cy="16.4"
+        r="4.7"
+        fill={`url(#${shellGradId})`}
       />
-      {/* Specular Gloss Highlight */}
+      {/* Top Specular Gloss Highlight */}
       <ellipse
-        cx="16"
-        cy="15.2"
-        rx="3.4"
-        ry="1.8"
-        transform="rotate(-28 16 15.2)"
-        fill="rgba(255,255,255,0.78)"
+        cx="16.4"
+        cy="11.2"
+        rx="2.6"
+        ry="1.35"
+        transform="rotate(-26 16.4 11.2)"
+        fill="rgba(255,255,255,0.82)"
       />
     </svg>
   );
@@ -599,7 +598,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
   });
 
   return (
-    <div className="absolute inset-0 rounded-[15px] overflow-hidden">
+    <div className="absolute inset-0 rounded-[14px] overflow-hidden bg-white">
       <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] grid-rows-[repeat(15,minmax(0,1fr))] w-full h-full">
         {Array.from({ length: 225 }).map((_, i) => {
           const r = Math.floor(i / 15);
@@ -609,7 +608,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
 
           if (cell.type === 'yard') {
             const bgMap: Record<LudoColor, string> = {
-              red: 'bg-[#e11d48]',
+              red: 'bg-[#e51a2e]',
               green: 'bg-[#16a34a]',
               yellow: 'bg-[#eab308]',
               blue: 'bg-[#0284c7]',
@@ -633,7 +632,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
 
           if (cell.type === 'home') {
             const homeBg: Record<LudoColor, string> = {
-              red: 'bg-[#e11d48]',
+              red: 'bg-[#e51a2e]',
               green: 'bg-[#16a34a]',
               yellow: 'bg-[#eab308]',
               blue: 'bg-[#0284c7]',
@@ -641,13 +640,13 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
             return (
               <div
                 key={i}
-                className={`${homeBg[cell.color]} shadow-[inset_-0.5px_-0.5px_0_0_rgba(255,255,255,0.45)]`}
+                className={`${homeBg[cell.color]} border-[0.5px] border-slate-900/35`}
               />
             );
           }
 
           const startBg: Record<LudoColor, string> = {
-            red: 'bg-[#e11d48] text-white',
+            red: 'bg-[#e51a2e] text-white',
             green: 'bg-[#16a34a] text-white',
             yellow: 'bg-[#eab308] text-white',
             blue: 'bg-[#0284c7] text-white',
@@ -656,7 +655,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
           return (
             <div
               key={i}
-              className={`shadow-[inset_-0.5px_-0.5px_0_0_rgba(148,163,184,0.65)] flex items-center justify-center relative ${
+              className={`border-[0.5px] border-slate-600/55 flex items-center justify-center relative ${
                 cell.startColor
                   ? startBg[cell.startColor]
                   : cell.isStar
@@ -683,7 +682,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
         })}
       </div>
 
-      {/* Inner Classic Yard Frames with clean rounded contours */}
+      {/* Inner Classic Yard Frames with crisp square contour */}
       {yardFrames.map((yPos, yi) => (
         <div
           key={yi}
@@ -693,11 +692,11 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
             width: `${(4 / 15) * 100}%`,
             height: `${(4 / 15) * 100}%`,
           }}
-          className={`absolute rounded-2xl border ${yPos.color} shadow-[inset_0_2px_6px_rgba(15,23,42,0.1)] pointer-events-none`}
+          className={`absolute rounded-xl border-[1.5px] border-slate-900/25 shadow-[inset_0_2px_6px_rgba(15,23,42,0.12)] pointer-events-none`}
         />
       ))}
 
-      {/* Clean Classic Center Crown Goal Zone (Rows 6..8, Cols 6..8) */}
+      {/* Classic 4-Quadrant Triangular Center Hub (Clean Triangles + Royal Medallion, Zero Arrows) */}
       <div
         style={{
           top: `${(6 / 15) * 100}%`,
@@ -705,13 +704,33 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
           width: '20%',
           height: '20%',
         }}
-        className="absolute pointer-events-none flex items-center justify-center p-1"
+        className="absolute pointer-events-none border-[0.8px] border-slate-800/75 overflow-hidden"
       >
-        <div className="w-full h-full rounded-2xl bg-[radial-gradient(circle_at_center,#fffbeb_0%,#fef3c7_68%,#fde68a_100%)] border border-amber-400 shadow-[inset_0_2px_8px_rgba(245,158,11,0.2)] flex items-center justify-center">
-          <div className="w-[54%] h-[54%] rounded-full bg-gradient-to-br from-amber-300 via-amber-500 to-amber-600 border border-white/90 shadow-[0_2px_8px_rgba(245,158,11,0.45)] flex items-center justify-center">
-            <Crown className="w-[62%] h-[62%] text-white" />
-          </div>
-        </div>
+        <svg viewBox="0 0 100 100" className="w-full h-full block" aria-hidden="true">
+          <g transform={`rotate(${rotSteps * 90} 50 50)`}>
+            {/* Red Finish Triangle (Left -> Center) */}
+            <polygon points="0,0 50,50 0,100" fill="#e51a2e" stroke="#0f172a" strokeWidth="1.25" />
+
+            {/* Green Finish Triangle (Top -> Center) */}
+            <polygon points="0,0 100,0 50,50" fill="#16a34a" stroke="#0f172a" strokeWidth="1.25" />
+
+            {/* Yellow Finish Triangle (Right -> Center) */}
+            <polygon points="100,0 100,100 50,50" fill="#eab308" stroke="#0f172a" strokeWidth="1.25" />
+
+            {/* Blue Finish Triangle (Bottom -> Center) */}
+            <polygon points="0,100 50,50 100,100" fill="#0284c7" stroke="#0f172a" strokeWidth="1.25" />
+          </g>
+          {/* Crisp Double-Ring Center Royal Medallion */}
+          <circle cx="50" cy="50" r="14.5" fill="#fbbf24" stroke="#0f172a" strokeWidth="1.2" />
+          <circle cx="50" cy="50" r="11.4" fill="#fef3c7" stroke="#78350f" strokeWidth="0.9" />
+          <path
+            d="M43.2 53.6 L44.5 46.4 L47.7 49.4 L50 44.4 L52.3 49.4 L55.5 46.4 L56.8 53.6 Z"
+            fill="#d97706"
+            stroke="#78350f"
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+        </svg>
       </div>
 
       {/* Yard Base Sockets */}
@@ -995,7 +1014,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (req.type === 'bot') {
       startLocalBotGame(req.playerCount, req.wager);
     } else if (req.type === 'online_lobby') {
-      createOnlineLobby(req.playerCount, req.wager);
+      toast.info('اختر صديقاً من القائمة لإرسال الدعوة — ستفتح الطاولة فور قبوله 🎲');
+      setTimeout(() => {
+        document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 120);
     } else if (req.type === 'invite_user') {
       startOnlineLobbyAndInvite(req.targetUser, req.playerCount, req.wager);
     }
@@ -1294,6 +1316,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         ? `تم إرسال دعوة اللودو إلى ${target.name} 🎲`
         : `تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`
     );
+    if (!hasOpenLobby && fullWindow && onCloseWindow) {
+      onCloseWindow();
+    }
     await Promise.all(writes);
   };
 
@@ -1652,6 +1677,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       col: number;
       isMovable: boolean;
       isStepActive: boolean;
+      isInactiveSeat: boolean;
       key: string;
     }> = [];
 
@@ -1659,15 +1685,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const currentTurnColor = activeMatch.seats[activeMatch.turnIndex]?.color;
 
     (['red', 'green', 'yellow', 'blue'] as LudoColor[]).forEach((color) => {
-      if (!activeColors.has(color)) return;
-      const arr = activeMatch.tokens[color] || [-1, -1, -1, -1];
+      const isInactive = !activeColors.has(color);
+      const arr = isInactive ? [-1, -1, -1, -1] : (activeMatch.tokens[color] || [-1, -1, -1, -1]);
       arr.forEach((committedProg, tokenIdx) => {
         const key = `${color}_${tokenIdx}`;
-        const stepProg = steppingTokens[key];
+        const stepProg = isInactive ? undefined : steppingTokens[key];
         const progress = typeof stepProg === 'number' ? stepProg : committedProg;
         const [rawRow, rawCol] = getTokenBoardCoords(color, progress, tokenIdx);
         const [row, col] = rotateCoords(rawRow, rawCol, boardRotSteps);
         const isMovable =
+          !isInactive &&
           isMyTurn &&
           activeMatch.phase === 'move' &&
           color === currentTurnColor &&
@@ -1680,6 +1707,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           col,
           isMovable,
           isStepActive: typeof stepProg === 'number',
+          isInactiveSeat: isInactive,
           key,
         });
       });
@@ -1714,12 +1742,19 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const exitConfirmModal = exitConfirmMode && (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={(e) => {
+        e.stopPropagation();
+        setExitConfirmMode(null);
+      }}
+      className="fixed inset-0 z-[390] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="تأكيد الخروج من اللعبة"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
@@ -1867,16 +1902,29 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
             <button
               type="button"
-              onClick={() => createOnlineLobby(playerCount)}
+              onClick={() => {
+                toast.info('اختر صديقاً من القائمة بالأسفل لإرسال الدعوة — ستفتح اللعبة فور قبوله 🎲');
+                document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
               className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
-              <span>إنشاء طاولة أونلاين ودعوة المتصلين 🎲</span>
+              <span>إنشاء طاولة أونلاين ودعوة صديق 🎲</span>
             </button>
           </div>
 
-          {/* Clean Compact Ludo Share Action */}
-          <div className="flex items-center justify-end">
+          {/* Clean Compact Ludo Share & Invite Actions */}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                document.getElementById('ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/70 border border-amber-200 dark:border-amber-700/70 text-amber-800 dark:text-amber-200 text-xs font-black flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            >
+              <UserPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>دعوة</span>
+            </button>
             <button
               type="button"
               onClick={handleNativeSocialShare}
@@ -1889,7 +1937,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
 
         {/* Quick Invite Online Users Section */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
+        <div id="ludo-online-invite-list" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
               <Users className="w-4 h-4 text-emerald-500" />
@@ -1946,7 +1994,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const renderCornerSeatPod = (seatColor: LudoColor, align: 'left' | 'right', isTopRow: boolean) => {
     const seatIdx = activeMatch.seats.findIndex((s) => s.color === seatColor);
     if (seatIdx === -1) {
-      return <div key={`spacer_${seatColor}`} className="h-[62px] sm:h-[66px]" aria-hidden="true" />;
+      return <div key={`spacer_${seatColor}`} className="h-[52px] sm:h-[56px]" aria-hidden="true" />;
     }
     const seat = activeMatch.seats[seatIdx];
     const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx;
@@ -1961,8 +2009,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         : allOnlineUsers.find((u) => u.id === seat.userId)?.avatar) ||
       '';
 
+    const avatarRingMap: Record<LudoColor, string> = {
+      red: 'border-rose-400',
+      green: 'border-emerald-400',
+      yellow: 'border-amber-300',
+      blue: 'border-sky-400',
+    };
+
     const avatarBox = (
-      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border-2 border-white/95 shadow-md shrink-0 overflow-hidden bg-slate-900">
+      <div className={`w-9 h-9 rounded-lg border-2 ${avatarRingMap[seat.color]} shadow-md shrink-0 overflow-hidden bg-slate-900`}>
         {matchedAvatar ? (
           <img
             src={matchedAvatar}
@@ -1976,18 +2031,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       </div>
     );
 
-    const podBgMap: Record<LudoColor, string> = {
-      red: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
-      green: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
-      yellow: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
-      blue: 'from-[#0e4ca8] via-[#0a3c8a] to-[#062761]',
-    };
-
     const seatAccentBar: Record<LudoColor, string> = {
-      red: 'bg-rose-500 border-rose-200',
-      green: 'bg-emerald-500 border-emerald-200',
+      red: 'bg-rose-500 border-rose-100',
+      green: 'bg-emerald-500 border-emerald-100',
       yellow: 'bg-amber-400 border-yellow-100',
-      blue: 'bg-sky-500 border-sky-200',
+      blue: 'bg-sky-500 border-sky-100',
     };
 
     const canRollThisSeat =
@@ -2008,7 +2056,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           <div className="rounded-xl ring-2 ring-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)] animate-pulse overflow-visible">
             <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
           </div>
-          <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md border border-white/80">
+          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md border border-white/80">
             رمي
           </span>
         </button>
@@ -2016,7 +2064,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         <div className="relative shrink-0 overflow-visible">
           <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
           {isMyTurn && activeMatch.phase === 'move' && (
-            <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-emerald-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md">
+            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-emerald-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md">
               حرّك
             </span>
           )}
@@ -2024,11 +2072,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       )
     ) : (
       <div
-        className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-100/20 to-amber-100/15 border border-amber-200/45 flex items-center justify-center shrink-0 shadow-inner"
+        className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-100/15 to-amber-100/10 border border-amber-200/40 flex items-center justify-center shrink-0 shadow-inner"
         aria-hidden="true"
       >
         <div className="w-4 h-4 rounded-[4px] border border-white/25 bg-white/10 flex items-center justify-center">
-          <span className="w-1 h-1 rounded-full bg-white/60" />
+          <span className="w-1.5 h-1.5 rounded-full bg-white/55" />
         </div>
       </div>
     );
@@ -2038,20 +2086,20 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         type="button"
         onClick={toggleLudoMic}
         title={isLudoMicOn ? 'كتم المايك' : 'تشغيل المايك'}
-        className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition active:scale-90 ${
+        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition active:scale-90 ${
           isLudoMicOn
             ? 'bg-emerald-500 text-white border-emerald-200 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
             : 'bg-black/35 hover:bg-black/50 text-white/95 border-white/30'
         }`}
       >
-        {isLudoMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+        {isLudoMicOn ? <Mic className="w-2.5 h-2.5" /> : <MicOff className="w-2.5 h-2.5" />}
       </button>
     ) : seat.playerType === 'human' ? (
       <span
-        className="w-5.5 h-5.5 rounded-lg bg-black/30 border border-white/20 text-white/80 flex items-center justify-center shrink-0"
+        className="w-5 h-5 rounded-md bg-black/30 border border-white/20 text-white/80 flex items-center justify-center shrink-0"
         title="مايك اللاعب"
       >
-        <MicOff className="w-3 h-3" />
+        <MicOff className="w-2.5 h-2.5" />
       </span>
     ) : null;
 
@@ -2059,16 +2107,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       <div
         key={seat.color}
         dir="ltr"
-        className={`relative px-1.5 py-1 rounded-xl bg-gradient-to-b ${podBgMap[seat.color]} border-2 transition-all flex flex-col gap-1 overflow-visible shadow-[0_8px_18px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.28)] ${
+        className={`relative px-1.5 py-1.5 rounded-xl bg-gradient-to-b from-[#0e4ca8] via-[#0a3c8a] to-[#062761] border-2 transition-all flex items-center justify-between gap-1.5 min-w-0 overflow-visible shadow-[0_6px_14px_rgba(0,0,0,0.42),inset_0_1px_1px_rgba(255,255,255,0.28)] ${
+          align === 'right' ? 'flex-row-reverse' : 'flex-row'
+        } ${
           isTurn
-            ? 'border-amber-300 ring-2 ring-amber-300/95 shadow-[0_0_20px_rgba(253,224,71,0.85)] z-20'
+            ? 'border-amber-300 ring-2 ring-amber-300/95 shadow-[0_0_18px_rgba(253,224,71,0.85)] z-20'
             : 'border-amber-300/60 z-10'
         }`}
       >
-        {/* Single Deduplicated Comic Speech Bubble (outside card margin, never covering name, mic, dice, or board) */}
+        {/* Single Deduplicated Comic Speech Bubble */}
         {isReacting && (
           <div
-            className={`absolute ${isTopRow ? '-top-6' : '-bottom-6'} ${
+            className={`absolute ${isTopRow ? '-bottom-6' : '-top-6'} ${
               align === 'left' ? 'left-2' : 'right-2'
             } z-50 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-1 whitespace-nowrap pointer-events-none animate-bounce`}
           >
@@ -2077,17 +2127,35 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           </div>
         )}
 
-        {/* Top/Inner Controls Row: Integrated 3D Dice + Mic + Score */}
+        {/* Avatar + Name + Compact Status Directly Opposite the Dice */}
         <div
-          className={`flex items-center justify-between gap-1.5 overflow-visible ${
-            align === 'left' ? 'flex-row-reverse' : 'flex-row'
+          className={`flex items-center gap-1.5 min-w-0 flex-1 ${
+            align === 'right' ? 'flex-row-reverse' : 'flex-row'
           }`}
         >
-          <div className="flex items-center gap-1.5 overflow-visible">
-            {diceSlot}
-            <div className="flex flex-col items-center justify-center gap-0.5 shrink-0">
+          <div className="relative shrink-0">
+            {avatarBox}
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border ${seatAccentBar[seat.color]} shadow-xs`}
+            />
+          </div>
+
+          <div
+            className={`flex flex-col justify-center min-w-0 flex-1 ${
+              align === 'right' ? 'items-end' : 'items-start'
+            }`}
+          >
+            <span
+              dir="rtl"
+              className={`text-[10.5px] sm:text-[11px] font-black text-white drop-shadow-xs truncate max-w-full leading-tight ${
+                align === 'right' ? 'text-right' : 'text-left'
+              }`}
+            >
+              {seat.name}
+            </span>
+            <div className="flex items-center gap-1 mt-0.5 min-w-0">
               {micBadgeNextToAvatar}
-              <div className="flex items-center gap-0.5 bg-black/35 rounded-md px-1 py-[1px] border border-white/15">
+              <div className="flex items-center gap-0.5 bg-black/35 rounded-md px-1 py-[1px] border border-white/15 shrink-0">
                 <span className="w-2.5 h-3 shrink-0 inline-flex">
                   <LudoTeardropPin color={seat.color} uid={`hud_${seat.color}`} />
                 </span>
@@ -2095,27 +2163,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   {finishedCount}/4
                 </span>
               </div>
+              {isTurn && (
+                <span className="px-1 py-[1px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-none shadow-xs">
+                  {isMyTurn ? 'دورك' : 'يلعب'}
+                </span>
+              )}
             </div>
           </div>
-
-          {isTurn && (
-            <span className="px-1.5 py-[1px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-tight shadow-xs">
-              {isMyTurn ? 'دورك' : 'يلعب'}
-            </span>
-          )}
         </div>
 
-        {/* Bottom-Right Anchored Player Avatar & Name Strip (always cleanly aligned for thumb reach without clipping) */}
-        <div dir="rtl" className="flex items-center justify-start gap-1.5 px-1.5 py-[2px] rounded-md bg-black/35 border border-white/10">
-          <div className="relative shrink-0">
-            {avatarBox}
-            <span
-              className={`absolute -top-1 -right-1 w-3 h-3 rounded-full border ${seatAccentBar[seat.color]} shadow-xs`}
-            />
-          </div>
-          <span className="text-[10px] sm:text-[11px] font-black text-white drop-shadow-xs truncate text-right flex-1">
-            {seat.name}
-          </span>
+        {/* Dice Slot Aligned Directly Opposite Player Avatar & Name */}
+        <div className="shrink-0 flex items-center justify-center overflow-visible">
+          {diceSlot}
         </div>
       </div>
     );
@@ -2126,150 +2185,181 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       dir="rtl"
       className={
         fullWindow
-          ? 'w-full h-full overflow-y-auto overflow-x-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 pt-1.5 sm:pt-2 pb-[max(env(safe-area-inset-bottom,0px),10px)] gap-1.5 select-none'
+          ? 'w-full h-full overflow-y-auto overflow-x-hidden flex flex-col justify-between bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] px-2 sm:px-4 pt-1.5 sm:pt-2 pb-[max(env(safe-area-inset-bottom,0px),10px)] gap-1 select-none'
           : 'space-y-2.5 bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 rounded-2xl p-2.5 sm:p-3.5 shadow-xl'
       }
     >
       {exitConfirmModal}
 
-      {/* Embedded Match Control Strip (shown cleanly in tab mode or during lobby setup) */}
-      {(!fullWindow || activeMatch.status === 'lobby') && (
-        <div className="bg-[#08235a]/90 border border-amber-300/40 rounded-xl px-2.5 py-1.5 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0 text-white">
-          <div className="flex items-center gap-2 min-w-0">
-            <LudoRoyalLogo className="w-8 h-8" />
-            <div className="min-w-0">
-              <div className="text-xs font-black text-amber-200 flex items-center gap-1.5 truncate">
-                <span>طاولة اللودو ({activeMatch.playerCount} لاعبين)</span>
-                {matchMode === 'online' && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black border border-emerald-400/40">
-                    مباشر
-                  </span>
-                )}
-              </div>
-              <p className="text-[10px] font-bold text-sky-100/90 truncate">
-                {activeMatch.lastActionText || 'استعد للعب!'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!fullWindow && (
-              <>
-                <button
-                  type="button"
-                  onClick={toggleLudoMic}
-                  className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
-                    isLudoMicOn ? 'bg-emerald-500 text-white border-emerald-300' : 'bg-white/10 text-white border-white/20'
-                  }`}
-                  title="المايك"
-                >
-                  {isLudoMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsLudoSoundMuted((m) => !m)}
-                  className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
-                    isLudoSoundMuted ? 'bg-rose-500 text-white border-rose-300' : 'bg-white/10 text-white border-white/20'
-                  }`}
-                  title="كتم الصوت"
-                >
-                  {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                </button>
-              </>
-            )}
-
-            {activeMatch.status === 'lobby' && (
-              <button
-                type="button"
-                onClick={handleNativeSocialShare}
-                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
-                title="مشاركة الطاولة"
-              >
-                <Share2 className="w-3 h-3" />
-                <span>مشاركة</span>
-              </button>
-            )}
-
-            {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowInvitePicker((v) => !v)}
-                  className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
-                >
-                  <UserPlus className="w-3 h-3" />
-                  <span>دعوة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={fillEmptySeatsWithBotsAndStart}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer shadow-xs"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>بدء اللعب الآن</span>
-                </button>
-              </>
-            )}
-
+      {/* Top Action Bar Directly Below App Header ("تحت الهيدر") */}
+      <div className="w-full max-w-[450px] mx-auto space-y-1 shrink-0 relative z-40">
+        <div className="flex items-center justify-between gap-1.5 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 shadow-md">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setExitConfirmMode(fullWindow ? 'close_window' : 'leave_match')}
-              className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-rose-500/90 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+              title="رجوع / خروج من اللعبة"
             >
-              <LogOut className="w-3 h-3" />
+              <ArrowRight className="w-3 h-3" />
               <span>رجوع</span>
             </button>
-          </div>
-        </div>
-      )}
 
-      {/* Lobby Invite Picker Drawer (opens only when host toggles دعوة so board stays uncluttered) */}
-      {activeMatch.status === 'lobby' && showInvitePicker && (
-        <div className="bg-[#0a2a6b]/95 border border-amber-300/40 rounded-xl p-2 shadow-sm space-y-1.5 shrink-0 max-w-[460px] w-full mx-auto">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-black text-amber-200">
-              {activeMatch.hostId === currentUser.id
-                ? 'اختر لاعباً لدعوته لطاولة اللودو:'
-                : 'في انتظار المضيف لبدء المباراة...'}
-            </span>
             <button
               type="button"
-              onClick={() => setShowInvitePicker(false)}
-              className="text-[10px] font-bold text-white/75 hover:text-white px-1.5 py-0.5 rounded bg-white/10 cursor-pointer"
+              onClick={handleNativeSocialShare}
+              title="مشاركة رابط اللودو"
+              className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/25 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
             >
-              إغلاق
+              <Share2 className="w-3 h-3 shrink-0" />
+              <span>مشاركة</span>
+            </button>
+
+            {activeMatch.hostId === currentUser.id && (
+              <button
+                type="button"
+                onClick={() => setShowInvitePicker((v) => !v)}
+                title="دعوة أصدقاء"
+                className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+              >
+                <UserPlus className="w-3 h-3 shrink-0" />
+                <span>دعوة</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsLudoSoundMuted((m) => {
+                  const next = !m;
+                  toast.info(next ? 'تم كتم صوت اللودو 🔇' : 'تم تشغيل صوت اللودو 🔊');
+                  return next;
+                });
+              }}
+              title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition active:scale-95 ${
+                isLudoSoundMuted
+                  ? 'bg-rose-500/80 text-white border-rose-300'
+                  : 'bg-white/12 hover:bg-white/22 text-white border-white/25'
+              }`}
+            >
+              {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
           </div>
-          {activeMatch.hostId === currentUser.id && availableOnlineUsers.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-              {availableOnlineUsers.slice(0, 12).map((u) => {
-                const alreadyInvited = invitedTargetIds.has(u.id) || activeMatch.seats.some((s) => s.userId === u.id);
-                return (
-                  <button
-                    key={u.id}
-                    type="button"
-                    disabled={alreadyInvited}
-                    onClick={() => startOnlineLobbyAndInvite(u, activeMatch.playerCount)}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 border transition cursor-pointer ${
-                      alreadyInvited
-                        ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
-                        : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
-                    }`}
-                  >
-                    <span>{u.name}</span>
-                    {alreadyInvited ? <CheckCircle2 className="w-3 h-3" /> : <Send className="w-3 h-3 text-amber-300" />}
-                  </button>
-                );
-              })}
+
+          <div className="flex items-center gap-0.5 overflow-x-auto scrollbar-none min-w-0">
+            <span className="text-[10px] font-black text-amber-200 flex items-center px-1 shrink-0">
+              <Smile className="w-3.5 h-3.5 text-amber-300" />
+            </span>
+            {QUICK_EMOTIONS.map((em) => (
+              <button
+                key={em.emoji}
+                type="button"
+                onClick={() => handleSendEmotion(em.emoji, em.label)}
+                title={em.label}
+                className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
+              >
+                <span className="text-base leading-none">{em.emoji}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Slim Match Status / Start Bar (Only during Lobby or Embedded Tab Mode — No Duplicate Action Buttons) */}
+        {(!fullWindow || activeMatch.status === 'lobby') && (
+          <div className="bg-[#08235a]/90 border border-amber-300/40 rounded-xl px-2.5 py-1.5 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0 text-white">
+            <div className="flex items-center gap-2 min-w-0">
+              <LudoRoyalLogo className="w-7 h-7" />
+              <div className="min-w-0">
+                <div className="text-xs font-black text-amber-200 flex items-center gap-1.5 truncate">
+                  <span>طاولة اللودو ({activeMatch.playerCount} لاعبين)</span>
+                  {matchMode === 'online' && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black border border-emerald-400/40">
+                      مباشر
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] font-bold text-sky-100/90 truncate">
+                  {activeMatch.lastActionText || 'استعد للعب!'}
+                </p>
+              </div>
             </div>
-          )}
+
+            {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
+              <button
+                type="button"
+                onClick={fillEmptySeatsWithBotsAndStart}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer shadow-xs shrink-0"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>بدء اللعب الآن</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Lobby Invite Picker Overlay (unobstructed & clickable even on compact screens) */}
+      {showInvitePicker && (
+        <div
+          onClick={() => setShowInvitePicker(false)}
+          className="fixed inset-0 z-[360] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-3"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0a2a6b] border-2 border-amber-300/60 rounded-2xl p-3 shadow-2xl space-y-2 max-w-[420px] w-full"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black text-amber-200">
+                {activeMatch.hostId === currentUser.id
+                  ? 'اختر لاعباً لدعوته لطاولة اللودو:'
+                  : 'في انتظار المضيف لبدء المباراة...'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInvitePicker(false)}
+                className="text-[11px] font-black text-white/90 hover:text-white px-2 py-0.5 rounded-lg bg-white/15 cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+            {activeMatch.hostId === currentUser.id && (
+              availableOnlineUsers.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto">
+                  {availableOnlineUsers.slice(0, 16).map((u) => {
+                    const alreadyInvited = invitedTargetIds.has(u.id) || activeMatch.seats.some((s) => s.userId === u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        disabled={alreadyInvited}
+                        onClick={() => startOnlineLobbyAndInvite(u, activeMatch.playerCount)}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                          alreadyInvited
+                            ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
+                            : 'bg-white/10 hover:bg-white/20 text-white border-white/25'
+                        }`}
+                      >
+                        <span>{u.name}</span>
+                        {alreadyInvited ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5 text-amber-300" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-center py-3 text-xs text-sky-100/80">
+                  لا يوجد متصلون آخرون حالياً — يمكنك مشاركة رابط الطاولة!
+                </div>
+              )
+            )}
+          </div>
         </div>
       )}
 
       {/* Ludo Center Arena: Top 2 Corner HUDs -> Sleek Clean 15x15 Board -> Bottom 2 Corner HUDs (Viewer ALWAYS Bottom-Right) */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 py-2 pb-3 w-full max-w-[450px] mx-auto relative overflow-visible">
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1 py-0.5 w-full max-w-[450px] mx-auto relative overflow-visible">
         {/* Top 2 Corner HUDs */}
-        <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
+        <div dir="ltr" className="w-full grid grid-cols-2 gap-1.5 sm:gap-2 shrink-0 overflow-visible">
           {renderCornerSeatPod(topLeftSeatColor, 'left', true)}
           {renderCornerSeatPod(topRightSeatColor, 'right', true)}
         </div>
@@ -2279,7 +2369,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           dir="ltr"
           style={
             fullWindow
-              ? { width: 'min(calc(100vw - 24px), calc(100dvh - 348px), 404px)', minWidth: '240px' }
+              ? {
+                  width:
+                    activeMatch.status === 'lobby'
+                      ? 'min(calc(100vw - 24px), calc(100dvh - 405px), 380px)'
+                      : 'min(calc(100vw - 24px), calc(100dvh - 345px), 392px)',
+                  minWidth: '220px',
+                }
               : undefined
           }
           className={`relative shrink-0 overflow-visible ${
@@ -2292,15 +2388,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               {/* Unclipped Game Pieces Layer (GPU 60fps transitions) */}
               {positionedTokens.map((token) => {
                 const meta = COLOR_META[token.color];
-                const widthPct = token.stackCount > 1 ? 5.8 : 6.8;
-                const heightPct = token.stackCount > 1 ? 5.8 : 6.8;
+                const widthPct = token.stackCount > 1 ? 6.2 : 7.4;
+                const heightPct = token.stackCount > 1 ? 6.8 : 8.2;
                 return (
                   <button
                     key={token.key}
                     type="button"
-                    disabled={!token.isMovable}
+                    disabled={!token.isMovable || token.isInactiveSeat}
                     onClick={() => {
-                      if (token.isMovable && activeMatch) {
+                      if (token.isMovable && !token.isInactiveSeat && activeMatch) {
                         executeTokenMove(activeMatch, token.tokenIdx);
                       }
                     }}
@@ -2310,9 +2406,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                       width: `${widthPct}%`,
                       height: `${heightPct}%`,
                     }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
-                      token.isStepActive
-                        ? 'z-40 scale-125 -translate-y-[66%] transition-[top,left,transform] duration-[175ms] ease-linear drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
+                    className={`absolute -translate-x-1/2 -translate-y-[62%] bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
+                      token.isInactiveSeat
+                        ? 'z-10 opacity-55 pointer-events-none grayscale-[15%]'
+                        : token.isStepActive
+                        ? 'z-40 scale-125 -translate-y-[74%] transition-[top,left,transform] duration-[175ms] ease-linear drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
                         : token.isMovable
                         ? 'z-30 scale-120 animate-bounce cursor-pointer transition-[top,left,transform] duration-200 ease-out drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
                         : 'z-20 cursor-default transition-[top,left,transform] duration-200 ease-out'
@@ -2357,13 +2455,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         </div>
 
         {/* Bottom 2 Corner HUDs (Viewer's own avatar & name ALWAYS Bottom-Right) */}
-        <div dir="ltr" className="w-full grid grid-cols-2 gap-2 shrink-0 overflow-visible">
+        <div dir="ltr" className="w-full grid grid-cols-2 gap-1.5 sm:gap-2 shrink-0 overflow-visible">
           {renderCornerSeatPod(bottomLeftSeatColor, 'left', false)}
           {renderCornerSeatPod(bottomRightSeatColor, 'right', false)}
         </div>
       </div>
 
-      {/* Bottom Quick Phrases ("عبارات للناس") + Utility & Quick Emotion Strip */}
+      {/* Bottom Victory Banner & Quick Phrases ("عبارات للناس") Only */}
       <div className="w-full max-w-[450px] mx-auto space-y-1 shrink-0 overflow-visible relative z-30">
         {activeMatch.status === 'finished' && (
           <div className="w-full p-2 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-xl border border-amber-200/70">
@@ -2400,50 +2498,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               {ph.text}
             </button>
           ))}
-        </div>
-
-        <div className="flex items-center justify-between gap-1.5 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 shadow-md">
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setExitConfirmMode(fullWindow ? 'close_window' : 'leave_match')}
-              className="px-2 py-1 rounded-lg bg-rose-500/85 hover:bg-rose-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
-              title="رجوع / خروج من اللعبة"
-            >
-              <ArrowRight className="w-3 h-3" />
-              <span>رجوع</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsLudoSoundMuted((m) => !m)}
-              title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
-              className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition active:scale-95 ${
-                isLudoSoundMuted
-                  ? 'bg-rose-500/80 text-white border-rose-300'
-                  : 'bg-white/10 hover:bg-white/20 text-white/90 border-white/20'
-              }`}
-            >
-              {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-0.5 overflow-x-auto scrollbar-none min-w-0">
-            <span className="text-[10px] font-black text-amber-200 flex items-center px-1 shrink-0">
-              <Smile className="w-3.5 h-3.5 text-amber-300" />
-            </span>
-            {QUICK_EMOTIONS.map((em) => (
-              <button
-                key={em.emoji}
-                type="button"
-                onClick={() => handleSendEmotion(em.emoji, em.label)}
-                title={em.label}
-                className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
-              >
-                <span className="text-base leading-none">{em.emoji}</span>
-              </button>
-            ))}
-          </div>
         </div>
       </div>
     </div>

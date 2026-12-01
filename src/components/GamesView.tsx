@@ -124,10 +124,19 @@ export const GamesView: React.FC<GamesViewProps> = ({
   const [ludoPlayersCount, setLudoPlayersCount] = useState<2 | 3 | 4>(2);
   const [ludoWager, setLudoWager] = useState<number>(0);
   const [pendingLudoInviteIds, setPendingLudoInviteIds] = useState<Record<string, boolean>>({});
+  const pendingInviteTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(pendingInviteTimersRef.current).forEach((t) => clearTimeout(t));
+      pendingInviteTimersRef.current = {};
+    };
+  }, []);
 
   useEffect(() => {
     if (externalLudoMatchRef || externalQuickInviteUser) {
       setActiveSubTab('ludo');
+      setPendingLudoInviteIds({});
     }
   }, [externalLudoMatchRef, externalQuickInviteUser]);
 
@@ -768,13 +777,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
       <div className="flex items-center gap-1.5 sm:gap-2 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
         <button
           type="button"
-          onClick={() => {
-            if (onOpenLudoFullWindow) {
-              onOpenLudoFullWindow();
-            } else {
-              setActiveSubTab('ludo');
-            }
-          }}
+          onClick={() => setActiveSubTab('ludo')}
           className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
             activeSubTab === 'ludo'
               ? 'bg-gradient-to-r from-rose-600 to-amber-500 text-white shadow-sm'
@@ -909,11 +912,8 @@ export const GamesView: React.FC<GamesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (onLaunchLudo) {
-                    onLaunchLudo({ type: 'online_lobby', playerCount: ludoPlayersCount, wager: ludoWager });
-                  } else {
-                    onOpenLudoFullWindow?.();
-                  }
+                  toast.info('اختر صديقاً من القائمة بالأسفل لإرسال الدعوة — ستفتح الطاولة تلقائياً فور قبوله 🎲');
+                  document.getElementById('games-ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }}
                 className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-500 via-pink-600 to-amber-500 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
               >
@@ -923,8 +923,8 @@ export const GamesView: React.FC<GamesViewProps> = ({
             </div>
           </div>
 
-          {/* Quick Invite Online Players — Launches Directly in Full Screen */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
+          {/* Quick Invite Online Players — Opens Game Only After Friend Accepts */}
+          <div id="games-ludo-online-invite-list" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-emerald-500" />
@@ -961,14 +961,18 @@ export const GamesView: React.FC<GamesViewProps> = ({
                       disabled={Boolean(pendingLudoInviteIds[u.id])}
                       onClick={() => {
                         setPendingLudoInviteIds((prev) => ({ ...prev, [u.id]: true }));
-                        setTimeout(() => {
+                        if (pendingInviteTimersRef.current[u.id]) {
+                          clearTimeout(pendingInviteTimersRef.current[u.id]);
+                        }
+                        pendingInviteTimersRef.current[u.id] = setTimeout(() => {
+                          delete pendingInviteTimersRef.current[u.id];
                           setPendingLudoInviteIds((prev) => {
                             if (!prev[u.id]) return prev;
                             const next = { ...prev };
                             delete next[u.id];
                             return next;
                           });
-                        }, 8000);
+                        }, 15000);
                         if (onLaunchLudo) {
                           onLaunchLudo({
                             type: 'invite_user',

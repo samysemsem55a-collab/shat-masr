@@ -119,8 +119,10 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errorMsg = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: string })?.code || '';
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errorMsg,
     authInfo: {
       userId: auth?.currentUser?.uid,
       email: auth?.currentUser?.email,
@@ -131,6 +133,16 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     path
   };
   console.warn('Firestore Error:', JSON.stringify(errInfo));
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    errorMsg.includes('unavailable') ||
+    errorMsg.includes('offline') ||
+    errorMsg.includes('Could not reach Cloud Firestore backend')
+  ) {
+    hasFirestoreNetworkWarning = true;
+    scheduleFirestoreNetworkRecovery();
+  }
 }
 
 export const PUBLIC_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -205,22 +217,41 @@ export { db, rtdb, auth, storage, isFirebaseAvailable, currentAuthUid };
 
 let isBrowserMarkedOffline =
   typeof navigator !== 'undefined' ? navigator.onLine === false : false;
+let hasFirestoreNetworkWarning = false;
+let lastFirestoreRecoveryAttemptAt = 0;
+let recoveryRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleFirestoreNetworkRecovery() {
+  if (typeof window === 'undefined' || !db) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (recoveryRetryTimer) return;
+  const elapsed = Date.now() - lastFirestoreRecoveryAttemptAt;
+  const delay = elapsed >= 12000 ? 1200 : Math.max(1500, 12000 - elapsed);
+  recoveryRetryTimer = setTimeout(() => {
+    recoveryRetryTimer = null;
+    recoverFirebaseNetwork().catch(() => {});
+  }, delay);
+}
 
 if (typeof window !== 'undefined' && db) {
   window.addEventListener('offline', () => {
     isBrowserMarkedOffline = true;
+    hasFirestoreNetworkWarning = true;
   });
   window.addEventListener('online', () => {
-    if (isBrowserMarkedOffline && db) {
-      isBrowserMarkedOffline = false;
-      enableNetwork(db).catch(() => {});
-    }
+    isBrowserMarkedOffline = false;
+    hasFirestoreNetworkWarning = true;
+    recoverFirebaseNetwork().catch(() => {});
   });
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.onLine !== false && db && isBrowserMarkedOffline) {
-        isBrowserMarkedOffline = false;
-        enableNetwork(db).catch(() => {});
+      if (
+        document.visibilityState === 'visible' &&
+        navigator.onLine !== false &&
+        db &&
+        (isBrowserMarkedOffline || hasFirestoreNetworkWarning)
+      ) {
+        recoverFirebaseNetwork().catch(() => {});
       }
     });
   }
@@ -239,8 +270,16 @@ export async function getFreshAuthToken(forceRefresh: boolean = false): Promise<
 
 export async function recoverFirebaseNetwork(): Promise<void> {
   await getFreshAuthToken(true).catch(() => null);
-  if (db && isBrowserMarkedOffline && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+  const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!db || !onlineNow) return;
+  const now = Date.now();
+  if (
+    (isBrowserMarkedOffline || hasFirestoreNetworkWarning) &&
+    now - lastFirestoreRecoveryAttemptAt >= 8000
+  ) {
+    lastFirestoreRecoveryAttemptAt = now;
     isBrowserMarkedOffline = false;
+    hasFirestoreNetworkWarning = false;
     try {
       await enableNetwork(db);
     } catch {}
@@ -2591,10 +2630,10 @@ export function subscribeToFriendRequests(
       const rId = String(data.toId || data.receiverId || userId);
       if (!sId || sId === userId) return;
       const createdMs =
-        resolveTimestampMs(data.createdAt) ??
         resolveTimestampMs(data.createdAtMs) ??
+        resolveTimestampMs(data.createdAt) ??
         resolveTimestampMs(data.timestamp) ??
-        Date.now();
+        0;
       if (data.status === 'pending') {
         if (isSuppressedByResolution(docSnap.id, sId, createdMs)) return;
         trackPendingRequestId(sId, rId, docSnap.id);
@@ -2616,7 +2655,8 @@ export function subscribeToFriendRequests(
       } else {
         const respondedMs =
           resolveTimestampMs(data.respondedAt ?? data.updatedAt ?? data.timestamp) ??
-          getServerNowMs();
+          resolveTimestampMs(data.createdAtMs) ??
+          0;
         const prevResolved = resolvedAtById.get(docSnap.id) || 0;
         if (respondedMs > prevResolved) {
           resolvedAtById.set(docSnap.id, respondedMs);
@@ -2762,6 +2802,78 @@ export function subscribeToFriendRequests(
   };
 }
 
+export function subscribeToOutgoingFriendRequests(
+  userId: string,
+  onOutgoingTargets: (targetIds: Set<string>) => void
+): () => void {
+  if (!userId || !db) {
+    onOutgoingTargets(new Set());
+    return () => {};
+  }
+
+  const fromIdDocs = new Map<string, string>();
+  const senderIdDocs = new Map<string, string>();
+
+  const emit = () => {
+    const next = new Set<string>();
+    fromIdDocs.forEach((targetId) => {
+      if (targetId && targetId !== userId) next.add(targetId);
+    });
+    senderIdDocs.forEach((targetId) => {
+      if (targetId && targetId !== userId) next.add(targetId);
+    });
+    onOutgoingTargets(next);
+  };
+
+  const handleSnap = (snap: any, targetMap: Map<string, string>) => {
+    targetMap.clear();
+    snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+      const data = docSnap.data() || {};
+      if (data.status === 'pending') {
+        const toId = String(data.toId || data.receiverId || '');
+        if (toId && toId !== userId) {
+          targetMap.set(docSnap.id, toId);
+        }
+      }
+    });
+    emit();
+  };
+
+  let unsubFromId: (() => void) | null = null;
+  let unsubSenderId: (() => void) | null = null;
+
+  try {
+    unsubFromId = onSnapshot(
+      query(collection(db, 'friendRequests'), where('fromId', '==', userId)),
+      (snap) => handleSnap(snap, fromIdDocs),
+      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
+    );
+  } catch {}
+
+  try {
+    unsubSenderId = onSnapshot(
+      query(collection(db, 'friendRequests'), where('senderId', '==', userId)),
+      (snap) => handleSnap(snap, senderIdDocs),
+      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
+    );
+  } catch {}
+
+  const handleMsg = (e: MessageEvent) => {
+    if (e.data?.type === 'FRIEND_REQUEST_RESOLVED' && e.data?.requestId) {
+      fromIdDocs.delete(String(e.data.requestId));
+      senderIdDocs.delete(String(e.data.requestId));
+      emit();
+    }
+  };
+  liveChatBus?.addEventListener('message', handleMsg);
+
+  return () => {
+    if (unsubFromId) unsubFromId();
+    if (unsubSenderId) unsubSenderId();
+    liveChatBus?.removeEventListener('message', handleMsg);
+  };
+}
+
 // ==========================================
 // FRIENDS MANAGEMENT (Firestore ONLY)
 // ==========================================
@@ -2853,13 +2965,18 @@ export async function acceptFriendRequestInDB(
       const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
       if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
 
+      const reverseReqIds = new Set<string>();
       try {
-        const [byTo, byReceiver] = await Promise.all([
+        const [byTo, byReceiver, revByTo, revByReceiver] = await Promise.all([
           getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
           getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', friendId))),
+          getDocs(query(collection(db, 'friendRequests'), where('toId', '==', friendId), where('fromId', '==', currentUserId))),
+          getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', friendId), where('senderId', '==', currentUserId))),
         ]);
         byTo.docs.forEach((d) => candidateReqIds.add(d.id));
         byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
+        revByTo.docs.forEach((d) => reverseReqIds.add(d.id));
+        revByReceiver.docs.forEach((d) => reverseReqIds.add(d.id));
       } catch {}
 
       const batch = writeBatch(db);
@@ -2883,6 +3000,17 @@ export async function acceptFriendRequestInDB(
             toId: currentUserId,
             senderId: friendId,
             receiverId: currentUserId,
+            status: 'accepted',
+            respondedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+      });
+
+      reverseReqIds.forEach((revId) => {
+        batch.set(
+          doc(db!, 'friendRequests', revId),
+          {
             status: 'accepted',
             respondedAt: serverTimestamp()
           },
@@ -3273,7 +3401,7 @@ export function subscribeToFriendsList(
             emitUpdatedFriends();
           },
           (err) => {
-            console.warn('Firestore friends list onSnapshot notice:', err);
+            handleFirestoreError(err, OperationType.LIST, `users/${currentUserId}/friends`);
           }
         );
       } catch {}
@@ -3910,6 +4038,7 @@ function mapFirestoreDirectMessage(
 ): Message {
   const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
   const createdMs =
+    resolveTimestampMs(data.createdAtMs) ??
     resolveTimestampMs(data.createdAt) ??
     resolveTimestampMs(data.timestamp) ??
     Date.now();
@@ -4017,6 +4146,9 @@ export function subscribeToDirectMessages(
       firestoreUnsub = onSnapshot(
         dmQuery,
         (snapshot) => {
+          if (snapshot.metadata?.fromCache && snapshot.empty && fsMsgsMap.size > 0) {
+            return;
+          }
           const nextFsIds = new Set<string>();
           fsMsgsMap.clear();
 
@@ -4423,11 +4555,15 @@ export async function sendDirectMessage(
               name: newMsg.senderName,
               avatar: newMsg.senderAvatar
             },
-            [userId2]: {
-              id: userId2,
-              name: message.recipientName || 'عضو شات مصر',
-              avatar: message.recipientAvatar || ''
-            }
+            ...(message.recipientName
+              ? {
+                  [userId2]: {
+                    id: userId2,
+                    name: message.recipientName,
+                    avatar: message.recipientAvatar || ''
+                  }
+                }
+              : {})
           },
           lastMessage: previewText,
           lastMessageId: newMsg.id,
@@ -4446,6 +4582,7 @@ export async function sendDirectMessage(
       batch.set(msgDocRef, {
         ...cleanMsgPayload,
         chatId: convId,
+        createdAtMs: now,
         createdAt: serverTimestamp()
       });
 
@@ -4502,11 +4639,18 @@ export function subscribeToUnreadMessagesCount(
   }
 
   let unsubPrivate: (() => void) | null = null;
+  let hasServerSnapshot = false;
 
   try {
     unsubPrivate = onSnapshot(
       query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
       (snap) => {
+        if (snap.metadata?.fromCache && snap.empty && hasServerSnapshot) {
+          return;
+        }
+        if (!snap.metadata?.fromCache) {
+          hasServerSnapshot = true;
+        }
         const bySender = new Map<string, UnreadMessageRecord>();
         snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
           const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
@@ -4575,9 +4719,15 @@ export function subscribeToUserRecentDirectChats(
         if (!prev || isAuthoritativeFs || (chat.lastTimestamp || 0) >= (prev.lastTimestamp || 0)) {
           let nextUnread = Number(chat.unreadCount) || 0;
           if (fsEntry && isAuthoritativeFs) {
-            // Firestore unread_${currentUserId} is authoritative unless a newer WS message just arrived
+            // Firestore unread_${currentUserId} is authoritative unless a newer, unseen WS message just arrived
             const wsEntry = socketMap.get(chatId);
-            if (wsEntry && (wsEntry.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) + 1000 && wsEntry.lastSenderId !== currentUserId) {
+            if (
+              wsEntry &&
+              wsEntry.lastSenderId !== currentUserId &&
+              (wsEntry.unreadCount || 0) > 0 &&
+              (!wsEntry.lastMessageId || wsEntry.lastMessageId !== fsEntry.lastMessageId) &&
+              (wsEntry.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) + 1000
+            ) {
               nextUnread = Math.max(nextUnread, Number(wsEntry.unreadCount) || 0);
             }
           } else if (prev) {
@@ -4615,6 +4765,9 @@ export function subscribeToUserRecentDirectChats(
       unsubFirestore = onSnapshot(
         query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
         (snap) => {
+          if (snap.metadata?.fromCache && snap.empty && privateFsMap.size > 0) {
+            return;
+          }
           privateFsMap.clear();
           snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
             const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
@@ -4663,6 +4816,7 @@ export function subscribeToUserRecentDirectChats(
       peerName: isPeer ? msg.senderName : (msg as any).recipientName || 'عضو شات مصر',
       peerAvatar: isPeer ? msg.senderAvatar : (msg as any).recipientAvatar || '',
       lastMessage: msg.content || 'رسالة خاصة',
+      lastMessageId: msg.id,
       lastSenderId: msg.senderId,
       lastTimestamp: msg.timestamp || Date.now(),
       unreadCount: isPeer ? 1 : 0
@@ -5713,7 +5867,7 @@ export function subscribeToRemoteAppVersion(
           });
         }
       },
-      () => {}
+      (err) => handleFirestoreError(err, OperationType.GET, 'config/app_version')
     );
   } catch {}
   return () => {
@@ -6437,7 +6591,9 @@ export function subscribeToBackups(onUpdate: (list: BackupSnapshot[]) => void): 
           });
           emit();
         },
-        () => {}
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'backups');
+        }
       );
     } catch {}
   }
@@ -8629,7 +8785,7 @@ export function subscribeToRealtimeFirestoreHealth(
       });
     },
     (err) => {
-      console.warn('Firestore realtime health listener error:', err);
+      handleFirestoreError(err, OperationType.GET, 'stats/visitors');
       onHealth({
         ok: false,
         latencyMs: Math.max(1, Date.now() - start),
@@ -8693,7 +8849,7 @@ export function subscribeToLeaderboardUsers(
           emitSorted();
         },
         (err) => {
-          console.warn('Firestore leaderboard users onSnapshot notice:', err);
+          handleFirestoreError(err, OperationType.LIST, 'users/leaderboard');
         }
       );
     } catch (e) {
@@ -9004,7 +9160,9 @@ export function subscribeToAppUpdateNotices(
             deliver(snap.data() as AppUpdateNotice);
           }
         },
-        () => {}
+        (err) => {
+          handleFirestoreError(err, OperationType.GET, 'app_config/version');
+        }
       );
     } catch {}
   }
@@ -10663,7 +10821,7 @@ export function subscribeToLudoAccepts(
         const list: LudoAcceptNotice[] = snap.docs
           .filter((d) => {
             const data = d.data() as any;
-            return !data.inviteStatus || data.inviteStatus === 'accepted';
+            return data.inviteStatus === 'accepted';
           })
           .map((d) => {
             const data = d.data() as any;

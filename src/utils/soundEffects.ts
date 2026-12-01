@@ -57,6 +57,10 @@ class SoundController {
       }
       const instance = pool.els[pool.idx % pool.els.length];
       pool.idx = (pool.idx + 1) % pool.els.length;
+      if (instance.error || instance.readyState < 2) {
+        fallback();
+        return;
+      }
       try {
         instance.currentTime = 0;
       } catch {}
@@ -295,9 +299,9 @@ class SoundController {
     return buffer;
   }
 
-  // Natural wooden backgammon ("الطاولة") dice cup & board tumble sound
+  // Crisp ivory/acrylic dice shake & wooden board settle sound
   playDiceRoll() {
-    this.playAudioAsset('/sounds/dice-roll.wav', 0.85, () => this.playDiceRollSynth());
+    this.playDiceRollSynth();
   }
 
   private playDiceRollSynth() {
@@ -306,13 +310,14 @@ class SoundController {
       const now = ctx.currentTime;
       const noiseBuf = this.getNoiseBuffer(ctx);
       const clacks = [
-        { t: 0.0, nFreq: 1620, woodFreq: 195, vol: 0.16 },
-        { t: 0.055, nFreq: 1980, woodFreq: 235, vol: 0.14 },
-        { t: 0.115, nFreq: 1420, woodFreq: 175, vol: 0.18 },
-        { t: 0.18, nFreq: 1580, woodFreq: 190, vol: 0.15 },
-        { t: 0.245, nFreq: 1280, woodFreq: 162, vol: 0.12 },
-        { t: 0.31, nFreq: 1120, woodFreq: 148, vol: 0.09 },
-        { t: 0.38, nFreq: 920, woodFreq: 132, vol: 0.07 },
+        { t: 0.0, nFreq: 2650, bodyFreq: 310, vol: 0.19, dur: 0.024 },
+        { t: 0.042, nFreq: 3250, bodyFreq: 380, vol: 0.16, dur: 0.022 },
+        { t: 0.088, nFreq: 2400, bodyFreq: 285, vol: 0.21, dur: 0.026 },
+        { t: 0.138, nFreq: 2980, bodyFreq: 340, vol: 0.17, dur: 0.023 },
+        { t: 0.192, nFreq: 2150, bodyFreq: 250, vol: 0.14, dur: 0.026 },
+        { t: 0.252, nFreq: 2720, bodyFreq: 305, vol: 0.11, dur: 0.022 },
+        { t: 0.325, nFreq: 1850, bodyFreq: 215, vol: 0.13, dur: 0.032 },
+        { t: 0.375, nFreq: 2280, bodyFreq: 265, vol: 0.08, dur: 0.025 },
       ];
       clacks.forEach((hit) => {
         const start = now + hit.t;
@@ -321,29 +326,29 @@ class SoundController {
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(hit.nFreq, start);
-        filter.Q.setValueAtTime(2.6, start);
+        filter.Q.setValueAtTime(3.2, start);
         const nGain = ctx.createGain();
         nGain.gain.setValueAtTime(0.001, start);
-        nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.004);
-        nGain.gain.exponentialRampToValueAtTime(0.001, start + 0.028);
+        nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.0025);
+        nGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur);
         src.connect(filter);
         filter.connect(nGain);
         nGain.connect(ctx.destination);
         src.start(start);
-        src.stop(start + 0.032);
+        src.stop(start + hit.dur + 0.006);
 
         const osc = ctx.createOscillator();
         const oGain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(hit.woodFreq, start);
-        osc.frequency.exponentialRampToValueAtTime(hit.woodFreq * 0.58, start + 0.032);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(hit.bodyFreq, start);
+        osc.frequency.exponentialRampToValueAtTime(hit.bodyFreq * 0.52, start + hit.dur);
         oGain.gain.setValueAtTime(0.001, start);
-        oGain.gain.linearRampToValueAtTime(hit.vol * 0.72, start + 0.003);
-        oGain.gain.exponentialRampToValueAtTime(0.001, start + 0.036);
+        oGain.gain.linearRampToValueAtTime(hit.vol * 0.65, start + 0.002);
+        oGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur + 0.004);
         osc.connect(oGain);
         oGain.connect(ctx.destination);
         osc.start(start);
-        osc.stop(start + 0.04);
+        osc.stop(start + hit.dur + 0.008);
       });
     } catch {}
   }

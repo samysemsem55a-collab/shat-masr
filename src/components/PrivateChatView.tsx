@@ -47,6 +47,7 @@ import {
   subscribeToFriendsList,
   subscribeToUserRecentDirectChats,
   markDirectMessagesAsRead,
+  resetDirectChatUnreadInDB,
   uploadPrivateChatMedia,
   setPrivateTyping,
   subscribeToPrivateTyping,
@@ -453,6 +454,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const activeUnreadCount = activeContact?.id ? (unreadBySender[activeContact.id] || 0) : 0;
   useEffect(() => {
     if (!activeContact?.id || !currentUser?.id) return;
+    resetDirectChatUnreadInDB(currentUser.id, activeContact.id).catch(() => {});
     if (activeUnreadCount > 0) {
       onMarkSenderReadRef.current?.(activeContact.id);
     }

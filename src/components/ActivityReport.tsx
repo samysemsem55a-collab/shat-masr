@@ -29,9 +29,10 @@ import { getDefaultAvatarForGender } from '../data/seedData';
 
 interface ActivityReportProps {
   allUsers?: User[];
+  registeredUsersCount?: number;
 }
 
-export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [] }) => {
+export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], registeredUsersCount }) => {
   const [timeRange, setTimeRange] = useState<'week' | 'month'>('week');
 
   // Weekly activity data for the last 7 days
@@ -65,7 +66,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [] })
   const totalWeeklyMessages = weeklyData.reduce((acc, curr) => acc + curr.messages, 0);
   const totalVoiceHours = Math.round(weeklyData.reduce((acc, curr) => acc + curr.voiceMinutes, 0) / 60);
   const totalNewUsers = weeklyData.reduce((acc, curr) => acc + curr.newUsers, 0);
-  const totalUsersCount = Math.max(allUsers.length, 120);
+  const totalUsersCount = Math.max(registeredUsersCount || 0, allUsers.length, 1);
 
   return (
     <div className="space-y-4 text-right text-slate-900" dir="rtl">

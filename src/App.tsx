@@ -1613,19 +1613,19 @@ export default function App() {
 
         // Persist incoming DM locally so visitors/members see it immediately when opening PrivateChatView
         try {
-          const convId = getConvId(currentUser.id, rawMsg.senderId);
+          const convId = getConvId(me.id, rawMsg.senderId);
           const localKey = `direct_messages_${convId}`;
           const saved = localStorage.getItem(localKey);
           const list: any[] = saved ? JSON.parse(saved) : [];
           if (!list.some((m) => m.id === rawMsg.id)) {
             list.push({
               ...rawMsg,
-              recipientId: currentUser.id,
+              recipientId: me.id,
               status: rawMsg.status || 'delivered'
             });
-            localStorage.setItem(localKey, JSON.stringify(list));
+            localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
           }
-          const recentKey = `recent_direct_chats_${currentUser.id}`;
+          const recentKey = `recent_direct_chats_${me.id}`;
           const savedRecent = localStorage.getItem(recentKey);
           const recents: any[] = savedRecent ? JSON.parse(savedRecent) : [];
           const nextRecent = [
@@ -1641,7 +1641,7 @@ export default function App() {
             },
             ...recents.filter((c) => c.chatId !== convId && c.peerId !== rawMsg.senderId)
           ];
-          localStorage.setItem(recentKey, JSON.stringify(nextRecent));
+          localStorage.setItem(recentKey, JSON.stringify(nextRecent.slice(0, 60)));
         } catch {}
 
         // Check user notification preferences for DMs & Gifts
@@ -3150,26 +3150,56 @@ export default function App() {
     setIsWelcomeAuthOpen(false);
   };
 
-  // Hardware Back Button & Mobile History Handling (Requirement 6)
+  const popStateSnapshotRef = useRef({
+    exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
+    isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+    isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
+    isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
+    isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
+  });
+
+  useEffect(() => {
+    popStateSnapshotRef.current = {
+      exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
+      isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+      isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
+      isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
+      isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
+    };
+  }, [
+    exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
+    isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+    isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
+    isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
+    isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
+  ]);
+
+  // Hardware Back Button & Mobile History Handling (Stable single mount listener — zero stack bloat)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    window.history.pushState({ app: 'arab_egypt_chat' }, '');
+    try {
+      window.history.pushState({ app: 'arab_egypt_chat' }, '');
+    } catch {}
 
     const handlePopState = () => {
-      window.history.pushState({ app: 'arab_egypt_chat' }, '');
+      try {
+        window.history.pushState({ app: 'arab_egypt_chat' }, '');
+      } catch {}
+
+      const snap = popStateSnapshotRef.current;
 
       // 1. Close open modals first
-      if (exitConfirmKind) { setExitConfirmKind(null); return; }
-      if (isAdminOpen) { setIsAdminOpen(false); return; }
-      if (isWalletOpen) { setIsWalletOpen(false); return; }
-      if (isVipOpen) { setIsVipOpen(false); return; }
-      if (isGiftModalOpen) { setIsGiftModalOpen(false); return; }
-      if (isCreateRoomOpen) { setIsCreateRoomOpen(false); return; }
-      if (isNotificationsOpen) { closeNotifications(); return; }
-      if (isOnlineUsersOpen) { setIsOnlineUsersOpen(false); return; }
-      if (isPrivateChatDrawerOpen) {
-        if (isInsidePrivateChat) {
+      if (snap.exitConfirmKind) { setExitConfirmKind(null); return; }
+      if (snap.isAdminOpen) { setIsAdminOpen(false); return; }
+      if (snap.isWalletOpen) { setIsWalletOpen(false); return; }
+      if (snap.isVipOpen) { setIsVipOpen(false); return; }
+      if (snap.isGiftModalOpen) { setIsGiftModalOpen(false); return; }
+      if (snap.isCreateRoomOpen) { setIsCreateRoomOpen(false); return; }
+      if (snap.isNotificationsOpen) { closeNotifications(); return; }
+      if (snap.isOnlineUsersOpen) { setIsOnlineUsersOpen(false); return; }
+      if (snap.isPrivateChatDrawerOpen) {
+        if (snap.isInsidePrivateChat) {
           setIsInsidePrivateChat(false);
           setTargetChatUser(null);
         } else {
@@ -3177,37 +3207,37 @@ export default function App() {
         }
         return;
       }
-      if (isRadioModalOpen) { setIsRadioModalOpen(false); return; }
-      if (isLeaderboardOpen) { setIsLeaderboardOpen(false); return; }
-      if (selectedProfileUser) { setSelectedProfileUser(null); return; }
-      if (isPhoneAuthOpen) { setIsPhoneAuthOpen(false); return; }
-      if (isPrivatePromptOpen) { setIsPrivatePromptOpen(false); return; }
-      if (isDailyMissionsOpen) { setIsDailyMissionsOpen(false); return; }
-      if (isFriendRequestsOpen) { setIsFriendRequestsOpen(false); return; }
-      if (isSettingsOpen) { setIsSettingsOpen(false); return; }
-      if (isWallpapersModalOpen) { setIsWallpapersModalOpen(false); return; }
+      if (snap.isRadioModalOpen) { setIsRadioModalOpen(false); return; }
+      if (snap.isLeaderboardOpen) { setIsLeaderboardOpen(false); return; }
+      if (snap.selectedProfileUser) { setSelectedProfileUser(null); return; }
+      if (snap.isPhoneAuthOpen) { setIsPhoneAuthOpen(false); return; }
+      if (snap.isPrivatePromptOpen) { setIsPrivatePromptOpen(false); return; }
+      if (snap.isDailyMissionsOpen) { setIsDailyMissionsOpen(false); return; }
+      if (snap.isFriendRequestsOpen) { setIsFriendRequestsOpen(false); return; }
+      if (snap.isSettingsOpen) { setIsSettingsOpen(false); return; }
+      if (snap.isWallpapersModalOpen) { setIsWallpapersModalOpen(false); return; }
 
       // Exit active 1-on-1 private chat directly without exit confirmation
-      if (isInsidePrivateChat) {
+      if (snap.isInsidePrivateChat) {
         setIsInsidePrivateChat(false);
         setTargetChatUser(null);
         return;
       }
 
       // Exit active public room directly without exit confirmation
-      if (activeRoom) {
-        handleLeaveRoom(activeRoom);
+      if (snap.activeRoom) {
+        handleLeaveRoom(snap.activeRoom);
         return;
       }
 
       // Confirm before leaving full-window Ludo
-      if (isLudoFullWindowOpen) {
+      if (snap.isLudoFullWindowOpen) {
         setExitConfirmKind('ludo');
         return;
       }
 
       // Return to 'home' tab
-      if (currentTab !== 'home') {
+      if (snap.currentTab !== 'home') {
         setCurrentTab('home');
         return;
       }
@@ -3218,13 +3248,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [
-    exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
-    isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
-    isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
-    isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
-    isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab
-  ]);
+  }, []);
 
   // Friend Request Accept / Decline (Optimistic UI with safe rollback)
   const handleAcceptFriendRequest = async (req: FriendRequest) => {
@@ -3236,9 +3260,6 @@ export default function App() {
     const prevBanner = friendReqBanner;
     setPendingFriendRequests(prev => prev.filter(r => r.id !== req.id));
     setFriendReqBanner(curr => (curr?.id === req.id ? null : curr));
-    toast.success(`تم قبول طلب صداقة ${senderName} بنجاح! 🤝`, {
-      description: 'تمت إضافته فوراً إلى قائمة أصدقائك'
-    });
     try {
       await acceptFriendRequestInDB(
         currentUser.id,
@@ -3250,6 +3271,9 @@ export default function App() {
         currentUser,
         req.id
       );
+      toast.success(`تم قبول طلب صداقة ${senderName} بنجاح! 🤝`, {
+        description: 'تمت إضافته فوراً إلى قائمة أصدقائك'
+      });
     } catch {
       setPendingFriendRequests(prevPending);
       setFriendReqBanner(prevBanner);
@@ -3258,13 +3282,14 @@ export default function App() {
   };
 
   const handleDeclineFriendRequest = async (reqId: string, senderId?: string) => {
+    if (!reqId && !senderId) return;
     const prevPending = pendingFriendRequests;
     const prevBanner = friendReqBanner;
     setPendingFriendRequests(prev => prev.filter(r => r.id !== reqId));
     setFriendReqBanner(curr => (curr?.id === reqId ? null : curr));
-    toast.info('تم رفض طلب الصداقة');
     try {
       await declineFriendRequestInDB(currentUser.id, reqId, senderId);
+      toast.info('تم رفض طلب الصداقة');
     } catch {
       setPendingFriendRequests(prevPending);
       setFriendReqBanner(prevBanner);
@@ -4057,6 +4082,11 @@ export default function App() {
                           });
                         return;
                       }
+                      if (req.type === 'online_lobby') {
+                        toast.info('اختر صديقاً من القائمة لإرسال الدعوة — ستفتح اللعبة فور قبوله 🎲');
+                        document.getElementById('games-ludo-online-invite-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        return;
+                      }
                       setPendingLudoStartRequest(req);
                       closeAllModals();
                       setActiveRoom(null);
@@ -4336,6 +4366,9 @@ export default function App() {
           initialTab={adminInitialTab}
           pendingPaymentsCountExternal={ownerPendingSummary.pendingPaymentsCount}
           pendingReportsCountExternal={ownerPendingSummary.pendingReportsCount}
+          registeredUsersCount={authoritativeRegisteredCount}
+          cumulativeVisitorsCount={cumulativeVisitorsCount}
+          onlineUsersCount={Math.max(1, trulyOnlineUsers.length)}
           onUserModified={(updated) => {
             realtimeSocket.sendAdminAction(updated.id, updated);
             if (updated.id === currentUser.id) {
@@ -4361,8 +4394,13 @@ export default function App() {
       {exitConfirmKind && (
         <div
           dir="rtl"
-          onClick={() => setExitConfirmKind(null)}
-          className="fixed inset-0 z-[360] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExitConfirmKind(null);
+          }}
+          className="fixed inset-0 z-[400] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -4379,28 +4417,33 @@ export default function App() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   const kind = exitConfirmKind;
                   setExitConfirmKind(null);
                   if (kind === 'ludo') {
                     setIsLudoFullWindowOpen(false);
+                    setAcceptedLudoMatchRef(null);
+                    setPendingLudoStartRequest(null);
                   } else if (kind === 'app') {
+                    closeAllModals();
+                    setActiveRoom(null);
+                    setIsLudoFullWindowOpen(false);
+                    setCurrentTab('home');
                     toast.info('نراك قريباً في شات مصر 👋');
-                    try {
-                      if (window.history.length > 2) {
-                        window.history.go(-2);
-                      }
-                    } catch {}
                   }
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition cursor-pointer active:scale-95"
               >
                 نعم، خروج
               </button>
               <button
                 type="button"
-                onClick={() => setExitConfirmKind(null)}
-                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExitConfirmKind(null);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer active:scale-95"
               >
                 إلغاء والبقاء
               </button>

@@ -28,6 +28,7 @@ import {
   submitUserReport,
   recordProfileVisit,
   subscribeToFriendsList,
+  subscribeToOutgoingFriendRequests,
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -97,6 +98,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setFriendsList(loaded || []);
     });
 
+    const unsubMyFriends =
+      currentUser?.id && targetUid !== currentUser.id
+        ? subscribeToFriendsList(currentUser.id, (myLoaded) => {
+            const found = Array.isArray(myLoaded)
+              ? myLoaded.some((f) => f?.friendId === targetUid || f?.id === targetUid)
+              : false;
+            setIsAlreadyFriend(found);
+          })
+        : () => {};
+
+    const unsubOutgoing =
+      currentUser?.id && targetUid !== currentUser.id
+        ? subscribeToOutgoingFriendRequests(currentUser.id, (pendingTargetIds) => {
+            if (pendingTargetIds.has(targetUid)) {
+              setFriendRequestSent(true);
+            }
+          })
+        : () => {};
+
     try {
       const friendsRaw = localStorage.getItem(`user_friends_${currentUser.id}`);
       if (friendsRaw) {
@@ -118,6 +138,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
     return () => {
       unsubFriends();
+      unsubMyFriends();
+      unsubOutgoing();
       if (musicAudioRef.current) {
         musicAudioRef.current.pause();
         musicAudioRef.current = null;

@@ -1150,17 +1150,20 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Live Members Counter (299+ baseline preserved; visitors readout removed) */}
+        {/* Live Members & Unified Visitors Counter */}
         <div className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-br from-amber-100 via-rose-100 to-orange-100 border border-amber-300/90 text-amber-950 shadow-xs flex items-center justify-between gap-1.5">
           <div className="text-right min-w-0">
             <div className="flex items-center gap-1 text-[9.5px] sm:text-[10px] font-black text-rose-800">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
-              <span className="truncate">الأعضاء</span>
+              <span className="truncate">الأعضاء والزوار</span>
             </div>
-            <div className="flex items-baseline gap-1 leading-tight mt-0.5">
+            <div className="flex items-baseline gap-1.5 leading-tight mt-0.5 flex-wrap">
               <span className="text-xs sm:text-sm font-black text-amber-950 tabular-nums">
                 {Math.max(registeredUsersCount || 0, totalActiveUsersCount || 0, 1).toLocaleString()}
                 <span className="text-[9px] sm:text-[9.5px] font-bold text-rose-800 mr-0.5">عضو</span>
+              </span>
+              <span className="text-[9.5px] font-bold text-amber-900/90 tabular-nums">
+                • {Math.max(cumulativeVisitorsCount || 0, registeredUsersCount || 0, 1).toLocaleString()} زائر
               </span>
             </div>
           </div>
