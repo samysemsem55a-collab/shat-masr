@@ -1,4 +1,5 @@
 import { User } from '../types/chat';
+import { getServerNowMs } from './presenceStatus';
 
 export const DEFAULT_VIP_DURATION_DAYS = 30;
 
@@ -87,10 +88,34 @@ export function formatArabicTime(val: any, fallback = '--:--'): string {
   }
 }
 
+export function formatCompactArabicDateTime(val: any, fallback = '--:--'): string {
+  const ms = safeParseTimestamp(val);
+  if (!ms) return fallback;
+  try {
+    const d = new Date(ms);
+    const now = new Date(getServerNowMs());
+    const isSameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (isSameDay) {
+      return formatArabicTime(ms, fallback);
+    }
+    return d.toLocaleString('ar-EG', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return fallback;
+  }
+}
+
 export function formatRelativeArabicTime(val: any): string {
   const ms = safeParseTimestamp(val);
   if (!ms) return 'الآن';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  const diffSec = Math.max(0, Math.floor((getServerNowMs() - ms) / 1000));
   if (diffSec < 60) return 'الآن';
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `منذ ${mins} د`;
@@ -114,7 +139,7 @@ export interface VipDurationInfo {
   remainingLabel: string;
 }
 
-export function getVipDurationInfo(user?: Partial<User> | null, nowMs: number = Date.now()): VipDurationInfo {
+export function getVipDurationInfo(user?: Partial<User> | null, nowMs: number = getServerNowMs()): VipDurationInfo {
   const role = user?.role;
   const isPermanent = role === 'owner' || role === 'super_admin' || role === 'admin';
   const isVipTier =

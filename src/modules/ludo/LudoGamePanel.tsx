@@ -121,25 +121,25 @@ const LudoTeardropPin: React.FC<{
         </radialGradient>
         {showAvatar && (
           <clipPath id={avatarClipId}>
-            <circle cx="20" cy="16.2" r="7.2" />
+            <circle cx="20" cy="15.8" r="10.6" />
           </clipPath>
         )}
       </defs>
       {highlighted && (
         <circle
           cx="20"
-          cy="18"
-          r="18"
+          cy="17.5"
+          r="19"
           fill="none"
           stroke="#fde047"
           strokeWidth="2.4"
           className="animate-ping"
-          style={{ transformOrigin: '20px 18px' }}
+          style={{ transformOrigin: '20px 17.5px' }}
         />
       )}
-      <ellipse cx="20" cy="40.2" rx="10.8" ry="2.8" fill="rgba(0,0,0,0.48)" />
+      <ellipse cx="20" cy="40.6" rx="11.4" ry="2.9" fill="rgba(0,0,0,0.48)" />
       <path
-        d="M20 2.6 C10.8 2.6 5.4 9.1 5.4 16.8 C5.4 26.6 17.4 36.8 19.3 39.2 C19.7 39.6 20.3 39.6 20.7 39.2 C22.6 36.8 34.6 26.6 34.6 16.8 C34.6 9.1 29.2 2.6 20 2.6 Z"
+        d="M20 1.4 C8.8 1.4 2.6 8.6 2.6 17.2 C2.6 27.2 17.0 37.8 19.2 40.2 C19.6 40.6 20.4 40.6 20.8 40.2 C23.0 37.8 37.4 27.2 37.4 17.2 C37.4 8.6 31.2 1.4 20 1.4 Z"
         fill={`url(#${shellGradId})`}
         stroke={highlighted ? '#fef08a' : '#0f172a'}
         strokeWidth={highlighted ? '2.1' : '1.35'}
@@ -147,46 +147,56 @@ const LudoTeardropPin: React.FC<{
       />
       <circle
         cx="20"
-        cy="16.2"
-        r="9.3"
+        cy="15.8"
+        r="12.6"
         fill={`url(#${coreGradId})`}
-        stroke="rgba(15,23,42,0.25)"
+        stroke="rgba(15,23,42,0.28)"
         strokeWidth="0.9"
       />
-      <circle
-        cx="20"
-        cy="16.2"
-        r="4.8"
-        fill={`url(#${shellGradId})`}
-      />
+      {!showAvatar && (
+        <circle
+          cx="20"
+          cy="15.8"
+          r="5.0"
+          fill={`url(#${shellGradId})`}
+        />
+      )}
       {showAvatar && (
         <>
           <image
             href={avatar}
-            x="12.8"
-            y="9.0"
-            width="14.4"
-            height="14.4"
+            x="9.4"
+            y="5.2"
+            width="21.2"
+            height="21.2"
             clipPath={`url(#${avatarClipId})`}
             preserveAspectRatio="xMidYMid slice"
           />
           <circle
             cx="20"
-            cy="16.2"
-            r="7.2"
+            cy="15.8"
+            r="10.6"
+            fill="none"
+            stroke="#ffffff"
+            strokeWidth="1.2"
+          />
+          <circle
+            cx="20"
+            cy="15.8"
+            r="11.4"
             fill="none"
             stroke={meta.pinInnerDark}
-            strokeWidth="1.05"
+            strokeWidth="0.9"
           />
         </>
       )}
       <ellipse
-        cx="16.2"
-        cy="10.4"
+        cx="14.5"
+        cy="8.6"
         rx="2.3"
-        ry="1.15"
-        transform="rotate(-26 16.2 10.4)"
-        fill="rgba(255,255,255,0.72)"
+        ry="1.05"
+        transform="rotate(-28 14.5 8.6)"
+        fill="rgba(255,255,255,0.68)"
       />
     </svg>
   );
@@ -489,15 +499,33 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
         className="absolute pointer-events-none border-[0.8px] border-slate-800/75 overflow-hidden bg-slate-900"
       >
         <svg viewBox="0 0 100 100" className="w-full h-full block" aria-hidden="true">
+          <defs>
+            <linearGradient id="ludoCenterRed" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#dc2626" />
+              <stop offset="100%" stopColor="#f87171" />
+            </linearGradient>
+            <linearGradient id="ludoCenterGreen" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#15803d" />
+              <stop offset="100%" stopColor="#4ade80" />
+            </linearGradient>
+            <linearGradient id="ludoCenterYellow" x1="1" y1="0" x2="0" y2="0">
+              <stop offset="0%" stopColor="#ca8a04" />
+              <stop offset="100%" stopColor="#facc15" />
+            </linearGradient>
+            <linearGradient id="ludoCenterBlue" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#0369a1" />
+              <stop offset="100%" stopColor="#38bdf8" />
+            </linearGradient>
+          </defs>
           <g transform={`rotate(${rotSteps * 90} 50 50)`}>
-            <rect x="3" y="22" width="38" height="56" rx="10" fill="#e51a2e" stroke="#0f172a" strokeWidth="1.2" />
-            <rect x="22" y="3" width="56" height="38" rx="10" fill="#16a34a" stroke="#0f172a" strokeWidth="1.2" />
-            <rect x="59" y="22" width="38" height="56" rx="10" fill="#eab308" stroke="#0f172a" strokeWidth="1.2" />
-            <rect x="22" y="59" width="56" height="38" rx="10" fill="#0284c7" stroke="#0f172a" strokeWidth="1.2" />
+            <polygon points="0,0 50,50 0,100" fill="url(#ludoCenterRed)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
+            <polygon points="0,0 100,0 50,50" fill="url(#ludoCenterGreen)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
+            <polygon points="100,0 100,100 50,50" fill="url(#ludoCenterYellow)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
+            <polygon points="0,100 100,100 50,50" fill="url(#ludoCenterBlue)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
           </g>
-          <circle cx="50" cy="50" r="22" fill="#0f172a" stroke="#fbbf24" strokeWidth="2.2" />
-          <circle cx="50" cy="50" r="17" fill="#fbbf24" stroke="#78350f" strokeWidth="1" />
-          <circle cx="50" cy="50" r="13.5" fill="#fef3c7" stroke="#78350f" strokeWidth="0.9" />
+          <circle cx="50" cy="50" r="20" fill="#0f172a" stroke="#fbbf24" strokeWidth="2.1" />
+          <circle cx="50" cy="50" r="15.5" fill="#fbbf24" stroke="#78350f" strokeWidth="1" />
+          <circle cx="50" cy="50" r="12.2" fill="#fef3c7" stroke="#78350f" strokeWidth="0.9" />
           <path
             d="M42.8 54 L44.3 46 L47.7 49.3 L50 43.8 L52.3 49.3 L55.7 46 L57.2 54 Z"
             fill="#d97706"
@@ -2412,8 +2440,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
           {positionedTokens.map((token) => {
             const meta = COLOR_META[token.color];
-            const widthPct = token.stackCount > 1 ? 7.8 : 9.4;
-            const heightPct = token.stackCount > 1 ? 8.8 : 10.6;
+            const widthPct = token.stackCount > 1 ? 8.8 : 10.8;
+            const heightPct = token.stackCount > 1 ? 10.0 : 12.2;
             return (
               <button
                 key={token.key}

@@ -1277,7 +1277,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                   <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                 </h4>
                 <p className="text-[11px] text-slate-600">
-                  مراجعة التحويلات المحولة إلى samyelsayed9@instapay أو محفظة 01098750740 واعتماد الكوينز والرتب يدوياً
+                  مراجعة التحويلات المسجلة عبر InstaPay أو المحفظة الإلكترونية الرسمية واعتماد الكوينز والرتب يدوياً
                 </p>
               </div>
 

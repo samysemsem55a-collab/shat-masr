@@ -54,7 +54,7 @@ import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { sounds } from '../utils/soundEffects';
 import { realtimeSocket, AllRoomsTypingMap } from '../services/realtimeSocket';
-import { formatRelativeArabicTime } from '../utils/dateFormat';
+import { formatRelativeArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
 import { toast } from '../utils/appToast';
 
 interface RoomsViewProps {
@@ -1115,7 +1115,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         recipientName: friend.name,
         recipientAvatar: friend.avatar,
         type: 'private',
-        content: `📌 مشاركة منشور من "${post.authorName}":\n${snippet}${post.text.length > 120 ? '...' : ''}`,
+        content: `📌 مشاركة منشور من "${post.authorName || 'عضو'}":\n${snippet}${(post.text || '').length > 120 ? '...' : ''}`,
         timestamp: Date.now(),
         status: 'sent',
       });
@@ -1929,6 +1929,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                           </div>
                           <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 flex-wrap">
                             <span>{formatRelativeArabicTime(post.createdAt)}</span>
+                            <span>•</span>
+                            <span className="tabular-nums">{formatCompactArabicDateTime(post.createdAt)}</span>
                             <span>•</span>
                             {(() => {
                               const viewersCountVal = Math.max(

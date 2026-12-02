@@ -7,6 +7,7 @@
   --app-border: #e2e8f0;
   --app-text: #0f172a;
   --app-muted: #64748b;
+  --app-motion-ms: 158ms;
 }
 
 html.dark {

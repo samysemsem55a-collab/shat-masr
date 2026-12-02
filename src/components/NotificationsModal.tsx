@@ -8,7 +8,7 @@ import {
 
 import { RealtimeUserNotification } from '../services/firebase';
 import { getNotificationBgPresetById } from '../data/wallpapers';
-import { formatRelativeArabicTime } from '../utils/dateFormat';
+import { formatCompactArabicDateTime, formatRelativeArabicTime } from '../utils/dateFormat';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -89,19 +89,17 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   notificationBgPresetId,
   onNotificationClick,
 }) => {
-  const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'friend_request', 'app_update', 'info']);
+  const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'story_view', 'story_follow']);
   const highlightedSet = new Set(highlightedUnreadIds);
   const activePreset = getNotificationBgPresetById(notificationBgPresetId);
 
   const notifications = realtimeNotifications
-    .filter((n) => allowedKinds.has(n.kind))
+    .filter((n) => n && allowedKinds.has(n.kind))
     .map((n) => {
       const meta = getCategoryMeta(n.kind);
       const actor = n.actorName?.trim();
       const computedTitle =
-        n.kind === 'info' && actor
-          ? actor
-          : actor && n.kind !== 'app_update'
+        actor && n.kind !== 'app_update'
           ? `${meta.title} • ${actor}`
           : meta.title;
       return {
@@ -114,7 +112,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         iconBgClass: meta.iconBgClass,
         title: computedTitle,
         desc: n.message,
-        time: formatRelativeArabicTime(n.createdAt),
+        time: `${formatRelativeArabicTime(n.createdAt)} • ${formatCompactArabicDateTime(n.createdAt, '')}`,
         isNew: !n.isRead || highlightedSet.has(n.id),
         isDbUnread: !n.isRead,
       };
@@ -151,7 +149,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-200 dark:border-indigo-800 shrink-0">
               <Bell className="w-4 h-4" />
             </div>
-            <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">مركز الإشعارات الفورية</h3>
+            <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">إشعارات المنتدى والقصص</h3>
             {badgeCount > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums shrink-0">
                 {badgeCount > 99 ? '99+' : badgeCount}
@@ -187,7 +185,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         <div className="p-3 space-y-2 overflow-y-auto bg-slate-50/70 dark:bg-slate-950/70">
           {notifications.length === 0 ? (
             <div className="py-10 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
-              لا توجد إشعارات جديدة للقصص أو المنتدى أو التحديثات حالياً.
+              لا توجد إشعارات جديدة للمنتدى أو القصص حالياً.
             </div>
           ) : (
             notifications.map((n) => (

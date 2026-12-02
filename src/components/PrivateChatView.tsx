@@ -38,7 +38,7 @@ import confetti from 'canvas-confetti';
 import { User, Message, Friend, GiftItem, UnreadSenderSummary } from '../types/chat';
 import { LUXURY_GIFTS } from '../data/seedData';
 import { sounds } from '../utils/soundEffects';
-import { formatArabicTime } from '../utils/dateFormat';
+import { formatCompactArabicDateTime } from '../utils/dateFormat';
 import { 
   subscribeToDirectMessages, 
   getConversationId,
@@ -1315,7 +1315,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         role: 'عضو',
                         status: peerOnline ? 'online' : 'offline',
                         lastMessage: sender.lastMessage,
-                        lastMessageTime: formatArabicTime(sender.lastTimestamp, 'الآن'),
+                        lastMessageTime: formatCompactArabicDateTime(sender.lastTimestamp, 'الآن'),
                         unreadCount: 0
                       });
                     }}
@@ -1435,7 +1435,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                           role: chat.peerRole || 'عضو',
                           status: peerOnline ? 'online' : 'offline',
                           lastMessage: chat.lastMessage || '',
-                          lastMessageTime: chat.lastTimestamp ? formatArabicTime(chat.lastTimestamp, 'مؤخراً') : 'مؤخراً',
+                          lastMessageTime: chat.lastTimestamp ? formatCompactArabicDateTime(chat.lastTimestamp, 'مؤخراً') : 'مؤخراً',
                           unreadCount: 0
                         });
                       }}
@@ -1487,7 +1487,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
                       <div className="text-left text-xs space-y-1 flex flex-col items-end shrink-0">
                         <span className="text-[10px] text-slate-500 block">
-                          {chat.lastTimestamp ? formatArabicTime(chat.lastTimestamp, '') : ''}
+                          {chat.lastTimestamp ? formatCompactArabicDateTime(chat.lastTimestamp, '') : ''}
                         </span>
                         <div className="flex items-center gap-1.5">
                           {unreadCount > 0 && (
@@ -1971,7 +1971,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                               </button>
 
                               <span className="text-[9.5px] text-white/80 font-bold tabular-nums shrink-0">
-                                {formatArabicTime(msg.timestamp)}
+                                {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
                               </span>
                             </div>
                           </div>
@@ -2212,7 +2212,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     <div className={`flex items-center justify-end gap-1 text-[10px] ${
                       isMe && msg.type !== 'sticker' ? 'text-white/85' : 'text-slate-500'
                     }`}>
-                      <span>{formatArabicTime(msg.timestamp)}</span>
+                      <span>{formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}</span>
                       {isMe && (
                         <MessageStatusIcon
                           status={msg.status}

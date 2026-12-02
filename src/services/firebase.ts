@@ -145,8 +145,9 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   }
 }
 
-export const PUBLIC_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const DM_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?: number }, defaultTtlMs: number): boolean {
   const now = getServerNowMs();
@@ -465,7 +466,8 @@ export function subscribeToRoomPresence(
         doc(db, 'rooms', roomId, 'presence', user.id),
         {
           ...selfPresenceDoc,
-          lastSeen: nowTs,
+          lastSeenMs: nowTs,
+          lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -474,7 +476,8 @@ export function subscribeToRoomPresence(
         doc(db, 'presence', user.id),
         {
           ...selfPresenceDoc,
-          lastSeen: nowTs,
+          lastSeenMs: nowTs,
+          lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -498,11 +501,11 @@ export function subscribeToRoomPresence(
           const nowTs = getServerNowMs();
           fsRoomUsersMap.clear();
           snap.docs.forEach((d) => {
-            const u = d.data() as any;
+            const u = d.data({ serverTimestamps: 'estimate' }) as any;
             if (!u || typeof u !== 'object') return;
             const resolvedId = String(u.userId || u.id || d.id);
             if (u.isOnline !== true || u.status === 'offline') return;
-            const seen = resolveTimestampMs(u.lastSeen ?? u.lastSeenMs ?? u.updatedAt) || 0;
+            const seen = resolveTimestampMs(u.lastSeenMs ?? u.lastSeen ?? u.updatedAt) || 0;
             if (resolvedId === user.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
               fsRoomUsersMap.set(resolvedId, {
                 ...u,
@@ -556,7 +559,7 @@ export function subscribeToRoomPresence(
     const nowTs = getServerNowMs();
     setDoc(
       doc(db, 'rooms', roomId, 'presence', user.id),
-      { lastSeen: nowTs, lastSeenMs: nowTs, isOnline: true, currentRoom: roomId, updatedAt: serverTimestamp() },
+      { lastSeen: serverTimestamp(), lastSeenMs: nowTs, isOnline: true, currentRoom: roomId, updatedAt: serverTimestamp() },
       { merge: true }
     ).catch(() => {});
   }, PRESENCE_HEARTBEAT_MS);
@@ -582,7 +585,7 @@ export function subscribeToRoomPresence(
         deleteDoc(doc(db, 'rooms', roomId, 'presence', user.id)).catch(() => {});
         setDoc(
           doc(db, 'presence', user.id),
-          { currentRoom: null, lastSeen: getServerNowMs(), lastSeenMs: getServerNowMs(), updatedAt: serverTimestamp() },
+          { currentRoom: null, lastSeen: serverTimestamp(), lastSeenMs: getServerNowMs(), updatedAt: serverTimestamp() },
           { merge: true }
         ).catch(() => {});
       }
@@ -631,7 +634,7 @@ export function syncSelfPresenceProfile(user: User): void {
       doc(db, 'presence', user.id),
       {
         ...basePayload,
-        lastSeen: nowTs,
+        lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -774,7 +777,7 @@ export function subscribeToGlobalPresence(
         doc(db, 'presence', selfUser.id),
         {
           ...payload,
-          lastSeen: nowTs,
+          lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -798,11 +801,11 @@ export function subscribeToGlobalPresence(
           const selfUser = getLatestSelf();
           fsUsersMap.clear();
           snap.docs.forEach((d) => {
-            const u = d.data() as any;
+            const u = d.data({ serverTimestamps: 'estimate' }) as any;
             if (!u || typeof u !== 'object') return;
             const resolvedId = String(u.userId || u.id || d.id);
             if (u.isOnline !== true || u.status === 'offline') return;
-            const seen = resolveTimestampMs(u.lastSeen ?? u.lastSeenMs ?? u.updatedAt) || 0;
+            const seen = resolveTimestampMs(u.lastSeenMs ?? u.lastSeen ?? u.updatedAt) || 0;
             if (resolvedId === selfUser?.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
               fsUsersMap.set(resolvedId, {
                 ...u,
@@ -871,6 +874,7 @@ export function subscribeToGlobalPresence(
     }
   }
 
+  let unloadHandler: (() => void) | null = null;
   if (user && user.id) {
     sendPresenceHeartbeat();
     heartbeatTimer = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
@@ -882,9 +886,14 @@ export function subscribeToGlobalPresence(
         sendPresenceHeartbeat();
       }
     };
+    unloadHandler = () => {
+      markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', focusOnlineHandler);
       window.addEventListener('online', focusOnlineHandler);
+      window.addEventListener('pagehide', unloadHandler);
+      window.addEventListener('beforeunload', unloadHandler);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', visibilityHandler);
@@ -900,6 +909,10 @@ export function subscribeToGlobalPresence(
     if (focusOnlineHandler && typeof window !== 'undefined') {
       window.removeEventListener('focus', focusOnlineHandler);
       window.removeEventListener('online', focusOnlineHandler);
+    }
+    if (unloadHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', unloadHandler);
+      window.removeEventListener('beforeunload', unloadHandler);
     }
     if (unsubConnected) unsubConnected();
     if (unsubAll) unsubAll();
@@ -921,7 +934,7 @@ export function subscribeToGlobalPresence(
             isOnline: false,
             status: 'offline',
             currentRoom: null,
-            lastSeen: getServerNowMs(),
+            lastSeen: serverTimestamp(),
             lastSeenMs: getServerNowMs(),
             updatedAt: serverTimestamp()
           },
@@ -1048,16 +1061,18 @@ export function subscribeToRoomMessages(
   const tempIdToRealId = new Map<string, string>();
   const seenFsIds = new Set<string>();
 
+  const cleanedExpiredIds = new Set<string>();
+
   const emitMerged = (meta: { fromFirestore: boolean; fromCache: boolean } = { fromFirestore: false, fromCache: false }) => {
     const combined = new Map<string, Message>();
     localMsgsMap.forEach((m, id) => {
-      if (!m || !id || deletedIds.has(id)) return;
+      if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
       const mappedRealId = m.tempId ? tempIdToRealId.get(m.tempId) : undefined;
       if (mappedRealId && fsMsgsMap.has(mappedRealId)) return;
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
     fsMsgsMap.forEach((m, id) => {
-      if (!m || !id || deletedIds.has(id)) return;
+      if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
       if (m.tempId && combined.has(m.tempId) && m.tempId !== id) {
         combined.delete(m.tempId);
       }
@@ -1077,7 +1092,7 @@ export function subscribeToRoomMessages(
     const saved = localStorage.getItem(localKey);
     const parsed: Message[] = saved ? JSON.parse(saved) : [];
     parsed.forEach((m) => {
-      if (m && m.id) {
+      if (m && m.id && !isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) {
         localMsgsMap.set(m.id, m);
       }
     });
@@ -1099,10 +1114,20 @@ export function subscribeToRoomMessages(
           // Reverse descending server docs so chronological oldest -> newest order
           const orderedDocs = [...snapshot.docs].reverse();
           let oldestServerTs = Infinity;
+          let cleanupCount = 0;
 
           orderedDocs.forEach((docSnap) => {
             const msgItem = mapFirestoreRoomMessage(roomId, docSnap);
             if (deletedIds.has(msgItem.id)) return;
+            if (isMsgExpired(msgItem, PUBLIC_MESSAGE_TTL_MS)) {
+              localMsgsMap.delete(msgItem.id);
+              if (!snapshot.metadata.fromCache && !cleanedExpiredIds.has(msgItem.id) && cleanupCount < 15) {
+                cleanedExpiredIds.add(msgItem.id);
+                cleanupCount++;
+                deleteDoc(doc(db!, 'rooms', roomId, 'messages', msgItem.id)).catch(() => {});
+              }
+              return;
+            }
             nextIds.add(msgItem.id);
             seenFsIds.add(msgItem.id);
             const itemTs = msgItem.createdAt || msgItem.timestamp || 0;
@@ -1115,7 +1140,7 @@ export function subscribeToRoomMessages(
           });
 
           if (!snapshot.metadata.fromCache) {
-            const nowMs = Date.now();
+            const nowMs = getServerNowMs();
             Array.from(seenFsIds).forEach((prevId) => {
               if (!nextIds.has(prevId) && snapshot.docs.length < initialLimit) {
                 seenFsIds.delete(prevId);
@@ -1912,7 +1937,7 @@ export async function executeInstaPayPayment(
     amountEgp: priceEgp,
     coins: coinsToAdd,
     paymentMethod: method,
-    mobileNumber: mobileNumber || 'samyelsayed9@instapay',
+    mobileNumber: mobileNumber || 'official_wallet',
     status: 'SUCCESS',
     createdAt: Date.now()
   };
@@ -2076,7 +2101,9 @@ export function openPayment(
   note: string, 
   customUserId?: string
 ): Promise<{ success: boolean; url: string; orderId?: string }> {
-  const paymentAddress = "samyelsayed9@instapay";
+  const paymentAddress =
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_OFFICIAL_INSTAPAY_HANDLE) ||
+    'official@shatmasr';
   const userId = customUserId || (auth?.currentUser?.uid) || ("USR_" + Math.floor(Math.random() * 100000));
   const paymentUrl = `instapay://pay?pa=${paymentAddress}&am=${amount}&cu=EGP&tn=${encodeURIComponent(note)}`;
 
@@ -2413,6 +2440,18 @@ export async function sendFriendRequest(
   } catch {}
 
   if (db) {
+    try {
+      const [friendSnap, existingReqSnap] = await Promise.all([
+        getDoc(doc(db, 'users', sender.id, 'friends', receiverId)),
+        getDoc(doc(db, 'friendRequests', reqId)),
+      ]);
+      if (friendSnap.exists()) {
+        return true;
+      }
+      if (existingReqSnap.exists() && existingReqSnap.data()?.status === 'pending') {
+        return true;
+      }
+    } catch {}
     try {
       await setDoc(doc(db, 'friendRequests', reqId), {
         id: reqId,
@@ -3030,6 +3069,16 @@ export async function acceptFriendRequestInDB(
       const batch = writeBatch(db);
       batch.set(myFriendRef, myFriendPayload, { merge: true });
       batch.set(peerFriendRef, peerFriendPayload, { merge: true });
+      batch.set(
+        doc(db, 'users', currentUserId),
+        { friends: arrayUnion(friendId), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      batch.set(
+        doc(db, 'users', friendId),
+        { friends: arrayUnion(currentUserId), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
 
       candidateReqIds.forEach((id) => {
         batch.set(
@@ -3101,6 +3150,16 @@ export async function acceptFriendRequestInDB(
       const [myRes, peerRes] = await Promise.allSettled([
         setDoc(myFriendRef, myFriendPayload, { merge: true }),
         setDoc(peerFriendRef, peerFriendPayload, { merge: true }),
+        setDoc(
+          doc(db!, 'users', currentUserId),
+          { friends: arrayUnion(friendId), updatedAt: serverTimestamp() },
+          { merge: true }
+        ),
+        setDoc(
+          doc(db!, 'users', friendId),
+          { friends: arrayUnion(currentUserId), updatedAt: serverTimestamp() },
+          { merge: true }
+        ),
         ...reqPromises
       ]);
 
@@ -4609,7 +4668,7 @@ export async function markDirectMessagesAsRead(
 
   if (db) {
     unreadIds.forEach((id) => {
-      updateDoc(doc(db!, 'privateChats', convId, 'messages', id), { status: 'seen' }).catch(() => {});
+      updateDoc(doc(db!, 'privateChats', convId, 'messages', id), { status: 'seen', read: true }).catch(() => {});
     });
     updateDoc(doc(db, 'privateChats', convId), {
       [`unread_${currentUserId}`]: 0,
@@ -4749,6 +4808,11 @@ export async function sendDirectMessage(
       const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
       batch.set(msgDocRef, {
         ...cleanMsgPayload,
+        senderId: newMsg.senderId,
+        receiverId: userId2,
+        senderName: newMsg.senderName,
+        text: newMsg.content,
+        read: false,
         chatId: convId,
         createdAtMs: now,
         createdAt: serverTimestamp()
@@ -5882,7 +5946,7 @@ export async function updatePresenceCurrentRoom(uid: string, roomId: string | nu
           id: uid,
           currentRoom: roomId || null,
           isOnline: true,
-          lastSeen: nowTs,
+          lastSeen: serverTimestamp(),
           lastSeenMs: nowTs,
           updatedAt: serverTimestamp()
         },
@@ -5929,7 +5993,7 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
           isOnline: false,
           status: 'offline',
           currentRoom: null,
-          lastSeen: nowTs,
+          lastSeen: serverTimestamp(),
           lastSeenMs: nowTs,
           updatedAt: serverTimestamp()
         },
@@ -7262,9 +7326,16 @@ export function subscribeToForumPosts(
   onUpdate: (posts: ForumPost[]) => void,
   pageLimit: number = 20
 ): () => void {
+  const cleanedForumIds = new Set<string>();
+  const isForumPostExpired = (post: { createdAt?: number }, nowTs = getServerNowMs()): boolean => {
+    const ts = Number(post?.createdAt) || 0;
+    return ts > 0 && nowTs - ts > FORUM_POST_TTL_MS;
+  };
+
   const filterDeleted = (list: ForumPost[]) => {
     const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
-    return list.filter((p) => p?.id && !deleted.has(p.id));
+    const nowTs = getServerNowMs();
+    return list.filter((p) => p?.id && !deleted.has(p.id) && !isForumPostExpired(p, nowTs));
   };
 
   const readLocal = (): ForumPost[] => {
@@ -7299,9 +7370,10 @@ export function subscribeToForumPosts(
           }
           const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
           const nowFallback = getServerNowMs();
+          let cleanupCount = 0;
           const list: ForumPost[] = snapshot.docs
             .map((d) => {
-              const data = d.data() || {};
+              const data = d.data({ serverTimestamps: 'estimate' }) || {};
               const resolvedCreatedAt =
                 resolveTimestampMs(data.createdAtMs) ??
                 resolveTimestampMs(data.createdAt) ??
@@ -7337,7 +7409,18 @@ export function subscribeToForumPosts(
                 createdAt: resolvedCreatedAt
               };
             })
-            .filter((p) => p.id && !deleted.has(p.id))
+            .filter((p) => {
+              if (!p.id || deleted.has(p.id)) return false;
+              if (isForumPostExpired(p, nowFallback)) {
+                if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(p.id) && cleanupCount < 15) {
+                  cleanedForumIds.add(p.id);
+                  cleanupCount++;
+                  deleteDoc(doc(db!, 'forum_posts', p.id)).catch(() => {});
+                }
+                return false;
+              }
+              return true;
+            })
             .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
           writeLocal(list);
           onUpdate(list.slice(0, Math.max(pageLimit, 80)));
@@ -7492,7 +7575,7 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
 
   if (db) {
     try {
-      await setDoc(doc(db, 'forum_posts', id), { ...post, createdAtMs: now });
+      await setDoc(doc(db, 'forum_posts', id), { ...post, createdAt: serverTimestamp(), createdAtMs: now });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `forum_posts/${id}`);
     }

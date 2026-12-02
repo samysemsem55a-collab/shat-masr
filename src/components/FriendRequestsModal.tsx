@@ -8,7 +8,7 @@ import {
   Clock
 } from 'lucide-react';
 import { FriendRequest } from '../types/chat';
-import { formatArabicDate } from '../utils/dateFormat';
+import { formatArabicDateTime } from '../utils/dateFormat';
 
 interface FriendRequestsModalProps {
   isOpen: boolean;
@@ -69,26 +69,32 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400">انضم للمجالس وتعرف على أصدقاء جدد وأرسل واستقبل طلبات الصداقة!</p>
             </div>
           ) : (
-            requests.map((req) => (
+            requests.map((req) => {
+              const displayName = (req.senderName || req.fromName || 'عضو شات مصر').trim();
+              const displayAvatar = req.senderAvatar || req.fromAvatar || '';
+              return (
               <div 
                 key={req.id}
                 className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-500 shadow-sm flex items-center justify-between gap-3 transition-colors"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-full overflow-hidden border border-indigo-200 dark:border-indigo-800 bg-slate-100 dark:bg-slate-800 shrink-0">
-                    {req.senderAvatar ? (
-                      <img src={req.senderAvatar} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    {displayAvatar ? (
+                      <img src={displayAvatar} alt={displayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                     ) : (
                       <span className="flex items-center justify-center w-full h-full text-xs font-bold text-slate-700 dark:text-slate-200">
-                        {req.senderName.charAt(0)}
+                        {displayName.charAt(0)}
                       </span>
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal leading-snug">{req.senderName}</h4>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                      <Clock className="w-2.5 h-2.5" />
-                      {formatArabicDate(req.createdAt)}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-[9.5px] font-black text-indigo-700 dark:text-indigo-300">
+                      طلب صداقة جديد
+                    </span>
+                    <h4 className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal leading-snug">{displayName}</h4>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      <Clock className="w-2.5 h-2.5 shrink-0" />
+                      <span>{formatArabicDateTime(req.createdAt)}</span>
                     </span>
                   </div>
                 </div>
@@ -102,7 +108,7 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
                     <span>قبول</span>
                   </button>
                   <button
-                    onClick={() => onDecline(req.id, req.senderId)}
+                    onClick={() => onDecline(req.id, req.senderId || req.fromId)}
                     className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                     title="رفض الطلب"
                   >
@@ -110,7 +116,8 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
                   </button>
                 </div>
               </div>
-            ))
+            );
+            })
           )}
         </div>
 

@@ -68,8 +68,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   });
 
   const [lastSubmittedOrder, setLastSubmittedOrder] = useState<PendingPaymentOrder | null>(null);
-  const [copiedInstapay, setCopiedInstapay] = useState<boolean>(false);
-  const [copiedWallet, setCopiedWallet] = useState<boolean>(false);
   const [copiedReferral, setCopiedReferral] = useState<boolean>(false);
 
   useEffect(() => {
@@ -81,29 +79,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
   if (!isOpen || isUserAdminOrOwner(currentUser)) return null;
 
-  const INSTAPAY_ADDRESS = 'samyelsayed9@instapay';
-  const WALLET_NUMBER = '01098750740';
-
   const rechargePackages: RechargePackage[] = [
     { coins: 1000, price: '50 ج.م', priceEgp: 50, usd: '$1.05', badge: 'باقة المبتدئ 💫' },
     { coins: 5000, price: '200 ج.م', priceEgp: 200, usd: '$4.20', badge: 'الأكثر طلباً 🔥' },
     { coins: 10000, price: '350 ج.م', priceEgp: 350, usd: '$7.35', badge: 'باقة التوفير الملكية 👑' },
     { coins: 25000, price: '800 ج.م', priceEgp: 800, usd: '$16.80', badge: 'باقة كبار الشخصيات VIP 💎' },
   ];
-
-  const handleCopyInstaPay = () => {
-    navigator.clipboard.writeText(INSTAPAY_ADDRESS);
-    setCopiedInstapay(true);
-    sounds.playMessageReceived();
-    setTimeout(() => setCopiedInstapay(false), 2500);
-  };
-
-  const handleCopyWallet = () => {
-    navigator.clipboard.writeText(WALLET_NUMBER);
-    setCopiedWallet(true);
-    sounds.playMessageReceived();
-    setTimeout(() => setCopiedWallet(false), 2500);
-  };
 
   const handleCopyReferral = () => {
     const link = `${window.location.origin}/?ref=${currentUser.id}`;
@@ -307,65 +288,41 @@ export const WalletModal: React.FC<WalletModalProps> = ({
               </div>
             )}
 
-            {/* Official Payment Accounts Card (InstaPay + Electronic Wallet) */}
-            <div className="p-3.5 rounded-2xl bg-white border border-purple-200 shadow-sm space-y-3">
+            {/* Privacy-Protected Official Payment Channels Card */}
+            <div className="p-3.5 rounded-2xl bg-white border border-purple-200 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-purple-900 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-purple-600" />
-                  <span>حسابات التحويل الرسمية المعتمدة للإدارة:</span>
+                  <span>قنوات الدفع الرسمية (محمية للخصوصية):</span>
                 </span>
                 <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                   معتمد 100%
                 </span>
               </div>
 
-              {/* InstaPay Account */}
-              <div className="space-y-1">
-                <span className="text-[10px] text-purple-700 font-bold flex items-center gap-1">
-                  <QrCode className="w-3 h-3" /> إنستاباي (InstaPay Egypt):
-                </span>
-                <div className="flex items-center justify-between bg-slate-50 border border-purple-300 rounded-xl overflow-hidden">
-                  <div className="px-3 py-1.5 text-left" dir="ltr">
-                    <span className="font-mono text-xs sm:text-sm font-black text-indigo-700 select-all tracking-wide">
-                      {INSTAPAY_ADDRESS}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyInstaPay}
-                    className="m-1.5 px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm transition-all shrink-0 cursor-pointer"
-                  >
-                    {copiedInstapay ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedInstapay ? 'تم النسخ' : 'نسخ'}</span>
-                  </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="p-2.5 rounded-xl bg-purple-50/70 border border-purple-200 space-y-0.5">
+                  <span className="text-[11px] text-purple-800 font-black flex items-center gap-1">
+                    <QrCode className="w-3.5 h-3.5" /> إنستاباي (InstaPay الرسمي)
+                  </span>
+                  <p className="text-[10.5px] text-slate-600">
+                    يتم تزويدك بمعرف الدفع الرسمي مباشرة عبر الدعم الفني المعتمد عند الطلب.
+                  </p>
                 </div>
-              </div>
 
-              {/* Electronic Wallet Number */}
-              <div className="space-y-1">
-                <span className="text-[10px] text-rose-700 font-bold flex items-center gap-1">
-                  <Wallet className="w-3 h-3" /> محفظة إلكترونية (فودافون / اتصالات / أورنج كاش):
-                </span>
-                <div className="flex items-center justify-between bg-slate-50 border border-rose-300 rounded-xl overflow-hidden">
-                  <div className="px-3 py-1.5 text-left" dir="ltr">
-                    <span className="font-mono text-xs sm:text-sm font-black text-rose-700 select-all tracking-wide">
-                      {WALLET_NUMBER}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyWallet}
-                    className="m-1.5 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[10px] flex items-center gap-1 shadow-sm transition-all shrink-0 cursor-pointer"
-                  >
-                    {copiedWallet ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedWallet ? 'تم النسخ' : 'نسخ'}</span>
-                  </button>
+                <div className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-0.5">
+                  <span className="text-[11px] text-rose-800 font-black flex items-center gap-1">
+                    <Wallet className="w-3.5 h-3.5" /> محفظة إلكترونية رسمية
+                  </span>
+                  <p className="text-[10.5px] text-slate-600">
+                    بيانات الحساب محمية للخصوصية وتُرسل عبر تذكرة الدعم أو مراجعة الإدارة.
+                  </p>
                 </div>
               </div>
 
               <div className="text-[10px] text-slate-600 flex items-center gap-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200">
                 <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                <span>حوّل عبر InstaPay أو رقم المحفظة أعلاه ثم اختر باقتك وأدخل رقم الهاتف المحوّل منه فقط لتأكيد الشحن.</span>
+                <span>اختر باقتك وسجّل طلبك ليتم تزويدك بالمرجع الرسمي وتفعيل الكوينز فور تأكيد الإدارة.</span>
               </div>
             </div>
 
@@ -454,7 +411,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
                       }`}
                     >
-                      InstaPay ({INSTAPAY_ADDRESS})
+                      InstaPay الرسمي
                     </button>
                     <button
                       type="button"
@@ -465,7 +422,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           : 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'
                       }`}
                     >
-                      محفظة إلكترونية ({WALLET_NUMBER})
+                      محفظة إلكترونية رسمية
                     </button>
                   </div>
                 </div>

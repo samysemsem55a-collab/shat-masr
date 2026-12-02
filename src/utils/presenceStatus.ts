@@ -97,14 +97,24 @@ export function formatLastSeenArabic(lastSeenInput?: any): string {
   }
 
   const diffDays = Math.floor(diffHours / 24);
+  let exactDateTime = '';
+  try {
+    exactDateTime = new Date(ts).toLocaleString('ar-EG', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {}
+  const suffix = exactDateTime ? ` (${exactDateTime})` : '';
   if (diffDays === 1) {
-    return 'آخر ظهور منذ يوم';
+    return `آخر ظهور منذ يوم${suffix}`;
   }
   if (diffDays === 2) {
-    return 'آخر ظهور منذ يومين';
+    return `آخر ظهور منذ يومين${suffix}`;
   }
   if (diffDays <= 10) {
-    return `آخر ظهور منذ ${diffDays} أيام`;
+    return `آخر ظهور منذ ${diffDays} أيام${suffix}`;
   }
-  return `آخر ظهور منذ ${diffDays} يوم`;
+  return `آخر ظهور منذ ${diffDays} يوم${suffix}`;
 }

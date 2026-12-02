@@ -30,6 +30,7 @@ import { VerifiedBadge } from '../utils/verifiedBadge';
 import { getRankDisplayMeta } from '../utils/userRanks';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { toast } from '../utils/appToast';
+import { formatRelativeArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
 
 interface StoriesBarProps {
   currentUser: User;
@@ -48,23 +49,6 @@ const STORY_GRADIENTS = [
   'from-rose-500 via-pink-600 to-purple-700',
   'from-slate-800 via-slate-900 to-indigo-950',
 ];
-
-function formatRelativeArabicTime(ts: number): string {
-  const diffSec = Math.max(1, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'الآن';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin === 1) return 'منذ دقيقة';
-  if (diffMin === 2) return 'منذ دقيقتين';
-  if (diffMin <= 10) return `منذ ${diffMin} دقائق`;
-  if (diffMin < 60) return `منذ ${diffMin} دقيقة`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr === 1) return 'منذ ساعة';
-  if (diffHr === 2) return 'منذ ساعتين';
-  if (diffHr <= 10) return `منذ ${diffHr} ساعات`;
-  if (diffHr < 24) return `منذ ${diffHr} ساعة`;
-  const diffDay = Math.floor(diffHr / 24);
-  return diffDay === 1 ? 'منذ يوم' : `منذ ${diffDay} أيام`;
-}
 
 interface UserStoryGroup {
   userId: string;
@@ -589,7 +573,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                           coverStory?.bgGradient || STORY_GRADIENTS[0]
                         } text-white flex items-center justify-center text-sm font-black`}
                       >
-                        {group.userName.slice(0, 1)}
+                        {(group.userName || 'ع').slice(0, 1)}
                       </div>
                     )}
                   </div>
@@ -829,12 +813,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     />
                   ) : (
                     <div className="w-9 h-9 rounded-full bg-indigo-600 flex items-center justify-center font-black shrink-0">
-                      {activeStory.userName.slice(0, 1)}
+                      {(activeStory.userName || 'ع').slice(0, 1)}
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1 text-xs font-black text-white">
-                      <span className="truncate">{activeStory.userName}</span>
+                      <span className="truncate">{activeStory.userName || 'عضو'}</span>
                       <VerifiedBadge
                         verified={activeStory.userVerified}
                         role={activeStory.userRole}
@@ -842,7 +826,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                       />
                     </div>
                     <span className="text-[10px] text-white/75 block">
-                      {formatRelativeArabicTime(activeStory.createdAt)}
+                      {formatRelativeArabicTime(activeStory.createdAt)} • {formatCompactArabicDateTime(activeStory.createdAt, '')}
                     </span>
                   </div>
                 </button>

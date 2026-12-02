@@ -94,7 +94,7 @@ import {
   sendRoomInvitation
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
-import { formatArabicTime } from '../utils/dateFormat';
+import { formatArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
 import { sounds } from '../utils/soundEffects';
 import { filterInappropriateText } from '../services/contentFilter';
 import { ChatGamesPanel } from '../modules/games/ChatGamesPanel';
@@ -384,7 +384,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
       <AvatarWithFrame
         user={{
           id: msg.senderId,
-          name: msg.senderName,
+          name: msg.senderName || 'عضو شات مصر',
           avatar: msg.senderAvatar,
           role: msg.senderRole,
           vipBadge: msg.senderVipBadge,
@@ -506,7 +506,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               }}
               className={`text-[13px] font-black cursor-pointer hover:underline ${senderNameClass}`}
             >
-              <span className="truncate">{msg.senderName}</span>
+              <span className="truncate">{msg.senderName || 'عضو شات مصر'}</span>
             </button>
 
             {isPrivateMsg && (
@@ -606,7 +606,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'
           }`}>
             <span className={`font-bold ${isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>
-              <InlineRichText text={filterInappropriateText(msg.content)} />
+              <InlineRichText text={filterInappropriateText(msg.content || msg.text || '')} />
             </span>
           </p>
         )}
@@ -727,7 +727,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 ? 'text-slate-100/90 chat-text-outline-dark'
                 : 'text-slate-700 chat-text-outline-light'
             }`}>
-              {formatArabicTime(msg.timestamp)}
+              {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
             </span>
 
             {isMe && (
@@ -3711,7 +3711,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                         </button>
 
                         <span className="text-[9.5px] font-bold text-white/80 tabular-nums shrink-0">
-                          {formatArabicTime(msg.timestamp)}
+                          {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
                         </span>
                       </div>
                     </div>

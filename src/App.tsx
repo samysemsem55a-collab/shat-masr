@@ -5,6 +5,8 @@ import { toast, TOASTER_ICONS, getToasterOptions } from './utils/appToast';
 import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices } from 'lucide-react';
 import { Header } from './components/Header';
 import { BottomNav, NavTab } from './components/BottomNav';
+import { SectionErrorBoundary } from './components/ErrorBoundary';
+import { useAdaptiveRefreshRate } from './utils/adaptiveRefresh';
 import { RoomsView } from './components/RoomsView';
 import { RoomActiveView } from './components/RoomActiveView';
 import { GamesView, AcceptedExternalChallenge } from './modules/games/GamesView';
@@ -555,9 +557,17 @@ export default function App() {
   const [isLudoFullWindowOpen, setIsLudoFullWindowOpen] = useState(false);
   const handledDeepLinkLudoRef = useRef<string>('');
 
+  const adaptiveDisplay = useAdaptiveRefreshRate();
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--app-motion-ms', `${adaptiveDisplay.transitionMs}ms`);
+    root.setAttribute('data-refresh-hz', String(adaptiveDisplay.hz));
+  }, [adaptiveDisplay.hz, adaptiveDisplay.transitionMs]);
+
   useEffect(() => {
     return () => {
       if (bellNotifTimerRef.current) clearTimeout(bellNotifTimerRef.current);
+      if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
     };
   }, []);
 
@@ -1700,6 +1710,17 @@ export default function App() {
             }
             sounds.playNotificationChime();
             const previewText = rawMsg.content || rawMsg.text || 'رسالة جديدة';
+            if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
+            setDmTopBanner({
+              id: bannerId,
+              senderId: toastPayload.senderId,
+              senderName: toastPayload.senderName,
+              senderAvatar: toastPayload.senderAvatar,
+              preview: previewText,
+            });
+            dmTopBannerTimerRef.current = setTimeout(() => {
+              setDmTopBanner(null);
+            }, 8000);
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 `أرسل إليك ${toastPayload.senderName} رسالة خاصة`,
@@ -1747,7 +1768,7 @@ export default function App() {
                 lastTimestamp: Math.max(rec.lastTimestamp || 0, prevEntry?.lastTimestamp || 0)
               };
 
-              // Sound cue when a brand-new message arrives via Firestore sync
+              // Sound cue + top banner when a brand-new message arrives via Firestore sync
               if (
                 rec.lastMessageId &&
                 !processedUnreadDmIdsRef.current.has(rec.lastMessageId) &&
@@ -1759,6 +1780,17 @@ export default function App() {
                 const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
                 if (dmNotifsEnabled) {
                   sounds.playNotificationChime();
+                  if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
+                  setDmTopBanner({
+                    id: rec.lastMessageId,
+                    senderId: rec.senderId,
+                    senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
+                    senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
+                    preview: rec.lastMessage || prevEntry?.lastMessage || 'رسالة خاصة جديدة',
+                  });
+                  dmTopBannerTimerRef.current = setTimeout(() => {
+                    setDmTopBanner(null);
+                  }, 8000);
                 }
               }
             });
@@ -1819,6 +1851,8 @@ export default function App() {
   }, []);
 
   const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
+    setDmTopBanner(null);
+    if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
     clearUnreadForSender(toastItem.senderId);
     const existing = globalOnlineUsersRef.current.find(u => u.id === toastItem.senderId);
     const peer: User = existing || {
@@ -2067,21 +2101,16 @@ export default function App() {
   }, [currentUser.id, isProfileReady]);
 
   const bellNotifications = React.useMemo<RealtimeUserNotification[]>(() => {
-    const list = [...realtimeNotifications];
-    if (appUpdateNotice) {
-      list.unshift({
-        id: `app_update_${appUpdateNotice.version || appUpdateNotice.timestamp}`,
-        targetUserId: currentUser.id,
-        actorId: 'system_update',
-        actorName: appUpdateNotice.pushedBy || 'الإدارة',
-        kind: 'app_update',
-        message: appUpdateNotice.message,
-        isRead: isAppUpdateNotifRead,
-        createdAt: appUpdateNotice.timestamp || Date.now(),
-      });
-    }
-    return list;
-  }, [realtimeNotifications, appUpdateNotice, currentUser.id, isAppUpdateNotifRead]);
+    const allowedForumStoryKinds = new Set([
+      'forum_like',
+      'forum_comment',
+      'story_like',
+      'story_comment',
+      'story_view',
+      'story_follow',
+    ]);
+    return realtimeNotifications.filter((n) => n && allowedForumStoryKinds.has(String(n.kind || '')));
+  }, [realtimeNotifications]);
 
   const unreadNotificationsCount = React.useMemo(
     () => bellNotifications.filter((n) => !n.isRead).length,
@@ -2584,8 +2613,9 @@ export default function App() {
     setCurrentUser(updatedUser);
     syncUserProfileToFirebase(updatedUser);
 
-    if (recipientId && recipientId !== currentUser.id) {
-      recordGiftRecipientStats(recipientId, gift.cost).catch(() => {});
+    const resolvedRecipientId = recipientId || activeRoom.hostId || activeRoom.ownerId;
+    if (resolvedRecipientId && resolvedRecipientId !== currentUser.id) {
+      recordGiftRecipientStats(resolvedRecipientId, gift.cost).catch(() => {});
     }
 
     // Track Daily Mission: "إرسال هدية مميزة"
@@ -3522,6 +3552,60 @@ export default function App() {
             </motion.div>
           )}
 
+          {/* Incoming Direct Message Clickable Top Banner */}
+          {dmTopBanner && (
+            <motion.div
+              key={`dm-banner-${dmTopBanner.id}`}
+              initial={{ opacity: 0, y: -12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.97 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onClick={() =>
+                handleOpenIncomingChat({
+                  senderId: dmTopBanner.senderId,
+                  senderName: dmTopBanner.senderName,
+                  senderAvatar: dmTopBanner.senderAvatar,
+                })
+              }
+              className="pointer-events-auto cursor-pointer flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-sky-600 to-indigo-600 text-white border border-sky-300/45 shadow-xl"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
+                  {dmTopBanner.senderAvatar ? (
+                    <img src={dmTopBanner.senderAvatar} alt={dmTopBanner.senderName} className="w-full h-full object-cover" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black leading-snug truncate">
+                    رسالة خاصة جديدة من {dmTopBanner.senderName} ✉️
+                  </p>
+                  <p className="text-[10.5px] text-sky-100 truncate">
+                    {dmTopBanner.preview}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="px-2.5 py-1 rounded-xl bg-white text-sky-700 text-[11px] font-black shadow-xs">
+                  فتح
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDmTopBanner(null);
+                    if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
+                  }}
+                  aria-label="إغلاق"
+                  className="p-1 rounded-full hover:bg-white/20 text-white/90 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+
           {/* Incoming Friend Request Top Banner */}
           {friendReqBanner && (
             <motion.div
@@ -3962,46 +4046,49 @@ export default function App() {
       >
         {/* Frozen Home Page Container (always mounted; hidden via CSS when inside a room, Ludo full-window, or another tab) */}
         <div className={!activeRoom && !isLudoFullWindowOpen && currentTab === 'home' ? 'h-full w-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[calc(64px+env(safe-area-inset-bottom,0px))]' : 'hidden'}>
-          <RoomsView
-            rooms={rooms}
-            currentUser={currentUser}
-            onlineUsers={trulyOnlineUsers}
-            onSelectRoom={handleSelectRoom}
-            onOpenPrivateChatWith={handleOpenPrivateChatWith}
-            onOpenUserProfile={(u) => setSelectedProfileUser(u)}
-            onOpenWallet={openWallet}
-            onOpenVip={openVip}
-            onOpenLeaderboard={openLeaderboard}
-            onOpenMissions={openMissions}
-            totalActiveUsersCount={trulyOnlineUsers.length}
-            registeredUsersCount={authoritativeRegisteredCount}
-            cumulativeVisitorsCount={cumulativeVisitorsCount}
-            onOpenOnlineUsers={openOnlineUsers}
-            onClaimSharedRewardCoins={handleClaimSharedRewardCoins}
-            onShareForumPost={handleShareForumPostToPrivateChat}
-            unreadForumNotifsCount={unreadForumNotificationsCount}
-            unreadStoryNotifsCount={unreadStoryNotificationsCount}
-            onOpenNotifications={openNotifications}
-            onOpenCreateTextRoom={handleOpenCreateTextRoom}
-            onOpenCreateVoiceRoom={handleOpenCreateVoiceRoom}
-            onRequestJoinRoom={handleRequestJoinRoomFromCard}
-            onCloseRoom={handleCloseRoom}
-            onOpenRadio={openRadio}
-            isRadioPlaying={isRadioPlaying}
-            pendingForumJump={pendingForumJump}
-            onConsumeForumJump={() => setPendingForumJump(null)}
-            pendingStoryJump={pendingStoryJump}
-            onConsumeStoryJump={() => setPendingStoryJump(null)}
-          />
+          <SectionErrorBoundary sectionName="الصفحة الرئيسية والمنتدى">
+            <RoomsView
+              rooms={rooms}
+              currentUser={currentUser}
+              onlineUsers={trulyOnlineUsers}
+              onSelectRoom={handleSelectRoom}
+              onOpenPrivateChatWith={handleOpenPrivateChatWith}
+              onOpenUserProfile={(u) => setSelectedProfileUser(u)}
+              onOpenWallet={openWallet}
+              onOpenVip={openVip}
+              onOpenLeaderboard={openLeaderboard}
+              onOpenMissions={openMissions}
+              totalActiveUsersCount={trulyOnlineUsers.length}
+              registeredUsersCount={authoritativeRegisteredCount}
+              cumulativeVisitorsCount={cumulativeVisitorsCount}
+              onOpenOnlineUsers={openOnlineUsers}
+              onClaimSharedRewardCoins={handleClaimSharedRewardCoins}
+              onShareForumPost={handleShareForumPostToPrivateChat}
+              unreadForumNotifsCount={unreadForumNotificationsCount}
+              unreadStoryNotifsCount={unreadStoryNotificationsCount}
+              onOpenNotifications={openNotifications}
+              onOpenCreateTextRoom={handleOpenCreateTextRoom}
+              onOpenCreateVoiceRoom={handleOpenCreateVoiceRoom}
+              onRequestJoinRoom={handleRequestJoinRoomFromCard}
+              onCloseRoom={handleCloseRoom}
+              onOpenRadio={openRadio}
+              isRadioPlaying={isRadioPlaying}
+              pendingForumJump={pendingForumJump}
+              onConsumeForumJump={() => setPendingForumJump(null)}
+              pendingStoryJump={pendingStoryJump}
+              onConsumeStoryJump={() => setPendingStoryJump(null)}
+            />
+          </SectionErrorBoundary>
         </div>
 
           {activeRoom ? (
-            <RoomActiveView
-              room={{
-                ...activeRoom,
-                activeUsers: roomActiveCount,
-                visitorsCount: Math.max(cumulativeVisitorsCount, authoritativeRegisteredCount).toLocaleString()
-              }}
+            <SectionErrorBoundary sectionName="الغرفة المباشرة">
+              <RoomActiveView
+                room={{
+                  ...activeRoom,
+                  activeUsers: roomActiveCount,
+                  visitorsCount: Math.max(cumulativeVisitorsCount, authoritativeRegisteredCount).toLocaleString()
+                }}
               currentUser={currentUser}
               messages={activeRoomMessages}
               onBack={() => handleLeaveRoom(activeRoom)}
@@ -4037,33 +4124,37 @@ export default function App() {
               onLoadOlderMessages={handleLoadOlderRoomMessages}
               hasMoreOlderMessages={hasMoreRoomMessages}
               isLoadingOlderMessages={isLoadingOlderRoomMsgs}
-              onCloseRoom={handleCloseRoom}
-              onlineUsersList={trulyOnlineUsers}
-            />
+                onCloseRoom={handleCloseRoom}
+                onlineUsersList={trulyOnlineUsers}
+              />
+            </SectionErrorBoundary>
           ) : isLudoFullWindowOpen ? (
             <div className="h-full w-full overflow-hidden flex flex-col bg-[#061b48]">
-              <LudoGamePanel
-                fullWindow
-                onCloseWindow={() => setIsLudoFullWindowOpen(false)}
-                currentUser={currentUser}
-                allOnlineUsers={trulyOnlineUsers}
-                onUpdateCoins={(coins) => handleUpdateUserBalance(coins, currentUser.earningsEgp)}
-                onOpenWallet={openWallet}
-                externalLudoMatchRef={acceptedLudoMatchRef}
-                onConsumeExternalLudoMatchRef={() => setAcceptedLudoMatchRef(null)}
-                externalQuickInviteUser={quickLudoInviteUser}
-                onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
-                externalStartRequest={pendingLudoStartRequest}
-                onConsumeExternalStartRequest={() => setPendingLudoStartRequest(null)}
-                onOpenPrivateMessages={openMessagesDrawer}
-                unreadPrivateCount={totalUnreadMessagesCount}
-                onOpenUserProfile={(u) => setSelectedProfileUser(u)}
-              />
+              <SectionErrorBoundary sectionName="لعبة اللودو">
+                <LudoGamePanel
+                  fullWindow
+                  onCloseWindow={() => setIsLudoFullWindowOpen(false)}
+                  currentUser={currentUser}
+                  allOnlineUsers={trulyOnlineUsers}
+                  onUpdateCoins={(coins) => handleUpdateUserBalance(coins, currentUser.earningsEgp)}
+                  onOpenWallet={openWallet}
+                  externalLudoMatchRef={acceptedLudoMatchRef}
+                  onConsumeExternalLudoMatchRef={() => setAcceptedLudoMatchRef(null)}
+                  externalQuickInviteUser={quickLudoInviteUser}
+                  onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
+                  externalStartRequest={pendingLudoStartRequest}
+                  onConsumeExternalStartRequest={() => setPendingLudoStartRequest(null)}
+                  onOpenPrivateMessages={openMessagesDrawer}
+                  unreadPrivateCount={totalUnreadMessagesCount}
+                  onOpenUserProfile={(u) => setSelectedProfileUser(u)}
+                />
+              </SectionErrorBoundary>
             </div>
           ) : (
             <>
               {currentTab === 'chat' && (
-                <PrivateChatView
+                <SectionErrorBoundary sectionName="الرسائل الخاصة">
+                  <PrivateChatView
                   currentUser={currentUser}
                   onOpenWallet={openWallet}
                   targetUser={targetChatUser}
@@ -4091,6 +4182,7 @@ export default function App() {
                   onClearPrefilledDraft={() => setPrivateChatDraft(null)}
                   onTriggerGiftCelebration={triggerGiftCelebration}
                 />
+                </SectionErrorBoundary>
               )}
 
               {currentTab === 'games' && (
@@ -4171,7 +4263,7 @@ export default function App() {
         <BottomNav
           currentTab={isPrivateChatDrawerOpen ? 'chat' : currentTab}
           onTabChange={handleBottomTabChange}
-          unreadChatsCount={totalUnreadMessagesCount + unreadFriendRequestsCount}
+          unreadChatsCount={totalUnreadMessagesCount}
         />
       )}
 
@@ -4326,45 +4418,47 @@ export default function App() {
               onClick={(e) => e.stopPropagation()}
               className="h-full w-full sm:max-w-[420px] bg-white dark:bg-slate-900 sm:border-r border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
             >
-              <PrivateChatView
-                isDrawer
-                onCloseDrawer={() => {
-                  activePrivatePeerIdRef.current = null;
-                  setIsPrivateChatDrawerOpen(false);
-                }}
-                currentUser={currentUser}
-                onOpenWallet={openWallet}
-                targetUser={targetChatUser}
-                onClearTargetUser={() => {
-                  setTargetChatUser(null);
-                  activePrivatePeerIdRef.current = null;
-                  setIsInsidePrivateChat(false);
-                }}
-                globalOnlineUsers={trulyOnlineUsers}
-                allRegisteredUsers={allRegisteredUsers}
-                onChatActiveChange={setIsInsidePrivateChat}
-                onActiveContactIdChange={handleActivePrivatePeerChange}
-                onOpenUserProfile={(u) => {
-                  setIsPrivateChatDrawerOpen(false);
-                  setSelectedProfileUser(u);
-                }}
-                onUpdateUser={(updated) => {
-                  const merged = { ...currentUserRef.current, ...updated };
-                  setCurrentUser(merged);
-                  propagateUserIdentityAcrossApp(merged).catch(() => {});
-                }}
-                onPromptRegister={() => {
-                  setIsPrivateChatDrawerOpen(false);
-                  openExclusiveAuthModal();
-                }}
-                unreadBySender={unreadCountsBySenderId}
-                unreadMessagesBySender={unreadMessagesBySender}
-                onMarkSenderRead={clearUnreadForSender}
-                onClearAllUnreadMessages={clearAllUnreadMessages}
-                prefilledDraft={privateChatDraft}
-                onClearPrefilledDraft={() => setPrivateChatDraft(null)}
-                onTriggerGiftCelebration={triggerGiftCelebration}
-              />
+              <SectionErrorBoundary sectionName="الرسائل الخاصة">
+                <PrivateChatView
+                  isDrawer
+                  onCloseDrawer={() => {
+                    activePrivatePeerIdRef.current = null;
+                    setIsPrivateChatDrawerOpen(false);
+                  }}
+                  currentUser={currentUser}
+                  onOpenWallet={openWallet}
+                  targetUser={targetChatUser}
+                  onClearTargetUser={() => {
+                    setTargetChatUser(null);
+                    activePrivatePeerIdRef.current = null;
+                    setIsInsidePrivateChat(false);
+                  }}
+                  globalOnlineUsers={trulyOnlineUsers}
+                  allRegisteredUsers={allRegisteredUsers}
+                  onChatActiveChange={setIsInsidePrivateChat}
+                  onActiveContactIdChange={handleActivePrivatePeerChange}
+                  onOpenUserProfile={(u) => {
+                    setIsPrivateChatDrawerOpen(false);
+                    setSelectedProfileUser(u);
+                  }}
+                  onUpdateUser={(updated) => {
+                    const merged = { ...currentUserRef.current, ...updated };
+                    setCurrentUser(merged);
+                    propagateUserIdentityAcrossApp(merged).catch(() => {});
+                  }}
+                  onPromptRegister={() => {
+                    setIsPrivateChatDrawerOpen(false);
+                    openExclusiveAuthModal();
+                  }}
+                  unreadBySender={unreadCountsBySenderId}
+                  unreadMessagesBySender={unreadMessagesBySender}
+                  onMarkSenderRead={clearUnreadForSender}
+                  onClearAllUnreadMessages={clearAllUnreadMessages}
+                  prefilledDraft={privateChatDraft}
+                  onClearPrefilledDraft={() => setPrivateChatDraft(null)}
+                  onTriggerGiftCelebration={triggerGiftCelebration}
+                />
+              </SectionErrorBoundary>
             </motion.div>
           </motion.div>
         )}
@@ -4407,25 +4501,27 @@ export default function App() {
 
       {/* Admin Control Panel Modal (Mounted lazily only when opened for fast Owner login) */}
       {isAdminOpen && (
-        <AdminControlPanelModal
-          isOpen={isAdminOpen}
-          onClose={() => setIsAdminOpen(false)}
-          currentUser={currentUser}
-          allUsers={allRegisteredUsers.length > 0 ? allRegisteredUsers : globalOnlineUsers}
-          initialTab={adminInitialTab}
-          pendingPaymentsCountExternal={ownerPendingSummary.pendingPaymentsCount}
-          pendingReportsCountExternal={ownerPendingSummary.pendingReportsCount}
-          registeredUsersCount={authoritativeRegisteredCount}
-          cumulativeVisitorsCount={cumulativeVisitorsCount}
-          onlineUsersCount={Math.max(1, trulyOnlineUsers.length)}
-          onUserModified={(updated) => {
-            realtimeSocket.sendAdminAction(updated.id, updated);
-            if (updated.id === currentUser.id) {
-              setCurrentUser(prev => ({ ...prev, ...updated }));
-            }
-            setGlobalOnlineUsers(prev => prev.map(u => u.id === updated.id ? { ...u, ...updated } : u));
-          }}
-        />
+        <SectionErrorBoundary sectionName="لوحة الإدارة" compact>
+          <AdminControlPanelModal
+            isOpen={isAdminOpen}
+            onClose={() => setIsAdminOpen(false)}
+            currentUser={currentUser}
+            allUsers={allRegisteredUsers.length > 0 ? allRegisteredUsers : globalOnlineUsers}
+            initialTab={adminInitialTab}
+            pendingPaymentsCountExternal={ownerPendingSummary.pendingPaymentsCount}
+            pendingReportsCountExternal={ownerPendingSummary.pendingReportsCount}
+            registeredUsersCount={authoritativeRegisteredCount}
+            cumulativeVisitorsCount={cumulativeVisitorsCount}
+            onlineUsersCount={Math.max(1, trulyOnlineUsers.length)}
+            onUserModified={(updated) => {
+              realtimeSocket.sendAdminAction(updated.id, updated);
+              if (updated.id === currentUser.id) {
+                setCurrentUser(prev => ({ ...prev, ...updated }));
+              }
+              setGlobalOnlineUsers(prev => prev.map(u => u.id === updated.id ? { ...u, ...updated } : u));
+            }}
+          />
+        </SectionErrorBoundary>
       )}
 
       {/* Daily Missions Modal (Hidden for Strict Site Owner) */}

@@ -5,8 +5,6 @@ import {
   Sparkles,
   Check,
   QrCode,
-  Wallet,
-  Copy,
   ShieldCheck,
   AlertCircle,
   Clock,
@@ -41,13 +39,9 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
-  const [copiedInstapay, setCopiedInstapay] = useState(false);
-  const [copiedWallet, setCopiedWallet] = useState(false);
 
   if (!isOpen || isUserAdminOrOwner(currentUser)) return null;
 
-  const INSTAPAY_ADDRESS = 'samyelsayed9@instapay';
-  const WALLET_NUMBER = '01098750740';
   const vipInfo = getVipDurationInfo(currentUser);
 
   const handleStartPayment = (tier: VipTier) => {
@@ -163,7 +157,7 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
                 <div className="space-y-0.5">
                   <p className="font-black text-[#1E293B]">نظام الترقية السريع والآمن (لمدة 30 يوماً)</p>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    اختر الباقة المناسبة ثم حوّل عبر InstaPay أو المحفظة الإلكترونية ({WALLET_NUMBER}) وأدخل رقم حسابك ليتم تفعيل الترقية فوراً بعد المراجعة.
+                    اختر الباقة المناسبة ثم سجّل طلبك عبر InstaPay أو المحفظة الإلكترونية ليتم تزويدك ببيانات الدفع الرسمية وتفعيل الترقية بعد المراجعة.
                   </p>
                 </div>
               </div>
@@ -230,7 +224,7 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
             </div>
           )}
 
-          {/* STEP 2: SIMPLIFIED PAYMENT FORM (InstaPay + Wallet 01098750740) */}
+          {/* STEP 2: SIMPLIFIED PRIVACY-PROTECTED PAYMENT FORM */}
           {step === 'payment_form' && (
             <div className="space-y-4">
               <button
@@ -257,58 +251,15 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
                 </div>
               </div>
 
-              {/* Official Transfer Accounts (InstaPay & Wallet) */}
-              <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3 shadow-2xs">
+              {/* Privacy-Protected Official Transfer Info */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2.5 shadow-2xs">
                 <div className="flex items-center gap-1.5 text-xs font-black text-[#1E293B]">
                   <QrCode className="w-4 h-4 text-purple-600" />
-                  <span>حسابات التحويل الرسمية (اختر أي وسيلة)</span>
+                  <span>بيانات التحويل الرسمية (محمية للخصوصية)</span>
                 </div>
-
-                {/* InstaPay */}
-                <div className="flex items-center justify-between gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-slate-200">
-                  <div className="min-w-0">
-                    <span className="text-[10px] text-purple-700 block font-bold">إنستاباي (InstaPay):</span>
-                    <span className="text-xs sm:text-sm font-mono font-black text-purple-700 select-all break-all" dir="ltr">
-                      {INSTAPAY_ADDRESS}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(INSTAPAY_ADDRESS);
-                      setCopiedInstapay(true);
-                      setTimeout(() => setCopiedInstapay(false), 2000);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black flex items-center gap-1 shrink-0 shadow-xs active:scale-95 transition cursor-pointer"
-                  >
-                    {copiedInstapay ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedInstapay ? 'تم النسخ' : 'نسخ'}</span>
-                  </button>
-                </div>
-
-                {/* Wallet Number */}
-                <div className="flex items-center justify-between gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-rose-200">
-                  <div className="min-w-0">
-                    <span className="text-[10px] text-rose-700 font-bold flex items-center gap-1">
-                      <Wallet className="w-3 h-3" /> محفظة إلكترونية (فودافون / اتصالات / أورنج كاش):
-                    </span>
-                    <span className="text-xs sm:text-sm font-mono font-black text-rose-700 select-all break-all" dir="ltr">
-                      {WALLET_NUMBER}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(WALLET_NUMBER);
-                      setCopiedWallet(true);
-                      setTimeout(() => setCopiedWallet(false), 2000);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1 shrink-0 shadow-xs active:scale-95 transition cursor-pointer"
-                  >
-                    {copiedWallet ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedWallet ? 'تم النسخ' : 'نسخ'}</span>
-                  </button>
-                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed bg-[#F8FAFC] p-3 rounded-xl border border-slate-200">
+                  حفاظاً على خصوصية الحسابات المالية، يتم تزويدك بالمرجع الرسمي عبر الدعم الفني المعتمد أو فور مراجعة طلب الترقية.
+                </p>
               </div>
 
               {/* Payment Confirmation Form */}

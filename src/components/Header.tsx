@@ -301,9 +301,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           {/* Left Side (in RTL): Symmetrical Action Icons Toolbar + Far-Left Menu */}
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
 
-            {/* Incoming Messages & Friends Side Drawer Trigger + Lightweight Unread Badge */}
+            {/* Incoming Messages Side Drawer Trigger + Unread Private Messages Badge */}
             {(() => {
-              const combinedPrivateBadge = totalUnreadMessagesCount + pendingFriendRequestsCount;
+              const combinedPrivateBadge = totalUnreadMessagesCount;
               return (
                 <button
                   type="button"
