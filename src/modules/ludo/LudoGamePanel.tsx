@@ -70,6 +70,14 @@ import { useAdaptiveRefreshRate } from '../../utils/adaptiveRefresh';
 
 export type { ActiveLudoRef, PendingLudoStartRequest };
 
+const FUNNY_LUDO_CAPTURE_REACTIONS: Array<{ emoji: string; boardLabel: string; chatLabel: string }> = [
+  { emoji: '🤣', boardLabel: '🤣 باي باي يا نجم!', chatLabel: 'باي باي يا نجم! رجعت البيت 😂' },
+  { emoji: '🍽️', boardLabel: '🍽️ أكلته بالهنا!', chatLabel: 'أكلته بالهنا والشفا! 😋' },
+  { emoji: '😜', boardLabel: '😜 راحت عليك!', chatLabel: 'راحت عليك يا معلم! 😜' },
+  { emoji: '💥', boardLabel: '💥 طخ بوم على القاعدة!', chatLabel: 'طخ بوم! على القاعدة عدل 💥' },
+  { emoji: '😂', boardLabel: '😂 نورت بيتك تاني!', chatLabel: 'نورت بيتك من تاني! 🤣' },
+];
+
 interface LudoGamePanelProps {
   currentUser: User;
   allOnlineUsers: User[];
@@ -121,43 +129,43 @@ const LudoTeardropPin: React.FC<{
         </radialGradient>
         {showAvatar && (
           <clipPath id={avatarClipId}>
-            <circle cx="20" cy="15.8" r="10.6" />
+            <circle cx="20" cy="15.8" r="13.2" />
           </clipPath>
         )}
       </defs>
       {highlighted && (
         <circle
           cx="20"
-          cy="17.5"
-          r="19"
+          cy="16.5"
+          r="18.2"
           fill="none"
           stroke="#fde047"
-          strokeWidth="2.4"
+          strokeWidth="2.3"
           className="animate-ping"
-          style={{ transformOrigin: '20px 17.5px' }}
+          style={{ transformOrigin: '20px 16.5px' }}
         />
       )}
-      <ellipse cx="20" cy="40.6" rx="11.4" ry="2.9" fill="rgba(0,0,0,0.48)" />
+      <ellipse cx="20" cy="39.4" rx="10.2" ry="2.6" fill="rgba(0,0,0,0.45)" />
       <path
-        d="M20 1.4 C8.8 1.4 2.6 8.6 2.6 17.2 C2.6 27.2 17.0 37.8 19.2 40.2 C19.6 40.6 20.4 40.6 20.8 40.2 C23.0 37.8 37.4 27.2 37.4 17.2 C37.4 8.6 31.2 1.4 20 1.4 Z"
+        d="M20 2.0 C10.4 2.0 4.6 8.2 4.6 15.8 C4.6 24.8 17.4 35.6 19.3 37.8 C19.7 38.2 20.3 38.2 20.7 37.8 C22.6 35.6 35.4 24.8 35.4 15.8 C35.4 8.2 29.6 2.0 20 2.0 Z"
         fill={`url(#${shellGradId})`}
         stroke={highlighted ? '#fef08a' : '#0f172a'}
-        strokeWidth={highlighted ? '2.1' : '1.35'}
+        strokeWidth={highlighted ? '2.0' : '1.3'}
         strokeLinejoin="round"
       />
       <circle
         cx="20"
         cy="15.8"
-        r="12.6"
+        r="14.0"
         fill={`url(#${coreGradId})`}
         stroke="rgba(15,23,42,0.28)"
-        strokeWidth="0.9"
+        strokeWidth="0.85"
       />
       {!showAvatar && (
         <circle
           cx="20"
           cy="15.8"
-          r="5.0"
+          r="5.6"
           fill={`url(#${shellGradId})`}
         />
       )}
@@ -165,25 +173,25 @@ const LudoTeardropPin: React.FC<{
         <>
           <image
             href={avatar}
-            x="9.4"
-            y="5.2"
-            width="21.2"
-            height="21.2"
+            x="6.8"
+            y="2.6"
+            width="26.4"
+            height="26.4"
             clipPath={`url(#${avatarClipId})`}
             preserveAspectRatio="xMidYMid slice"
           />
           <circle
             cx="20"
             cy="15.8"
-            r="10.6"
+            r="13.2"
             fill="none"
             stroke="#ffffff"
-            strokeWidth="1.2"
+            strokeWidth="1.25"
           />
           <circle
             cx="20"
             cy="15.8"
-            r="11.4"
+            r="13.9"
             fill="none"
             stroke={meta.pinInnerDark}
             strokeWidth="0.9"
@@ -191,11 +199,11 @@ const LudoTeardropPin: React.FC<{
         </>
       )}
       <ellipse
-        cx="14.5"
-        cy="8.6"
-        rx="2.3"
-        ry="1.05"
-        transform="rotate(-28 14.5 8.6)"
+        cx="14.2"
+        cy="7.8"
+        rx="2.1"
+        ry="0.95"
+        transform="rotate(-28 14.2 7.8)"
         fill="rgba(255,255,255,0.68)"
       />
     </svg>
@@ -545,11 +553,15 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
               style={{
                 top: `${((vr + 0.5) / 15) * 100}%`,
                 left: `${((vc + 0.5) / 15) * 100}%`,
-                width: `${(0.95 / 15) * 100}%`,
-                height: `${(0.95 / 15) * 100}%`,
+                width: `${(1.38 / 15) * 100}%`,
+                height: `${(1.38 / 15) * 100}%`,
               }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/85 ${COLOR_META[color].bg} shadow-[inset_0_2px_4px_rgba(0,0,0,0.4),0_1px_2px_rgba(0,0,0,0.28)] pointer-events-none`}
-            />
+              className="absolute -translate-x-1/2 -translate-y-1/2 rounded-[22%] bg-white/95 border-2 border-slate-900/20 shadow-[inset_0_2px_4px_rgba(0,0,0,0.16),0_2px_5px_rgba(0,0,0,0.22)] flex items-center justify-center pointer-events-none"
+            >
+              <span
+                className={`w-[62%] h-[62%] rounded-[20%] ${COLOR_META[color].bg} opacity-35 border border-white/80 shadow-inner`}
+              />
+            </div>
           );
         })
       )}
@@ -919,6 +931,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       diceValue: null,
       phase: 'roll',
       consecutiveSixes: 0,
+      golden7Used: false,
       lastActionText:
         count === 1
           ? 'بدأت الجولة الفردية! أوصل أحجارك الأربعة للبيت 🎲'
@@ -984,6 +997,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       diceValue: null,
       phase: 'roll',
       consecutiveSixes: 0,
+      golden7Used: false,
       lastActionText: 'طاولة اللودو جاهزة • قم بدعوة اللاعبين المتصلين 🎲',
       winnerColor: null,
       createdAt: Date.now(),
@@ -1246,6 +1260,25 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     return { strikeTarget, safeJumpTarget };
   };
 
+  const buildFunnyCaptureReaction = (seat: LudoSeat): { reaction: LudoReaction; boardLabel: string } => {
+    const pick =
+      FUNNY_LUDO_CAPTURE_REACTIONS[Math.floor(Math.random() * FUNNY_LUDO_CAPTURE_REACTIONS.length)] ||
+      FUNNY_LUDO_CAPTURE_REACTIONS[0];
+    const now = Date.now();
+    return {
+      boardLabel: pick.boardLabel,
+      reaction: {
+        id: `cap_${now}_${seat.color}_${Math.random().toString(36).slice(2, 6)}`,
+        senderId: seat.userId || `seat_${seat.color}`,
+        senderName: seat.name,
+        color: seat.color,
+        emoji: pick.emoji,
+        label: pick.chatLabel,
+        createdAt: now,
+      },
+    };
+  };
+
   const executeGolden7StrikeOpponent = (matchSnapshot: LudoMatchState) => {
     if (isStepping || matchSnapshot.status !== 'playing' || matchSnapshot.diceValue !== 7) return;
     const seat = matchSnapshot.seats[matchSnapshot.turnIndex];
@@ -1261,8 +1294,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     };
 
     const coords = getTokenBoardCoords(strikeTarget.seat.color, strikeTarget.prog, strikeTarget.tokenIdx);
+    const funnyCapture = buildFunnyCaptureReaction(seat);
     if (!isLudoSoundMutedRef.current) sounds.playLudoCapture();
-    triggerBoardBurst(coords[0], coords[1], '⚔️ ضربة 7 القاضية!', 'capture');
+    triggerBoardBurst(coords[0], coords[1], `⚔️ ${funnyCapture.boardLabel}`, 'capture');
+    showFloatingReaction(funnyCapture.reaction);
 
     const patch: Partial<LudoMatchState> = {
       tokens: nextTokens,
@@ -1270,7 +1305,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       phase: 'roll',
       diceValue: null,
       consecutiveSixes: 0,
-      lastActionText: `⚔️ استخدم ${seat.name} الرقم الذهبي 7 وقتل حجر ${strikeTarget.seat.name}! (دور إضافي)`,
+      golden7Used: true,
+      latestReaction: funnyCapture.reaction,
+      lastActionText: `⚔️ استخدم ${seat.name} الرقم الذهبي 7 وقتل حجر ${strikeTarget.seat.name}! ${funnyCapture.reaction.emoji} (دور إضافي)`,
     };
     persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
   };
@@ -1298,6 +1335,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         phase: 'roll',
         diceValue: null,
         consecutiveSixes: 0,
+        golden7Used: true,
         lastActionText: `🛡️ قفز ${seat.name} بالرقم الذهبي 7 إلى أقرب خانة أمان • الدور لـ ${nextSeat?.name}`,
       };
       persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
@@ -1354,13 +1392,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
       const reachedGoal = nextProg === 56;
       const didWin = myTokens.every((p) => p === 56);
+      const funnyCapture = capturedOpponent ? buildFunnyCaptureReaction(seat) : null;
 
       if (reachedGoal) {
         if (!isLudoSoundMutedRef.current) sounds.playLudoHomeEntry();
         triggerBoardBurst(7, 7, '🎯 وصل للبيت!', 'home');
-      } else if (capturedOpponent) {
+      } else if (capturedOpponent && funnyCapture) {
         if (!isLudoSoundMutedRef.current) sounds.playLudoCapture();
-        triggerBoardBurst(targetCoords[0], targetCoords[1], '🔥 أكل حجر!', 'capture');
+        triggerBoardBurst(targetCoords[0], targetCoords[1], funnyCapture.boardLabel, 'capture');
+        showFloatingReaction(funnyCapture.reaction);
       }
 
       if (didWin) {
@@ -1371,6 +1411,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           winnerName: seat.name,
           diceValue: null,
           phase: 'roll',
+          ...(funnyCapture ? { latestReaction: funnyCapture.reaction } : {}),
           lastActionText: `🏆 فاز ${seat.name} بالمباراة!`,
         };
         persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
@@ -1384,7 +1425,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const nextSeat = matchSnapshot.seats[nextTurnIndex];
 
       const actionMsg = captureText
-        ? `${captureText} (دور إضافي!)`
+        ? `${captureText} ${funnyCapture ? funnyCapture.reaction.label : ''} (دور إضافي!)`
         : reachedGoal
         ? `🎯 وصل حجر ${seat.name} للبيت! (دور إضافي)`
         : landedOnSafeStar
@@ -1399,6 +1440,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         phase: 'roll',
         diceValue: null,
         consecutiveSixes: dice === 6 ? matchSnapshot.consecutiveSixes : 0,
+        ...(funnyCapture ? { latestReaction: funnyCapture.reaction } : {}),
         lastActionText: actionMsg,
       };
       persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
@@ -1415,8 +1457,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     setTimeout(() => {
       setIsRolling(false);
       const golden7Caps = getGolden7Capabilities(matchSnapshot);
-      const canUseGolden7 = Boolean(golden7Caps.strikeTarget || golden7Caps.safeJumpTarget);
-      const isRareGolden7 = canUseGolden7 && Math.random() < 0.045;
+      const canUseGolden7 = !matchSnapshot.golden7Used && Boolean(golden7Caps.strikeTarget || golden7Caps.safeJumpTarget);
+      const isRareGolden7 = canUseGolden7 && Math.random() < 0.025;
       const rolled = isRareGolden7 ? 7 : Math.floor(Math.random() * 6) + 1;
 
       if (rolled === 7) {
@@ -1430,19 +1472,21 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           });
         } catch {}
         if (seat.userId === currentUser.id) {
-          toast.success('✨ ظهر الرقم الذهبي 7! اختر (قتل الخصم) أو (أقرب مكان أمان) أسفل اللوحة ✨');
+          toast.success('✨ ظهر الرقم الذهبي النادر 7! اختر (قتل الخصم) أو (أقرب مكان أمان) أسفل اللوحة ✨');
         }
         const goldenState: LudoMatchState = {
           ...matchSnapshot,
           diceValue: 7,
           phase: 'move',
           consecutiveSixes: 0,
+          golden7Used: true,
           lastActionText: `✨ الرقم الذهبي 7 لـ ${seat.name}! اختر الميزة الخاصة أسفل اللوحة`,
         };
         persistMatchPatch(goldenState, {
           diceValue: 7,
           phase: 'move',
           consecutiveSixes: 0,
+          golden7Used: true,
           lastActionText: goldenState.lastActionText,
         });
         return;
@@ -2440,8 +2484,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
           {positionedTokens.map((token) => {
             const meta = COLOR_META[token.color];
-            const widthPct = token.stackCount > 1 ? 8.8 : 10.8;
-            const heightPct = token.stackCount > 1 ? 10.0 : 12.2;
+            const isInYard = token.progress < 0;
+            const widthPct = isInYard ? 7.4 : token.stackCount > 1 ? 7.6 : 8.8;
+            const heightPct = isInYard ? 8.4 : token.stackCount > 1 ? 8.6 : 9.8;
             return (
               <button
                 key={token.key}
@@ -2459,10 +2504,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   height: `${heightPct}%`,
                   transition: `top ${adaptiveTiming.transitionMs}ms linear, left ${adaptiveTiming.transitionMs}ms linear, transform ${adaptiveTiming.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
                   transform: token.isStepActive
-                    ? 'translate3d(-50%, -74%, 0) scale(1.25)'
-                    : token.isMovable
-                    ? 'translate3d(-50%, -62%, 0) scale(1.18)'
-                    : 'translate3d(-50%, -62%, 0) scale(1)',
+                    ? 'translate3d(-50%, -68%, 0) scale(1.22)'
+                    : isInYard
+                    ? `translate3d(-50%, -50%, 0) scale(${token.isMovable ? 1.12 : 1})`
+                    : `translate3d(-50%, -60%, 0) scale(${token.isMovable ? 1.15 : 1})`,
                 }}
                 className={`absolute bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
                   token.isInactiveSeat

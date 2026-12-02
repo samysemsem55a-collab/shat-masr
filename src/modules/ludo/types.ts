@@ -40,6 +40,7 @@ export interface LudoMatchState {
   diceValue: number | null;
   phase: 'roll' | 'move';
   consecutiveSixes: number;
+  golden7Used?: boolean;
   lastActionText?: string;
   winnerColor?: LudoColor | null;
   winnerName?: string;

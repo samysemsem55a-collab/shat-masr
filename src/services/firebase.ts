@@ -2441,14 +2441,18 @@ export async function sendFriendRequest(
 
   if (db) {
     try {
-      const [friendSnap, existingReqSnap] = await Promise.all([
+      const [friendSnap, existingReqSnap, reverseReqSnap] = await Promise.all([
         getDoc(doc(db, 'users', sender.id, 'friends', receiverId)),
         getDoc(doc(db, 'friendRequests', reqId)),
+        getDoc(doc(db, 'friendRequests', `freq_${receiverId}_${sender.id}`)),
       ]);
       if (friendSnap.exists()) {
         return true;
       }
       if (existingReqSnap.exists() && existingReqSnap.data()?.status === 'pending') {
+        return true;
+      }
+      if (reverseReqSnap.exists() && reverseReqSnap.data()?.status === 'pending') {
         return true;
       }
     } catch {}
@@ -3332,12 +3336,16 @@ export async function declineFriendRequestInDB(
   }
 
   if (requestId || senderId) {
-    liveChatBus?.postMessage({
+    const resolvedPayload = {
       type: 'FRIEND_REQUEST_RESOLVED',
       requestId: requestId || (senderId ? `freq_${senderId}_${currentUserId}` : undefined),
       senderId,
       resolvedAt: now
-    });
+    };
+    liveChatBus?.postMessage(resolvedPayload);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: resolvedPayload }));
+    }
   }
 }
 

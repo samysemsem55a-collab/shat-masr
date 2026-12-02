@@ -513,8 +513,8 @@ export default function App() {
   const [isFriendRequestsOpen, setIsFriendRequestsOpen] = useState(false);
 
   const unreadFriendRequestsCount = useMemo(
-    () => pendingFriendRequests.filter((r) => !seenFriendRequestIds.has(`${r.id}:${r.createdAt || 0}`)).length,
-    [pendingFriendRequests, seenFriendRequestIds]
+    () => pendingFriendRequests.length,
+    [pendingFriendRequests.length]
   );
 
   // Real-time Top Floating Banners (Global Join, DM Notice, Friend Request, Room Invites, Owner Join Requests, Game Challenges, App Update)
