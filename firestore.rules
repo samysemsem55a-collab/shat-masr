@@ -78,6 +78,10 @@ service cloud.firestore {
       match /presence/{presenceId} {
         allow read, write: if true;
       }
+
+      match /chat_games/{gameId} {
+        allow read, write: if true;
+      }
     }
 
     // Direct Messages security: Read and write conversations and their messages
@@ -155,6 +159,14 @@ service cloud.firestore {
     }
 
     match /tic_tac_toe_matches/{matchId} {
+      allow read, write: if true;
+    }
+
+    match /ludo_matchmaking_queue/{entryId} {
+      allow read, write: if true;
+    }
+
+    match /chat_games/{gameId} {
       allow read, write: if true;
     }
 

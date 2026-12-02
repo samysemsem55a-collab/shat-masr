@@ -954,15 +954,13 @@ function pickHigherMessageStatus(
 
 function mergeTwoMessages(prev: Message | undefined, next: Message): Message {
   if (!prev) return next;
-  const nextHasReactions = next.reactions && Object.keys(next.reactions).length > 0;
-  const prevHasReactions = prev.reactions && Object.keys(prev.reactions).length > 0;
   return {
     ...prev,
     ...next,
     status: pickHigherMessageStatus(prev.status, next.status),
-    reactions: nextHasReactions ? next.reactions : (prevHasReactions ? prev.reactions : next.reactions || {}),
-    userReactions: nextHasReactions ? next.userReactions : (prevHasReactions ? prev.userReactions : next.userReactions || {}),
-    reactionUsers: nextHasReactions ? next.reactionUsers : (prevHasReactions ? prev.reactionUsers : next.reactionUsers || {}),
+    reactions: next.reactions !== undefined ? next.reactions : (prev.reactions || {}),
+    userReactions: next.userReactions !== undefined ? next.userReactions : (prev.userReactions || {}),
+    reactionUsers: next.reactionUsers !== undefined ? next.reactionUsers : (prev.reactionUsers || {}),
   };
 }
 
@@ -1188,6 +1186,12 @@ export function subscribeToRoomMessages(
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'ROOM_MESSAGE_DELETED' && detail?.roomId === roomId && detail?.messageId) {
       applyDeletedRoomMsg(String(detail.messageId));
+    } else if (detail?.type === 'MESSAGE_REACTION_UPDATE' && detail?.roomId === roomId && detail?.updatedMessage?.id) {
+      const m = detail.updatedMessage as Message;
+      if (deletedIds.has(m.id)) return;
+      localMsgsMap.set(m.id, mergeTwoMessages(localMsgsMap.get(m.id), m));
+      if (fsMsgsMap.has(m.id)) fsMsgsMap.set(m.id, mergeTwoMessages(fsMsgsMap.get(m.id), m));
+      emitMerged();
     }
   };
 
@@ -5364,6 +5368,92 @@ export async function markRoomPrivateMessagesAsRead(
   }
 }
 
+function computeNextMessageReactions(
+  source: {
+    reactions?: Record<string, number>;
+    userReactions?: Record<string, string>;
+    reactionUsers?: Record<string, string[]>;
+  },
+  emoji: string,
+  userId: string,
+  userName: string
+): {
+  reactions: Record<string, number>;
+  userReactions: Record<string, string>;
+  reactionUsers: Record<string, string[]>;
+} {
+  const nextReactions: Record<string, number> = { ...(source.reactions || {}) };
+  const nextUserReactions: Record<string, string> = { ...(source.userReactions || {}) };
+  const nextReactionUsers: Record<string, string[]> = {};
+  if (source.reactionUsers) {
+    Object.keys(source.reactionUsers).forEach((k) => {
+      if (Array.isArray(source.reactionUsers![k])) {
+        nextReactionUsers[k] = [...source.reactionUsers![k]];
+      }
+    });
+  }
+
+  const existingReaction = nextUserReactions[userId];
+  if (existingReaction === emoji) {
+    nextReactions[emoji] = Math.max(0, (nextReactions[emoji] || 1) - 1);
+    if (nextReactions[emoji] === 0) delete nextReactions[emoji];
+    delete nextUserReactions[userId];
+    if (nextReactionUsers[emoji]) {
+      nextReactionUsers[emoji] = nextReactionUsers[emoji].filter((name) => name !== userName);
+      if (nextReactionUsers[emoji].length === 0) delete nextReactionUsers[emoji];
+    }
+  } else {
+    if (existingReaction && nextReactions[existingReaction]) {
+      nextReactions[existingReaction] = Math.max(0, nextReactions[existingReaction] - 1);
+      if (nextReactions[existingReaction] === 0) delete nextReactions[existingReaction];
+      if (nextReactionUsers[existingReaction]) {
+        nextReactionUsers[existingReaction] = nextReactionUsers[existingReaction].filter((name) => name !== userName);
+        if (nextReactionUsers[existingReaction].length === 0) delete nextReactionUsers[existingReaction];
+      }
+    }
+    nextReactions[emoji] = (nextReactions[emoji] || 0) + 1;
+    nextUserReactions[userId] = emoji;
+    if (!nextReactionUsers[emoji]) nextReactionUsers[emoji] = [];
+    if (!nextReactionUsers[emoji].includes(userName)) {
+      nextReactionUsers[emoji].push(userName);
+    }
+  }
+
+  return {
+    reactions: nextReactions,
+    userReactions: nextUserReactions,
+    reactionUsers: nextReactionUsers,
+  };
+}
+
+function broadcastRoomReactionUpdate(roomId: string, messageId: string, updatedMsg: Message): void {
+  realtimeSocket.sendMessageReaction(
+    roomId,
+    messageId,
+    updatedMsg.reactions || {},
+    updatedMsg.userReactions || {},
+    updatedMsg.reactionUsers || {}
+  );
+  liveChatBus?.postMessage({
+    type: 'MESSAGE_REACTION_UPDATE',
+    roomId,
+    messageId,
+    updatedMessage: updatedMsg,
+  });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('shat_masr_sync_event', {
+        detail: {
+          type: 'MESSAGE_REACTION_UPDATE',
+          roomId,
+          messageId,
+          updatedMessage: updatedMsg,
+        },
+      })
+    );
+  }
+}
+
 export async function toggleMessageReaction(
   roomId: string,
   messageId: string,
@@ -5372,92 +5462,106 @@ export async function toggleMessageReaction(
   userName: string,
   fallbackMessage?: Message
 ): Promise<void> {
+  if (!roomId || !messageId || !emoji || !userId) return;
   const localKey = `messages_room_${roomId}`;
   let updatedMsg: Message | null = null;
 
   try {
     const raw = localStorage.getItem(localKey);
     const list: Message[] = raw ? JSON.parse(raw) : [];
-    let target = list.find(m => m.id === messageId);
+    let target = list.find((m) => m.id === messageId);
     if (!target && fallbackMessage) {
       target = { ...fallbackMessage };
       list.push(target);
     }
-
     if (target) {
-      const nextReactions: Record<string, number> = { ...(target.reactions || {}) };
-      const nextUserReactions: Record<string, string> = { ...(target.userReactions || {}) };
-      const nextReactionUsers: Record<string, string[]> = {};
-      if (target.reactionUsers) {
-        Object.keys(target.reactionUsers).forEach(k => {
-          nextReactionUsers[k] = [...target.reactionUsers![k]];
-        });
-      }
-
-      const existingReaction = nextUserReactions[userId];
-      if (existingReaction === emoji) {
-        nextReactions[emoji] = Math.max(0, (nextReactions[emoji] || 1) - 1);
-        if (nextReactions[emoji] === 0) delete nextReactions[emoji];
-        delete nextUserReactions[userId];
-        if (nextReactionUsers[emoji]) {
-          nextReactionUsers[emoji] = nextReactionUsers[emoji].filter(name => name !== userName);
-        }
-      } else {
-        if (existingReaction && nextReactions[existingReaction]) {
-          nextReactions[existingReaction] = Math.max(0, nextReactions[existingReaction] - 1);
-          if (nextReactions[existingReaction] === 0) delete nextReactions[existingReaction];
-          if (nextReactionUsers[existingReaction]) {
-            nextReactionUsers[existingReaction] = nextReactionUsers[existingReaction].filter(name => name !== userName);
-          }
-        }
-        nextReactions[emoji] = (nextReactions[emoji] || 0) + 1;
-        nextUserReactions[userId] = emoji;
-        if (!nextReactionUsers[emoji]) nextReactionUsers[emoji] = [];
-        if (!nextReactionUsers[emoji].includes(userName)) {
-          nextReactionUsers[emoji].push(userName);
-        }
-      }
-
-      target.reactions = nextReactions;
-      target.userReactions = nextUserReactions;
-      target.reactionUsers = nextReactionUsers;
-      updatedMsg = target;
+      const computed = computeNextMessageReactions(target, emoji, userId, userName);
+      target.reactions = computed.reactions;
+      target.userReactions = computed.userReactions;
+      target.reactionUsers = computed.reactionUsers;
+      updatedMsg = { ...target };
       localStorage.setItem(localKey, JSON.stringify(list));
     }
   } catch {}
 
-  if (!updatedMsg) return;
+  if (!updatedMsg && fallbackMessage) {
+    const computed = computeNextMessageReactions(fallbackMessage, emoji, userId, userName);
+    updatedMsg = {
+      ...fallbackMessage,
+      reactions: computed.reactions,
+      userReactions: computed.userReactions,
+      reactionUsers: computed.reactionUsers,
+    };
+  }
 
-  // Broadcast across tabs & WebSocket server
-  realtimeSocket.sendMessageReaction(
-    roomId,
-    messageId,
-    updatedMsg.reactions || {},
-    updatedMsg.userReactions || {},
-    updatedMsg.reactionUsers || {}
-  );
+  if (updatedMsg) {
+    broadcastRoomReactionUpdate(roomId, messageId, updatedMsg);
+  }
 
-  liveChatBus?.postMessage({
-    type: 'MESSAGE_REACTION_UPDATE',
-    roomId,
-    messageId,
-    updatedMessage: updatedMsg
-  });
-
-  // Firestore real-time update
+  // Atomic Firestore transaction so simultaneous ❤️ taps never overwrite each other
   if (db) {
+    const msgDocRef = doc(db, 'rooms', roomId, 'messages', messageId);
     try {
-      await setDoc(
-        doc(db, 'rooms', roomId, 'messages', messageId),
-        {
-          reactions: updatedMsg.reactions || {},
-          userReactions: updatedMsg.userReactions || {},
-          reactionUsers: updatedMsg.reactionUsers || {}
-        },
-        { merge: true }
-      );
+      const committedReactions = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(msgDocRef);
+        const base = snap.exists() ? (snap.data() as any) : (fallbackMessage || updatedMsg || {});
+        const computed = computeNextMessageReactions(base, emoji, userId, userName);
+        if (snap.exists()) {
+          tx.set(
+            msgDocRef,
+            {
+              reactions: computed.reactions,
+              userReactions: computed.userReactions,
+              reactionUsers: computed.reactionUsers,
+            },
+            { merge: true }
+          );
+        } else if (fallbackMessage) {
+          tx.set(
+            msgDocRef,
+            {
+              id: messageId,
+              text: fallbackMessage.content || fallbackMessage.text || '',
+              content: fallbackMessage.content || fallbackMessage.text || '',
+              userId: fallbackMessage.senderId,
+              senderId: fallbackMessage.senderId,
+              userName: fallbackMessage.senderName,
+              senderName: fallbackMessage.senderName,
+              type: fallbackMessage.type || 'text',
+              createdAt: fallbackMessage.createdAt || Date.now(),
+              timestamp: fallbackMessage.timestamp || Date.now(),
+              reactions: computed.reactions,
+              userReactions: computed.userReactions,
+              reactionUsers: computed.reactionUsers,
+            },
+            { merge: true }
+          );
+        }
+        return computed;
+      });
+
+      if (updatedMsg) {
+        const syncedMsg: Message = {
+          ...updatedMsg,
+          reactions: committedReactions.reactions,
+          userReactions: committedReactions.userReactions,
+          reactionUsers: committedReactions.reactionUsers,
+        };
+        try {
+          const raw = localStorage.getItem(localKey);
+          const list: Message[] = raw ? JSON.parse(raw) : [];
+          const idx = list.findIndex((m) => m.id === messageId);
+          if (idx >= 0) {
+            list[idx] = syncedMsg;
+          } else {
+            list.push(syncedMsg);
+          }
+          localStorage.setItem(localKey, JSON.stringify(list));
+        } catch {}
+        broadcastRoomReactionUpdate(roomId, messageId, syncedMsg);
+      }
     } catch (e) {
-      console.warn("Firestore reaction update notice:", e);
+      handleFirestoreError(e, OperationType.UPDATE, `rooms/${roomId}/messages/${messageId}/reactions`);
     }
   }
 }
@@ -8987,87 +9091,6 @@ export function subscribeToRealtimeFirestoreHealth(
   );
 }
 
-export function subscribeToLeaderboardUsers(
-  onLeaderboard: (leaders: User[]) => void
-): () => void {
-  const scoreFor = (u: User) =>
-    (Number(u.ratingPoints) || 0) +
-    Math.floor((Number(u.coins) || 0) / 25) +
-    (Number(u.giftsReceivedCount) || 0) * 15;
-
-  const userMap = new Map<string, User>();
-  const rtdbOnlineSet = new Set<string>();
-  const emitSorted = () => {
-    const list = Array.from(userMap.values())
-      .filter((u) => u && u.id && !u.isBanned && u.id !== 'system_bot')
-      .map((u) => ({
-        ...u,
-        isOnline: rtdbOnlineSet.has(u.id),
-        status: (rtdbOnlineSet.has(u.id) ? (u.status === 'offline' ? 'online' : u.status) : 'offline') as User['status']
-      }))
-      .sort((a, b) => scoreFor(b) - scoreFor(a))
-      .slice(0, 15);
-    onLeaderboard(list);
-  };
-
-  let unsubUsers: (() => void) | null = null;
-
-  if (db) {
-    try {
-      unsubUsers = onSnapshot(
-        query(collection(db, 'users'), limit(50)),
-        (snap) => {
-          snap.docs.forEach((docSnap) => {
-            const d = docSnap.data();
-            userMap.set(docSnap.id, {
-              ...userMap.get(docSnap.id),
-              id: docSnap.id,
-              name: d.name || 'عضو',
-              username: d.username || 'user',
-              avatar: d.avatar || '',
-              countryFlag: d.countryFlag || '🇪🇬',
-              country: d.country || 'مصر',
-              role: d.role || 'member',
-              vipBadge: d.vipBadge || '',
-              coins: Number(d.coins) || 0,
-              ratingPoints: Number(d.ratingPoints) || 0,
-              giftsReceivedCount: Number(d.giftsReceivedCount) || 0,
-              level: Number(d.level) || 1,
-              isBanned: Boolean(d.isBanned),
-              status: d.status || 'online',
-            } as User);
-          });
-          emitSorted();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'users/leaderboard');
-        }
-      );
-    } catch (e) {
-      console.warn('Leaderboard subscription setup notice:', e);
-    }
-  }
-
-  const unsubPresence = subscribeSharedRtdbPresence((val) => {
-    const now = getServerNowMs();
-    rtdbOnlineSet.clear();
-    if (val && typeof val === 'object') {
-      Object.entries(val).forEach(([uid, uData]: [string, any]) => {
-        if (!uData || typeof uData !== 'object') return;
-        const seen = resolveTimestampMs(uData.lastSeen ?? uData.lastSeenMs) || 0;
-        if (uData.isOnline === true && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
-          rtdbOnlineSet.add(uid);
-        }
-      });
-    }
-    emitSorted();
-  });
-
-  return () => {
-    if (unsubUsers) unsubUsers();
-    unsubPresence();
-  };
-}
 
 // ==========================================
 // 27. LIVE ROOM LAST MESSAGES, GIFT STATS, PROFILE SYNC PROPAGATION & APP UPDATE NOTICES
@@ -10454,702 +10477,8 @@ export function subscribeToOwnerRoomJoinRequests(
   };
 }
 
-// ==========================================
-// 32. REAL-TIME GAME CHALLENGES & LIVE TIC-TAC-TOE MATCHES (Dedicated onSnapshot)
-// ==========================================
-export interface GameChallengeInvite {
-  id: string;
-  matchId: string;
-  gameType: 'tictactoe';
-  fromId: string;
-  fromName: string;
-  fromAvatar?: string;
-  targetId: string;
-  wager: number;
-  status: 'pending' | 'accepted' | 'declined';
-  createdAt: number;
-}
+// Leaderboard, TicTacToe, and Ludo services live in src/modules/games/ and src/modules/ludo/
 
-export interface TicTacToeMatchState {
-  id: string;
-  playerXId: string;
-  playerXName: string;
-  playerXAvatar?: string;
-  playerOId: string;
-  playerOName?: string;
-  playerOAvatar?: string;
-  board: Array<'X' | 'O' | null>;
-  turn: 'X' | 'O';
-  wager: number;
-  status: 'pending' | 'active' | 'declined' | 'forfeited';
-  rematchSeq: number;
-  forfeitedBy?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export async function sendGameChallengeInvite(params: {
-  matchId: string;
-  fromUser: User;
-  targetUserId: string;
-  wager: number;
-  gameType?: 'tictactoe';
-}): Promise<void> {
-  const { matchId, fromUser, targetUserId, wager, gameType = 'tictactoe' } = params;
-  if (!matchId || !fromUser?.id || !targetUserId) return;
-  const now = getServerNowMs();
-
-  if (db) {
-    try {
-      await setDoc(doc(db, 'tic_tac_toe_matches', matchId), {
-        id: matchId,
-        playerXId: fromUser.id,
-        playerXName: fromUser.name || 'عضو شات مصر',
-        playerXAvatar: fromUser.avatar || '',
-        playerOId: targetUserId,
-        playerOName: '',
-        playerOAvatar: '',
-        board: Array(9).fill(null),
-        turn: 'X',
-        wager: Number(wager) || 0,
-        status: 'pending',
-        rematchSeq: 0,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      await setDoc(doc(db, 'users', targetUserId, 'game_challenges', matchId), {
-        id: matchId,
-        matchId,
-        gameType,
-        fromId: fromUser.id,
-        fromName: fromUser.name || 'عضو شات مصر',
-        fromAvatar: fromUser.avatar || '',
-        targetId: targetUserId,
-        wager: Number(wager) || 0,
-        status: 'pending',
-        createdAtMs: now,
-        createdAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `game_challenges/${matchId}`);
-    }
-  }
-}
-
-export function subscribeToIncomingGameChallenges(
-  userId: string,
-  onChallenges: (challenges: GameChallengeInvite[]) => void
-): () => void {
-  if (!userId || !db) return () => {};
-  let unsubFirestoreChallenges: (() => void) | null = null;
-  try {
-    const q = query(
-      collection(db, 'users', userId, 'game_challenges'),
-      where('status', '==', 'pending')
-    );
-    unsubFirestoreChallenges = onSnapshot(
-      q,
-      (snap) => {
-        const now = Date.now();
-        const list: GameChallengeInvite[] = snap.docs
-          .map((d) => {
-            const data = d.data() as any;
-            return {
-              id: data.id || d.id,
-              matchId: String(data.matchId || d.id),
-              gameType: (data.gameType || 'tictactoe') as 'tictactoe',
-              fromId: String(data.fromId || ''),
-              fromName: String(data.fromName || 'عضو شات مصر'),
-              fromAvatar: data.fromAvatar || '',
-              targetId: String(data.targetId || userId),
-              wager: Number(data.wager) || 0,
-              status: (data.status || 'pending') as GameChallengeInvite['status'],
-              createdAt: resolveTimestampMs(data.createdAt) ?? (Number(data.createdAtMs) || now),
-            };
-          })
-          // Ignore stale invites older than 10 minutes
-          .filter((c) => now - (c.createdAt || now) < 600000)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        onChallenges(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `users/${userId}/game_challenges`);
-      }
-    );
-  } catch {}
-  return () => {
-    if (unsubFirestoreChallenges) unsubFirestoreChallenges();
-  };
-}
-
-export async function respondToGameChallenge(params: {
-  userId: string;
-  matchId: string;
-  acceptorUser: User;
-  status: 'accepted' | 'declined';
-}): Promise<void> {
-  const { userId, matchId, acceptorUser, status } = params;
-  if (!userId || !matchId || !db) return;
-  try {
-    await setDoc(
-      doc(db, 'users', userId, 'game_challenges', matchId),
-      { status, updatedAt: Date.now() },
-      { merge: true }
-    );
-    await setDoc(
-      doc(db, 'tic_tac_toe_matches', matchId),
-      {
-        status: status === 'accepted' ? 'active' : 'declined',
-        playerOName: acceptorUser.name || 'منافس',
-        playerOAvatar: acceptorUser.avatar || '',
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `tic_tac_toe_matches/${matchId}`);
-  }
-}
-
-export function subscribeToGameMatch(
-  matchId: string,
-  onMatch: (match: TicTacToeMatchState | null) => void
-): () => void {
-  if (!matchId || !db) return () => {};
-  let unsubFirestoreMatch: (() => void) | null = null;
-  try {
-    unsubFirestoreMatch = onSnapshot(
-      doc(db, 'tic_tac_toe_matches', matchId),
-      (snap) => {
-        if (!snap.exists()) {
-          onMatch(null);
-          return;
-        }
-        const data = snap.data() as any;
-        onMatch({
-          id: snap.id,
-          playerXId: String(data.playerXId || ''),
-          playerXName: String(data.playerXName || 'منافس'),
-          playerXAvatar: data.playerXAvatar || '',
-          playerOId: String(data.playerOId || ''),
-          playerOName: data.playerOName || '',
-          playerOAvatar: data.playerOAvatar || '',
-          board: Array.isArray(data.board) && data.board.length === 9 ? data.board : Array(9).fill(null),
-          turn: data.turn === 'O' ? 'O' : 'X',
-          wager: Number(data.wager) || 0,
-          status: (data.status || 'pending') as TicTacToeMatchState['status'],
-          rematchSeq: Number(data.rematchSeq) || 0,
-          forfeitedBy: data.forfeitedBy || undefined,
-          createdAt: resolveTimestampMs(data.createdAt) ?? Date.now(),
-          updatedAt: resolveTimestampMs(data.updatedAt) ?? Date.now(),
-        });
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.GET, `tic_tac_toe_matches/${matchId}`);
-      }
-    );
-  } catch {}
-  return () => {
-    if (unsubFirestoreMatch) unsubFirestoreMatch();
-  };
-}
-
-export async function updateGameMatchState(
-  matchId: string,
-  patch: Partial<TicTacToeMatchState>
-): Promise<void> {
-  if (!matchId || !db) return;
-  try {
-    await setDoc(
-      doc(db, 'tic_tac_toe_matches', matchId),
-      {
-        ...patch,
-        updatedAt: Date.now(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `tic_tac_toe_matches/${matchId}`);
-  }
-}
-
-// ============================================================================
-// Dedicated Isolated Ludo Game Match, Invites & Emotions Service
-// ============================================================================
-
-export type LudoColor = 'red' | 'green' | 'yellow' | 'blue';
-
-export interface LudoSeat {
-  color: LudoColor;
-  playerType: 'human' | 'bot' | 'empty';
-  userId: string;
-  name: string;
-  avatar?: string;
-  joined: boolean;
-}
-
-export interface LudoReaction {
-  id: string;
-  senderId: string;
-  senderName: string;
-  color: LudoColor;
-  emoji: string;
-  label?: string;
-  createdAt: number;
-}
-
-export interface LudoMatchState {
-  id: string;
-  hostId: string;
-  hostName: string;
-  playerCount: 2 | 3 | 4;
-  wager: number;
-  status: 'lobby' | 'playing' | 'finished' | 'cancelled';
-  seats: LudoSeat[];
-  tokens: Record<LudoColor, number[]>;
-  turnIndex: number;
-  diceValue: number | null;
-  phase: 'roll' | 'move';
-  consecutiveSixes: number;
-  lastActionText?: string;
-  winnerColor?: LudoColor | null;
-  winnerName?: string;
-  latestReaction?: LudoReaction | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface LudoInvite {
-  id: string;
-  matchId: string;
-  hostId: string;
-  hostName: string;
-  hostAvatar?: string;
-  targetId: string;
-  seatColor?: LudoColor;
-  playerCount: 2 | 3 | 4;
-  wager: number;
-  status: 'pending' | 'accepted' | 'declined';
-  createdAt: number;
-}
-
-export async function createLudoMatch(match: LudoMatchState): Promise<void> {
-  if (!db || !match?.id || !match?.hostId) return;
-  try {
-    await setDoc(
-      doc(db, 'users', match.hostId, 'ludo_matches', match.id),
-      {
-        ...match,
-        createdAt: match.createdAt || getServerNowMs(),
-        updatedAt: getServerNowMs(),
-      }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `users/${match.hostId}/ludo_matches/${match.id}`);
-  }
-}
-
-export async function updateLudoMatch(
-  hostId: string,
-  matchId: string,
-  patch: Partial<LudoMatchState>
-): Promise<void> {
-  if (!db || !hostId || !matchId) return;
-  try {
-    await setDoc(
-      doc(db, 'users', hostId, 'ludo_matches', matchId),
-      {
-        ...patch,
-        updatedAt: getServerNowMs(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
-  }
-}
-
-export function subscribeToLudoMatch(
-  hostId: string,
-  matchId: string,
-  onMatch: (match: LudoMatchState | null) => void
-): () => void {
-  if (!db || !hostId || !matchId) return () => {};
-  let unsub: (() => void) | null = null;
-  try {
-    unsub = onSnapshot(
-      doc(db, 'users', hostId, 'ludo_matches', matchId),
-      (snap) => {
-        if (!snap.exists()) {
-          onMatch(null);
-          return;
-        }
-        const data = snap.data() as any;
-        onMatch({
-          id: snap.id,
-          hostId: String(data.hostId || hostId),
-          hostName: String(data.hostName || 'لاعب'),
-          playerCount: (data.playerCount === 2 || data.playerCount === 3 || data.playerCount === 4 ? data.playerCount : 2),
-          wager: Number(data.wager) || 0,
-          status: (data.status || 'lobby') as LudoMatchState['status'],
-          seats: Array.isArray(data.seats) ? data.seats : [],
-          tokens: data.tokens && typeof data.tokens === 'object'
-            ? data.tokens
-            : { red: [-1, -1, -1, -1], green: [-1, -1, -1, -1], yellow: [-1, -1, -1, -1], blue: [-1, -1, -1, -1] },
-          turnIndex: Number(data.turnIndex) || 0,
-          diceValue: typeof data.diceValue === 'number' ? data.diceValue : null,
-          phase: data.phase === 'move' ? 'move' : 'roll',
-          consecutiveSixes: Number(data.consecutiveSixes) || 0,
-          lastActionText: data.lastActionText || '',
-          winnerColor: data.winnerColor || null,
-          winnerName: data.winnerName || '',
-          latestReaction: data.latestReaction || null,
-          createdAt: resolveTimestampMs(data.createdAt) ?? Date.now(),
-          updatedAt: resolveTimestampMs(data.updatedAt) ?? Date.now(),
-        });
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.GET, `users/${hostId}/ludo_matches/${matchId}`);
-      }
-    );
-  } catch {}
-  return () => {
-    if (unsub) unsub();
-  };
-}
-
-export async function sendLudoInvite(params: {
-  matchId: string;
-  hostUser: User;
-  targetUserId: string;
-  seatColor?: LudoColor;
-  playerCount: 2 | 3 | 4;
-  wager: number;
-}): Promise<void> {
-  const { matchId, hostUser, targetUserId, seatColor, playerCount, wager } = params;
-  if (!db || !matchId || !hostUser?.id || !targetUserId) return;
-  const now = getServerNowMs();
-  try {
-    await setDoc(doc(db, 'users', targetUserId, 'ludo_invites', matchId), {
-      id: matchId,
-      matchId,
-      hostId: hostUser.id,
-      hostName: hostUser.name || 'عضو شات مصر',
-      hostAvatar: hostUser.avatar || '',
-      targetId: targetUserId,
-      seatColor: seatColor || 'yellow',
-      playerCount,
-      wager: Number(wager) || 0,
-      status: 'pending',
-      createdAtMs: now,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/ludo_invites/${matchId}`);
-  }
-}
-
-export function subscribeToIncomingLudoInvites(
-  userId: string,
-  onInvites: (invites: LudoInvite[]) => void
-): () => void {
-  if (!db || !userId) return () => {};
-  let unsub: (() => void) | null = null;
-  try {
-    const q = query(
-      collection(db, 'users', userId, 'ludo_invites'),
-      where('status', '==', 'pending')
-    );
-    unsub = onSnapshot(
-      q,
-      (snap) => {
-        const now = getServerNowMs();
-        const list: LudoInvite[] = snap.docs
-          .map((d) => {
-            const data = d.data() as any;
-            return {
-              id: data.id || d.id,
-              matchId: String(data.matchId || d.id),
-              hostId: String(data.hostId || ''),
-              hostName: String(data.hostName || 'عضو شات مصر'),
-              hostAvatar: data.hostAvatar || '',
-              targetId: String(data.targetId || userId),
-              seatColor: (data.seatColor || 'yellow') as LudoColor,
-              playerCount: (data.playerCount === 3 || data.playerCount === 4 ? data.playerCount : 2) as 2 | 3 | 4,
-              wager: Number(data.wager) || 0,
-              status: (data.status || 'pending') as LudoInvite['status'],
-              createdAt: resolveTimestampMs(data.createdAt ?? data.createdAtMs) ?? now,
-            };
-          })
-          .filter((inv) => now - (inv.createdAt || now) < 600000)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        onInvites(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `users/${userId}/ludo_invites`);
-      }
-    );
-  } catch {}
-  return () => {
-    if (unsub) unsub();
-  };
-}
-
-export interface LudoAcceptNotice {
-  id: string;
-  matchId: string;
-  hostId: string;
-  acceptorId: string;
-  acceptorName: string;
-  acceptorAvatar?: string;
-  status: 'unread' | 'seen';
-  createdAt: number;
-}
-
-export async function respondToLudoInvite(params: {
-  userId: string;
-  hostId: string;
-  matchId: string;
-  acceptorUser: User;
-  status: 'accepted' | 'declined';
-}): Promise<void> {
-  const { userId, hostId, matchId, acceptorUser, status } = params;
-  if (!db || !userId || !hostId || !matchId) return;
-  const now = getServerNowMs();
-  try {
-    const inviteRef = doc(db, 'users', userId, 'ludo_invites', matchId);
-    if (status !== 'accepted') {
-      await setDoc(inviteRef, { status, updatedAt: now }, { merge: true });
-      return;
-    }
-
-    const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
-    const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
-
-    const [, snap] = await Promise.all([
-      setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }),
-      getDoc(matchRef),
-    ]);
-
-    const writes: Promise<unknown>[] = [
-      setDoc(acceptRef, {
-        id: matchId,
-        matchId,
-        hostId,
-        acceptorId: acceptorUser.id,
-        acceptorName: acceptorUser.name || 'لاعب',
-        acceptorAvatar: acceptorUser.avatar || '',
-        inviteStatus: 'accepted',
-        status: 'unread',
-        createdAtMs: now,
-      }),
-    ];
-
-    if (snap.exists()) {
-      const data = snap.data() as LudoMatchState;
-      const seats = Array.isArray(data.seats) ? [...data.seats] : [];
-      let updated = false;
-      const nextSeats = seats.map((s) => {
-        if (s.userId === acceptorUser.id) {
-          updated = true;
-          return { ...s, playerType: 'human' as const, name: acceptorUser.name, avatar: acceptorUser.avatar || '', joined: true };
-        }
-        return s;
-      });
-      if (!updated) {
-        const openIdx = nextSeats.findIndex((s) => !s.joined || s.playerType === 'empty' || s.playerType === 'bot');
-        if (openIdx >= 0) {
-          nextSeats[openIdx] = {
-            ...nextSeats[openIdx],
-            playerType: 'human',
-            userId: acceptorUser.id,
-            name: acceptorUser.name || 'لاعب',
-            avatar: acceptorUser.avatar || '',
-            joined: true,
-          };
-          updated = true;
-        }
-      }
-      if (updated) {
-        const allHumansReady = nextSeats.every((s) => s.playerType === 'bot' || s.joined);
-        writes.push(
-          setDoc(
-            matchRef,
-            {
-              seats: nextSeats,
-              status: data.status === 'lobby' && allHumansReady ? 'playing' : data.status,
-              lastActionText: `انضم ${acceptorUser.name} إلى طاولة اللودو 🎲`,
-              updatedAt: now,
-            },
-            { merge: true }
-          )
-        );
-      }
-    }
-
-    await Promise.all(writes);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
-  }
-}
-
-export function subscribeToLudoAccepts(
-  hostId: string,
-  onAccepts: (accepts: LudoAcceptNotice[]) => void
-): () => void {
-  if (!db || !hostId) return () => {};
-  let unsub: (() => void) | null = null;
-  try {
-    const q = query(
-      collection(db, 'users', hostId, 'ludo_accepts'),
-      where('status', '==', 'unread')
-    );
-    unsub = onSnapshot(
-      q,
-      (snap) => {
-        const now = getServerNowMs();
-        const list: LudoAcceptNotice[] = snap.docs
-          .filter((d) => {
-            const data = d.data() as any;
-            return data.inviteStatus === 'accepted';
-          })
-          .map((d) => {
-            const data = d.data() as any;
-            return {
-              id: data.id || d.id,
-              matchId: String(data.matchId || d.id),
-              hostId: String(data.hostId || hostId),
-              acceptorId: String(data.acceptorId || ''),
-              acceptorName: String(data.acceptorName || 'لاعب'),
-              acceptorAvatar: data.acceptorAvatar || '',
-              status: (data.status || 'unread') as LudoAcceptNotice['status'],
-              createdAt: resolveTimestampMs(data.createdAtMs ?? data.createdAt) ?? now,
-            };
-          })
-          .filter((a) => now - (a.createdAt || now) < 180000)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        onAccepts(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, `users/${hostId}/ludo_accepts`);
-      }
-    );
-  } catch {}
-  return () => {
-    if (unsub) unsub();
-  };
-}
-
-export async function markLudoAcceptSeen(hostId: string, matchId: string): Promise<void> {
-  if (!db || !hostId || !matchId) return;
-  try {
-    await setDoc(
-      doc(db, 'users', hostId, 'ludo_accepts', matchId),
-      { status: 'seen', seenAtMs: getServerNowMs() },
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_accepts/${matchId}`);
-  }
-}
-
-export async function sendLudoReaction(
-  hostId: string,
-  matchId: string,
-  reaction: LudoReaction
-): Promise<void> {
-  if (!db || !hostId || !matchId) return;
-  try {
-    await setDoc(
-      doc(db, 'users', hostId, 'ludo_matches', matchId),
-      {
-        latestReaction: reaction,
-        updatedAt: getServerNowMs(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
-  }
-}
-
-export async function createAndSendPendingLudoInvite(params: {
-  hostUser: User;
-  targetUser: User;
-  playerCount?: 2 | 3 | 4;
-  wager?: number;
-}): Promise<string> {
-  const { hostUser, targetUser, playerCount = 2, wager = 0 } = params;
-  if (!db || !hostUser?.id || !targetUser?.id) return '';
-  const now = getServerNowMs();
-  const matchId = `ludo_${now}_${Math.random().toString(36).slice(2, 6)}`;
-  const colors: LudoColor[] =
-    playerCount === 2 ? ['red', 'yellow'] : playerCount === 3 ? ['red', 'green', 'yellow'] : ['red', 'green', 'yellow', 'blue'];
-  const seats: LudoSeat[] = colors.map((color, idx) => {
-    if (idx === 0) {
-      return {
-        color,
-        playerType: 'human',
-        userId: hostUser.id,
-        name: hostUser.name,
-        avatar: hostUser.avatar || '',
-        joined: true,
-      };
-    }
-    if (idx === 1) {
-      return {
-        color,
-        playerType: 'human',
-        userId: targetUser.id,
-        name: targetUser.name,
-        avatar: targetUser.avatar || '',
-        joined: false,
-      };
-    }
-    return {
-      color,
-      playerType: 'empty',
-      userId: '',
-      name: `في انتظار لاعب`,
-      avatar: '',
-      joined: false,
-    };
-  });
-  const match: LudoMatchState = {
-    id: matchId,
-    hostId: hostUser.id,
-    hostName: hostUser.name,
-    playerCount,
-    wager: Number(wager) || 0,
-    status: 'lobby',
-    seats,
-    tokens: {
-      red: [-1, -1, -1, -1],
-      green: [-1, -1, -1, -1],
-      yellow: [-1, -1, -1, -1],
-      blue: [-1, -1, -1, -1],
-    },
-    turnIndex: 0,
-    diceValue: null,
-    phase: 'roll',
-    consecutiveSixes: 0,
-    lastActionText: 'طاولة اللودو جاهزة • في انتظار قبول الدعوة 🎲',
-    winnerColor: null,
-    createdAt: now,
-    updatedAt: now,
-  };
-  await createLudoMatch(match);
-  await sendLudoInvite({
-    matchId,
-    hostUser,
-    targetUserId: targetUser.id,
-    seatColor: seats[1]?.color || 'yellow',
-    playerCount,
-    wager: Number(wager) || 0,
-  });
-  return matchId;
-}
 
 
 

@@ -397,6 +397,39 @@
         "lastSeen": { "type": "number" }
       },
       "required": ["id", "name"]
+    },
+    "LudoMatchmakingQueue": {
+      "title": "LudoMatchmakingQueue",
+      "description": "Live random matchmaking queue entry for 1v1 Ludo opponents",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "avatar": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "maxLength": 30 },
+        "vipBadge": { "type": "string", "maxLength": 50 },
+        "country": { "type": "string", "maxLength": 100 },
+        "countryFlag": { "type": "string", "maxLength": 10 },
+        "wager": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 },
+        "matchedMatchId": { "type": "string", "maxLength": 128 },
+        "matchedHostId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["userId", "status"]
+    },
+    "ChatGameSession": {
+      "title": "ChatGameSession",
+      "description": "Shared real-time Saraha (Truth) and Would You Rather game state scoped to global lobby or a chat room",
+      "type": "object",
+      "properties": {
+        "scopeId": { "type": "string", "maxLength": 160 },
+        "activeGame": { "type": "string", "maxLength": 40 },
+        "saraha": { "type": "object" },
+        "wouldYouRather": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["scopeId"]
     }
   },
   "firestore": {
@@ -519,6 +552,18 @@
     "/tic_tac_toe_matches/{matchId}": {
       "schema": "TicTacToeMatch",
       "description": "Live multiplayer Tic-Tac-Toe game results and wagers"
+    },
+    "/ludo_matchmaking_queue/{entryId}": {
+      "schema": "LudoMatchmakingQueue",
+      "description": "Live random matchmaking queue for finding real online Ludo players"
+    },
+    "/chat_games/{gameId}": {
+      "schema": "ChatGameSession",
+      "description": "Shared real-time Saraha and Would You Rather games across rooms and global games lobby"
+    },
+    "/rooms/{roomId}/chat_games/{gameId}": {
+      "schema": "ChatGameSession",
+      "description": "Room-scoped interactive chat game state"
     }
   }
 }

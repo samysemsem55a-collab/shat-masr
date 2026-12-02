@@ -1,0 +1,266 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2, Radio, Sparkles, Swords, UserPlus, X } from 'lucide-react';
+import { User } from '../../types/chat';
+import { AvatarWithFrame } from '../../components/AvatarWithFrame';
+import { VerifiedBadge } from '../../utils/verifiedBadge';
+import { sounds } from '../../utils/soundEffects';
+import { toast } from '../../utils/appToast';
+import {
+  joinLudoMatchmakingQueue,
+  leaveLudoMatchmakingQueue,
+  tryPairWithWaitingLudoPlayer,
+} from './ludoService';
+import { useLudoMatchmakingQueue } from './useLudoHooks';
+import { ActiveLudoRef, LudoMatchmakingQueueEntry } from './types';
+
+interface LudoControlMatchmakerProps {
+  currentUser: User;
+  onMatchFound: (matchRef: ActiveLudoRef) => void;
+  compact?: boolean;
+}
+
+export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
+  currentUser,
+  onMatchFound,
+  compact = false,
+}) => {
+  const [waitingList, setWaitingList] = useState<LudoMatchmakingQueueEntry[]>([]);
+  const [isQueued, setIsQueued] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [isPairing, setIsPairing] = useState(false);
+  const consumedMatchIdsRef = useRef<Set<string>>(new Set());
+  const mountedAtRef = useRef<number>(Date.now());
+  const isQueuedRef = useRef(false);
+  isQueuedRef.current = isQueued;
+
+  const handleQueueUpdate = useCallback(
+    (waiting: LudoMatchmakingQueueEntry[], allEntries: LudoMatchmakingQueueEntry[]) => {
+      const othersWaiting = waiting.filter((e) => e.userId !== currentUser.id);
+      setWaitingList(othersWaiting);
+
+      const selfEntry = allEntries.find((e) => e.userId === currentUser.id);
+      if (
+        selfEntry &&
+        selfEntry.status === 'matched' &&
+        selfEntry.matchedMatchId &&
+        selfEntry.matchedHostId &&
+        selfEntry.updatedAt >= mountedAtRef.current - 5000 &&
+        !consumedMatchIdsRef.current.has(selfEntry.matchedMatchId)
+      ) {
+        consumedMatchIdsRef.current.add(selfEntry.matchedMatchId);
+        setIsQueued(false);
+        setIsPairing(false);
+        sounds.playNotificationChime();
+        toast.success(
+          selfEntry.pairedWithName
+            ? `⚡ تم التوصيل مع ${selfEntry.pairedWithName}! انطلقت الطاولة`
+            : '⚡ تم إيجاد منافس عشوائي! انطلقت الطاولة'
+        );
+        onMatchFound({
+          hostId: selfEntry.matchedHostId,
+          matchId: selfEntry.matchedMatchId,
+        });
+        return;
+      }
+
+      const stillWaiting = Boolean(
+        selfEntry &&
+          selfEntry.status === 'waiting' &&
+          Date.now() - (selfEntry.updatedAt || Date.now()) < 180000
+      );
+      setIsQueued(stillWaiting);
+
+      if (stillWaiting && othersWaiting.length > 0 && !isPairing) {
+        const candidate = othersWaiting.find((o) => currentUser.id > o.userId);
+        if (candidate) {
+          setIsPairing(true);
+          tryPairWithWaitingLudoPlayer(currentUser, candidate)
+            .then((ref) => {
+              if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
+                consumedMatchIdsRef.current.add(ref.matchId);
+                setIsQueued(false);
+                sounds.playNotificationChime();
+                toast.success(`⚡ تم التوصيل مع ${candidate.name}!`);
+                onMatchFound(ref);
+              }
+            })
+            .finally(() => {
+              setIsPairing(false);
+            });
+        }
+      }
+    },
+    [currentUser, isPairing, onMatchFound]
+  );
+
+  useLudoMatchmakingQueue(Boolean(currentUser?.id), handleQueueUpdate);
+
+  useEffect(() => {
+    return () => {
+      if (isQueuedRef.current && currentUser?.id) {
+        leaveLudoMatchmakingQueue(currentUser.id).catch(() => {});
+      }
+    };
+  }, [currentUser?.id]);
+
+  const handleToggleQueue = async () => {
+    if (!currentUser?.id) return;
+    if (isQueued) {
+      setIsQueued(false);
+      await leaveLudoMatchmakingQueue(currentUser.id);
+      toast.info('تم الخروج من قائمة الانتظار العشوائي');
+      return;
+    }
+    setIsJoining(true);
+    try {
+      await joinLudoMatchmakingQueue(currentUser, 0);
+      setIsQueued(true);
+      toast.success('⚡ دخلت قائمة الكنترول العشوائي — جارٍ انتظار منافس...');
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  const handleChallengeQueuedPlayer = async (entry: LudoMatchmakingQueueEntry) => {
+    if (isPairing) return;
+    setIsPairing(true);
+    try {
+      const ref = await tryPairWithWaitingLudoPlayer(currentUser, entry);
+      if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
+        consumedMatchIdsRef.current.add(ref.matchId);
+        setIsQueued(false);
+        sounds.playNotificationChime();
+        toast.success(`⚡ بدأت مواجهة عشوائية مباشرة ضد ${entry.name}!`);
+        onMatchFound(ref);
+      } else {
+        toast.info('هذا اللاعب بدأ مباراة للتو — جرب لاعباً آخر أو انتظر في الكنترول');
+      }
+    } finally {
+      setIsPairing(false);
+    }
+  };
+
+  return (
+    <div
+      dir="rtl"
+      className={`rounded-2xl border transition ${
+        compact
+          ? 'p-3 bg-[#072154]/90 border-cyan-300/40 text-white'
+          : 'p-3.5 sm:p-4 bg-gradient-to-br from-slate-900 via-[#0d2862] to-indigo-950 border-cyan-400/50 text-white shadow-lg'
+      } space-y-2.5`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 flex items-center justify-center shrink-0 shadow-md">
+            <Radio className={`w-4.5 h-4.5 ${isQueued ? 'animate-pulse' : ''}`} />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-xs sm:text-sm font-black text-cyan-200 flex items-center gap-1.5 truncate">
+              <span>كنترول اللعب العشوائي المباشر</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-cyan-400/20 text-cyan-200 border border-cyan-300/40 text-[9px] font-black">
+                مباشر ({waitingList.length})
+              </span>
+            </h3>
+            <p className="text-[10.5px] text-sky-100/85 leading-snug">
+              ادخل طابور الكنترول للعب مع منافس عشوائي فوري (مستقل عن الأصدقاء، ويمكنك فتح ملف المنافس وإضافته)
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={isJoining || isPairing}
+          onClick={handleToggleQueue}
+          className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95 shadow-md ${
+            isQueued
+              ? 'bg-rose-500 hover:bg-rose-400 text-white'
+              : 'bg-gradient-to-r from-cyan-400 to-sky-400 hover:brightness-110 text-slate-950'
+          }`}
+        >
+          {isJoining || isPairing ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : isQueued ? (
+            <X className="w-3.5 h-3.5" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5" />
+          )}
+          <span>{isQueued ? 'إلغاء البحث العشوائي' : 'ابحث عن منافس عشوائي ⚡'}</span>
+        </button>
+      </div>
+
+      {isQueued && (
+        <div className="px-3 py-2 rounded-xl bg-cyan-500/15 border border-cyan-300/35 flex items-center justify-between gap-2 text-[11px] font-bold text-cyan-100">
+          <div className="flex items-center gap-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300 shrink-0" />
+            <span>أنت الآن في طابور الكنترول — سيتم توصيلك فور انضمام لاعب آخر!</span>
+          </div>
+        </div>
+      )}
+
+      {waitingList.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <div className="text-[10.5px] font-black text-cyan-200/90 flex items-center gap-1">
+            <UserPlus className="w-3 h-3" />
+            <span>لاعبون متاحون الآن في الكنترول:</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {waitingList.map((entry) => {
+              const fakeUser: User = {
+                id: entry.userId,
+                name: entry.name,
+                username: entry.userId,
+                avatar: entry.avatar || '',
+                bio: '',
+                country: entry.country || 'مصر',
+                countryFlag: entry.countryFlag || '🇪🇬',
+                role: entry.role || 'member',
+                coins: 0,
+                earningsEgp: 0,
+                earningsUsd: 0,
+                vipBadge: entry.vipBadge || '',
+                frameStyle: '',
+                profileWallpaper: '',
+                fontPreference: 'cairo',
+                isOnline: true,
+                status: 'online',
+                joinedAt: new Date().toISOString(),
+                gender: 'male',
+                level: 1,
+                likesReceived: 0,
+                giftsReceivedCount: 0,
+              };
+              return (
+                <div
+                  key={entry.userId}
+                  className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/10 border border-white/15"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AvatarWithFrame user={fakeUser} size="sm" showOnlineDot />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs font-black text-white truncate">{entry.name}</span>
+                        <VerifiedBadge verified={false} size="xs" />
+                      </div>
+                      <span className="text-[10px] text-cyan-200 font-bold">
+                        {entry.countryFlag || '🇪🇬'} جاهز للعب الآن
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isPairing}
+                    onClick={() => handleChallengeQueuedPlayer(entry)}
+                    className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-105 text-slate-950 text-[11px] font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95 shadow-xs"
+                  >
+                    <Swords className="w-3 h-3" />
+                    <span>العب</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

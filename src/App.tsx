@@ -7,8 +7,21 @@ import { Header } from './components/Header';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { RoomsView } from './components/RoomsView';
 import { RoomActiveView } from './components/RoomActiveView';
-import { GamesView, AcceptedExternalChallenge } from './components/GamesView';
-import { LudoGamePanel, ActiveLudoRef, PendingLudoStartRequest } from './components/LudoGamePanel';
+import { GamesView, AcceptedExternalChallenge } from './modules/games/GamesView';
+import { LudoGamePanel, ActiveLudoRef, PendingLudoStartRequest } from './modules/ludo/LudoGamePanel';
+import { GameChallengeInvite } from './modules/games/types';
+import { respondToGameChallenge } from './modules/games/gamesService';
+import { useIncomingGameChallenges } from './modules/games/useGamesHooks';
+import { LudoInvite, LudoAcceptNotice } from './modules/ludo/types';
+import {
+  respondToLudoInvite,
+  createAndSendPendingLudoInvite,
+  markLudoAcceptSeen,
+} from './modules/ludo/ludoService';
+import {
+  useIncomingLudoInvites,
+  useLudoAccepts,
+} from './modules/ludo/useLudoHooks';
 import { PrivateChatView } from './components/PrivateChatView';
 import { ProfileView } from './components/ProfileView';
 import { LuxuryGiftModal } from './components/LuxuryGiftModal';
@@ -75,8 +88,6 @@ import {
   sendRoomInvitation,
   subscribeToRoomInvitations,
   respondToRoomInvitation,
-  subscribeToIncomingGameChallenges,
-  respondToGameChallenge,
   logOutUser,
   sendFriendRequest,
   acceptFriendRequestInDB,
@@ -121,13 +132,6 @@ import {
   RealtimeUserNotification,
   RoomInvitation,
   OwnerRoomJoinRequest,
-  GameChallengeInvite,
-  LudoInvite,
-  subscribeToIncomingLudoInvites,
-  respondToLudoInvite,
-  createAndSendPendingLudoInvite,
-  subscribeToLudoAccepts,
-  markLudoAcceptSeen,
   AppUpdateNotice
 } from './services/firebase';
 import { isUserTrulyOnline, getServerNowMs, resolveTimestampMs } from './utils/presenceStatus';
@@ -1931,51 +1935,44 @@ export default function App() {
     }, [currentUser.id, isProfileReady]);
 
     // Dedicated onSnapshot listener: Incoming XO Game Challenges across all tabs & inside rooms
-    useEffect(() => {
-      if (!isProfileReady || !currentUser.id) return;
-      const unsub = subscribeToIncomingGameChallenges(currentUser.id, (challenges) => {
-        const next = challenges.find(
-          (ch) => ch.status === 'pending' && !dismissedGameChallengeIdsRef.current.has(ch.matchId)
-        );
-        if (next) {
-          setIncomingGameChallenge((prev) => {
-            if (prev?.matchId !== next.matchId) {
-              sounds.playNotificationChime();
-            }
-            return next;
-          });
-        } else {
-          setIncomingGameChallenge(null);
-        }
-      });
-      return () => unsub();
-    }, [currentUser.id, isProfileReady]);
+    const handleIncomingGameChallenges = useCallback((challenges: GameChallengeInvite[]) => {
+      const next = challenges.find(
+        (ch) => ch.status === 'pending' && !dismissedGameChallengeIdsRef.current.has(ch.matchId)
+      );
+      if (next) {
+        setIncomingGameChallenge((prev) => {
+          if (prev?.matchId !== next.matchId) {
+            sounds.playNotificationChime();
+          }
+          return next;
+        });
+      } else {
+        setIncomingGameChallenge(null);
+      }
+    }, []);
+    useIncomingGameChallenges(currentUser.id, isProfileReady, handleIncomingGameChallenges);
 
     // Dedicated isolated onSnapshot listener: Incoming Ludo Invites
-    useEffect(() => {
-      if (!isProfileReady || !currentUser.id) return;
-      const unsub = subscribeToIncomingLudoInvites(currentUser.id, (invites) => {
-        const next = invites.find(
-          (inv) => inv.status === 'pending' && !dismissedLudoInviteIdsRef.current.has(inv.matchId)
-        );
-        if (next) {
-          setIncomingLudoInvite((prev) => {
-            if (prev?.matchId !== next.matchId) {
-              sounds.playNotificationChime();
-            }
-            return next;
-          });
-        } else {
-          setIncomingLudoInvite(null);
-        }
-      });
-      return () => unsub();
-    }, [currentUser.id, isProfileReady]);
+    const handleIncomingLudoInvites = useCallback((invites: LudoInvite[]) => {
+      const next = invites.find(
+        (inv) => inv.status === 'pending' && !dismissedLudoInviteIdsRef.current.has(inv.matchId)
+      );
+      if (next) {
+        setIncomingLudoInvite((prev) => {
+          if (prev?.matchId !== next.matchId) {
+            sounds.playNotificationChime();
+          }
+          return next;
+        });
+      } else {
+        setIncomingLudoInvite(null);
+      }
+    }, []);
+    useIncomingLudoInvites(currentUser.id, isProfileReady, handleIncomingLudoInvites);
 
     // Dedicated isolated onSnapshot listener: Instant Ludo Invite Acceptance -> Auto-open Full Screen for Host
-    useEffect(() => {
-      if (!isProfileReady || !currentUser.id) return;
-      const unsub = subscribeToLudoAccepts(currentUser.id, (accepts) => {
+    const handleLudoAccepts = useCallback(
+      (accepts: LudoAcceptNotice[]) => {
         const newest = accepts.find((a) => !seenLudoAcceptIdsRef.current.has(a.matchId));
         if (!newest) return;
         seenLudoAcceptIdsRef.current.add(newest.matchId);
@@ -1987,9 +1984,10 @@ export default function App() {
         setActiveRoom(null);
         setCurrentTab('games');
         setIsLudoFullWindowOpen(true);
-      });
-      return () => unsub();
-    }, [currentUser.id, isProfileReady]);
+      },
+      [currentUser.id]
+    );
+    useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts);
 
     // Real-time social notifications (3 isolated listeners: general, forum likes/comments, story likes/comments)
     const [generalNotifications, setGeneralNotifications] = useState<RealtimeUserNotification[]>([]);
@@ -4059,6 +4057,7 @@ export default function App() {
                 onConsumeExternalStartRequest={() => setPendingLudoStartRequest(null)}
                 onOpenPrivateMessages={openMessagesDrawer}
                 unreadPrivateCount={totalUnreadMessagesCount}
+                onOpenUserProfile={(u) => setSelectedProfileUser(u)}
               />
             </div>
           ) : (
@@ -4108,6 +4107,12 @@ export default function App() {
                     externalQuickInviteUser={quickLudoInviteUser}
                     onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
                     onOpenLudoFullWindow={() => setIsLudoFullWindowOpen(true)}
+                    onOpenRandomLudoMatch={(ref) => {
+                      setAcceptedLudoMatchRef(ref);
+                      closeAllModals();
+                      setActiveRoom(null);
+                      setIsLudoFullWindowOpen(true);
+                    }}
                     onLaunchLudo={(req) => {
                       if (req.type === 'invite_user') {
                         const target = req.targetUser;

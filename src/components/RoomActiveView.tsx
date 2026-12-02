@@ -41,7 +41,11 @@ import {
   Copy,
   MessageCircle,
   UserPlus,
-  Bell
+  Bell,
+  Gamepad2,
+  Heart,
+  MessageSquareHeart,
+  Scale
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { toast } from '../utils/appToast';
@@ -93,6 +97,13 @@ import { realtimeSocket } from '../services/realtimeSocket';
 import { formatArabicTime } from '../utils/dateFormat';
 import { sounds } from '../utils/soundEffects';
 import { filterInappropriateText } from '../services/contentFilter';
+import { ChatGamesPanel } from '../modules/games/ChatGamesPanel';
+import {
+  ChatGameMode,
+  ChatGameSessionState,
+  dismissActiveRoomChatGame,
+} from '../modules/games/chatGamesService';
+import { useChatGameSubscription } from '../modules/games/useChatGamesHooks';
 
 interface RoomActiveViewProps {
   room: Room;
@@ -310,11 +321,26 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   onOpenReactionUsers,
 }) => {
   const localLongPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localTouchStartXRef = useRef<number>(0);
+  const localTouchStartYRef = useRef<number>(0);
+  const localTouchMovedRef = useRef<boolean>(false);
   const localLastTapRef = useRef<number>(0);
+  const lastTouchHandledAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
+      if (localClickTimerRef.current) clearTimeout(localClickTimerRef.current);
+    };
+  }, []);
 
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
-  const isEligibleNameplateMember = Boolean(msg.senderRole && msg.senderRole !== 'guest');
+  const isGuestSender =
+    !msg.senderRole ||
+    msg.senderRole === 'guest' ||
+    String(msg.senderId || '').startsWith('guest_');
+  const isEligibleNameplateMember = !isGuestSender;
   const rankNameplateVariant =
     senderStyle.isPrivileged && msg.senderRole
       ? `rank-nameplate-chip rank-nameplate-${msg.senderRole}`
@@ -323,7 +349,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
     ? senderStyle.isPrivileged
       ? `${rankNameplateVariant} max-w-full`
       : 'font-black member-flame-nameplate max-w-full'
-    : `${senderStyle.name} inline`;
+    : `${senderStyle.name} inline font-black`;
   const msgTextOutlineClass = isDarkRoomBg ? 'chat-text-outline-strong-dark' : 'chat-text-outline-strong';
 
   const highlightOpt = msg.isHighlighted
@@ -335,10 +361,17 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
       : highlightOpt.lightBoxClass
     : '';
 
+  const heartCount = Number(msg.reactions?.['❤️'] || 0);
+  const userLikedHeart = msg.userReactions?.[currentUserId] === '❤️';
+  const heartUsersList = msg.reactionUsers?.['❤️'] || [];
+  const otherReactions = Object.entries(msg.reactions || {}).filter(
+    ([emoji, count]) => emoji !== '❤️' && count > 0
+  );
+
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row flex items-start gap-2 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -368,7 +401,23 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
       <div
         ref={(el) => onRegisterRef(msg.id, el)}
         onClick={(e) => {
-          onOpenContextMenu(msg, e.clientX, e.clientY);
+          if (Date.now() - lastTouchHandledAtRef.current < 450) return;
+          const selection = typeof window !== 'undefined' ? window.getSelection()?.toString()?.trim() : '';
+          if (selection) return;
+          const x = e.clientX;
+          const y = e.clientY;
+          if (localClickTimerRef.current) clearTimeout(localClickTimerRef.current);
+          localClickTimerRef.current = setTimeout(() => {
+            localClickTimerRef.current = null;
+            onOpenContextMenu(msg, x, y);
+          }, 230);
+        }}
+        onDoubleClick={(e) => {
+          if (localClickTimerRef.current) {
+            clearTimeout(localClickTimerRef.current);
+            localClickTimerRef.current = null;
+          }
+          onDoubleTap(msg, e);
         }}
         onMouseDown={(e) => {
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
@@ -385,39 +434,105 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         onTouchStart={(e) => {
           const touch = e.touches[0];
           localTouchStartXRef.current = touch.clientX;
+          localTouchStartYRef.current = touch.clientY;
+          localTouchMovedRef.current = false;
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
           localLongPressRef.current = setTimeout(() => {
-            if (navigator.vibrate) navigator.vibrate(50);
-            onOpenContextMenu(msg, touch.clientX, touch.clientY);
+            if (!localTouchMovedRef.current) {
+              if (navigator.vibrate) navigator.vibrate(50);
+              lastTouchHandledAtRef.current = Date.now();
+              onOpenContextMenu(msg, touch.clientX, touch.clientY);
+            }
           }, 550);
         }}
-        onTouchMove={() => {
-          if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
+        onTouchMove={(e) => {
+          const touch = e.touches[0];
+          if (
+            Math.abs(touch.clientX - localTouchStartXRef.current) > 8 ||
+            Math.abs(touch.clientY - localTouchStartYRef.current) > 8
+          ) {
+            localTouchMovedRef.current = true;
+            if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
+          }
         }}
         onTouchCancel={() => {
+          localTouchMovedRef.current = true;
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
         }}
         onTouchEnd={(e) => {
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
-          const diff = localTouchStartXRef.current - e.changedTouches[0].clientX;
+          if (localTouchMovedRef.current) return;
+          const changed = e.changedTouches[0];
+          const diff = localTouchStartXRef.current - changed.clientX;
           if (diff > 55) {
+            lastTouchHandledAtRef.current = Date.now();
             sounds.playMessageSent();
             onReplyTo(msg);
             return;
           }
           const now = Date.now();
-          if (now - localLastTapRef.current < 300) {
+          if (now - localLastTapRef.current < 320) {
+            if (localClickTimerRef.current) {
+              clearTimeout(localClickTimerRef.current);
+              localClickTimerRef.current = null;
+            }
+            localLastTapRef.current = 0;
+            lastTouchHandledAtRef.current = now;
             onDoubleTap(msg, e);
+          } else {
+            localLastTapRef.current = now;
           }
-          localLastTapRef.current = now;
         }}
         onContextMenu={(e) => {
           e.preventDefault();
+          if (localClickTimerRef.current) {
+            clearTimeout(localClickTimerRef.current);
+            localClickTimerRef.current = null;
+          }
           onOpenContextMenu(msg, e.clientX, e.clientY);
         }}
         className="flex-1 min-w-0 text-right cursor-pointer select-text"
-        title="اضغط على الرسالة للتفاعل والرد والنسخ والحذف"
+        style={{ touchAction: 'pan-y' }}
+        title="اضغط مرتين للإعجاب بـ ❤️ أو اضغط مطولاً للخيارات"
       >
+        {/* Sender Name Header Row Strictly Level / Opposite the Avatar */}
+        <div className="min-h-[36px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenUserProfile(msg, e);
+              }}
+              className={`text-[13px] font-black cursor-pointer hover:underline ${senderNameClass}`}
+            >
+              <span className="truncate">{msg.senderName}</span>
+            </button>
+
+            {isPrivateMsg && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100/95 text-amber-900 text-[10px] font-black border border-amber-300/80 [text-shadow:none]">
+                همس خاص 🔒
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenContextMenu(msg, e.clientX, e.clientY);
+            }}
+            className={`p-1 rounded-lg transition-colors shrink-0 cursor-pointer ${
+              isDarkRoomBg
+                ? 'text-slate-200/75 hover:text-rose-400 hover:bg-white/10'
+                : 'text-slate-500 hover:text-rose-600 hover:bg-slate-200/60'
+            }`}
+            title="خيارات الرسالة / إبلاغ / تثبيت"
+          >
+            <Flag className="w-3 h-3 fill-current" />
+          </button>
+        </div>
+
         {msg.replyTo && (
           <div
             onClick={(e) => {
@@ -437,21 +552,10 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         )}
 
         {msg.type === 'image' && (msg.mediaUrl || msg.imageUrl) ? (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1 text-[13px] font-black">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenUserProfile(msg, e);
-                }}
-                className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
-              >
-                <span className="truncate">{msg.senderName}</span>
-              </button>
-              <span className={`font-black mx-0.5 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
-              <span className={`text-xs font-bold ${isDarkRoomBg ? 'text-white/90' : 'text-slate-700'}`}>أرسل صورة 🖼️</span>
-            </div>
+          <div className="space-y-1.5 mt-0.5">
+            <span className={`block text-xs font-bold ${isDarkRoomBg ? 'text-white/90' : 'text-slate-700'}`}>
+              أرسل صورة 🖼️
+            </span>
             <div
               onClick={(e) => e.stopPropagation()}
               className="relative max-w-[240px] sm:max-w-[280px] rounded-xl overflow-hidden border border-slate-200/80 shadow-sm bg-slate-100"
@@ -466,37 +570,13 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             </div>
           </div>
         ) : msg.type === 'sticker' ? (
-          <p className={`text-[13.5px] sm:text-sm leading-relaxed font-bold whitespace-pre-wrap break-words ${
-            isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'
-          }`}>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenUserProfile(msg, e);
-              }}
-              className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
-            >
-              <span className="truncate">{msg.senderName}</span>
-            </button>
-            <span className={`font-black mx-1 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
+          <div className="mt-0.5">
             <span className="inline-block text-xl sm:text-2xl leading-none align-middle">
               <InlineRichText text={msg.stickerEmoji || msg.content || '✨'} />
             </span>
-          </p>
+          </div>
         ) : msg.type === 'voice' ? (
-          <div className="flex items-center flex-wrap gap-1.5 py-0.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenUserProfile(msg, e);
-              }}
-              className={`text-[13px] sm:text-sm font-black cursor-pointer hover:underline ${senderNameClass}`}
-            >
-              <span className="truncate">{msg.senderName}</span>
-            </button>
-            <span className={`font-black ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
+          <div className="flex items-center flex-wrap gap-1.5 py-0.5 mt-0.5">
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/95 border border-sky-200/80 shadow-2xs">
               <button
                 type="button"
@@ -520,110 +600,86 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 {msg.audioDuration ? `0:${msg.audioDuration < 10 ? '0' : ''}${msg.audioDuration}` : '0:05'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenContextMenu(msg, e.clientX, e.clientY);
-              }}
-              className={`p-0.5 transition-colors ${isDarkRoomBg ? 'text-slate-200/80 hover:text-rose-400' : 'text-slate-600 hover:text-rose-600'}`}
-              title="خيارات الرسالة"
-            >
-              <Flag className="w-3 h-3 fill-current" />
-            </button>
           </div>
         ) : (
-          <p className={`text-[13.5px] sm:text-sm leading-relaxed font-bold whitespace-pre-wrap break-words ${
+          <p className={`text-[13.5px] sm:text-sm leading-relaxed font-bold whitespace-pre-wrap break-words mt-0.5 ${
             isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'
           }`}>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenUserProfile(msg, e);
-              }}
-              className={`font-black cursor-pointer hover:underline ${senderNameClass}`}
-            >
-              <span className="truncate">{msg.senderName}</span>
-            </button>
-
-            <span className={`font-black mx-1 ${isDarkRoomBg ? 'text-slate-100 chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>:</span>
-
-            {isPrivateMsg && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 ml-1 rounded bg-amber-100/95 text-amber-900 text-[10px] font-black align-middle border border-amber-300/80 [text-shadow:none]">
-                همس خاص 🔒
-              </span>
-            )}
-
             <span className={`font-bold ${isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'}`}>
               <InlineRichText text={filterInappropriateText(msg.content)} />
             </span>
+          </p>
+        )}
 
+        {/* Bottom Metadata Row: Interactive ❤️ & Actions on Right (RTL), Timestamp Pushed Strictly Far Left */}
+        <div className="flex items-center gap-2 mt-1 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenContextMenu(msg, e.clientX, e.clientY);
+                onDoubleTap(msg, e);
               }}
-              className={`inline-flex items-center justify-center mr-1.5 align-middle transition-colors ${isDarkRoomBg ? 'text-slate-200/80 hover:text-rose-400' : 'text-slate-600 hover:text-rose-600'}`}
-              title="خيارات الرسالة / إبلاغ / تثبيت"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (heartUsersList.length > 0) onOpenReactionUsers('❤️', heartUsersList);
+              }}
+              title={
+                heartUsersList.length > 0
+                  ? `إعجاب بـ ❤️ (${heartUsersList.join('، ')})`
+                  : 'أعجب بالرسالة ❤️'
+              }
+              className={`px-1.5 py-0.5 rounded-lg text-[10.5px] font-black inline-flex items-center gap-1 transition-transform active:scale-90 hover:scale-105 cursor-pointer ${
+                userLikedHeart
+                  ? isDarkRoomBg
+                    ? 'bg-rose-500/25 text-rose-300'
+                    : 'bg-rose-50 text-rose-600'
+                  : isDarkRoomBg
+                  ? 'text-slate-200/85 hover:text-rose-300'
+                  : 'text-slate-600 hover:text-rose-600'
+              }`}
             >
-              <Flag className="w-3 h-3 fill-current" />
-            </button>
-          </p>
-        )}
-
-        {/* Active Reaction Counts (if any) + Timestamp & Single Status Icon */}
-        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-          {msg.reactions && Object.entries(msg.reactions).map(([emoji, count]) => {
-            if (count <= 0) return null;
-            const userReacted = msg.userReactions && msg.userReactions[currentUserId] === emoji;
-            const usersList = msg.reactionUsers?.[emoji] || [];
-            return (
-              <button
-                key={emoji}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleMessageReaction(roomId, msg.id, emoji, currentUserId, currentUserName, msg);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (usersList.length > 0) onOpenReactionUsers(emoji, usersList);
-                }}
-                title={`تفاعل: ${usersList.join('، ') || emoji}`}
-                className={`px-0.5 py-0 text-[10px] font-black flex items-center gap-0.5 bg-transparent border-0 transition-transform active:scale-90 hover:scale-110 cursor-pointer ${
-                  userReacted
-                    ? isDarkRoomBg
-                      ? 'text-sky-300 chat-text-outline-dark scale-105'
-                      : 'text-[#1E96E8] chat-text-outline-light scale-105'
-                    : isDarkRoomBg
-                    ? 'text-slate-100 chat-text-outline-dark'
-                    : 'text-slate-900 chat-text-outline-light'
+              <Heart
+                className={`w-3 h-3 transition-transform ${
+                  userLikedHeart ? 'fill-rose-500 text-rose-500 scale-110' : ''
                 }`}
-              >
-                <span className="text-[11px] leading-none">{emoji}</span>
-                <span className="tabular-nums">{count}</span>
-              </button>
-            );
-          })}
-
-          <div className="flex items-center gap-1.5 text-[10px] opacity-100 transition-opacity">
-            <span className={`font-bold tabular-nums ${
-              isDarkRoomBg
-                ? 'text-slate-100 chat-text-outline-dark'
-                : 'text-slate-900 chat-text-outline-light'
-            }`}>
-              {formatArabicTime(msg.timestamp)}
-            </span>
-
-            {isMe && (
-              <MessageStatusIcon
-                status={msg.status}
-                variant={isDarkRoomBg ? 'room-dark' : 'room-light'}
               />
-            )}
+              {heartCount > 0 && <span className="tabular-nums">{heartCount}</span>}
+            </button>
+
+            {otherReactions.map(([emoji, count]) => {
+              const userReacted = msg.userReactions && msg.userReactions[currentUserId] === emoji;
+              const usersList = msg.reactionUsers?.[emoji] || [];
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleMessageReaction(roomId, msg.id, emoji, currentUserId, currentUserName, msg);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (usersList.length > 0) onOpenReactionUsers(emoji, usersList);
+                  }}
+                  title={`تفاعل: ${usersList.join('، ') || emoji}`}
+                  className={`px-0.5 py-0 text-[10px] font-black flex items-center gap-0.5 bg-transparent border-0 transition-transform active:scale-90 hover:scale-110 cursor-pointer ${
+                    userReacted
+                      ? isDarkRoomBg
+                        ? 'text-sky-300 chat-text-outline-dark scale-105'
+                        : 'text-[#1E96E8] chat-text-outline-light scale-105'
+                      : isDarkRoomBg
+                      ? 'text-slate-100 chat-text-outline-dark'
+                      : 'text-slate-900 chat-text-outline-light'
+                  }`}
+                >
+                  <span className="text-[11px] leading-none">{emoji}</span>
+                  <span className="tabular-nums">{count}</span>
+                </button>
+              );
+            })}
 
             <button
               type="button"
@@ -631,10 +687,10 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 e.stopPropagation();
                 onReplyTo(msg);
               }}
-              className={`font-black flex items-center gap-0.5 ${
+              className={`text-[10px] font-black flex items-center gap-0.5 cursor-pointer ${
                 isDarkRoomBg
                   ? 'text-slate-100 hover:text-sky-300 chat-text-outline-dark'
-                  : 'text-slate-900 hover:text-[#1E96E8] chat-text-outline-light'
+                  : 'text-slate-800 hover:text-[#1E96E8] chat-text-outline-light'
               }`}
               title="رد على الرسالة"
             >
@@ -649,16 +705,36 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                   e.stopPropagation();
                   onTogglePin(msg);
                 }}
-                className={`font-black flex items-center gap-0.5 ${
+                className={`text-[10px] font-black flex items-center gap-0.5 cursor-pointer ${
                   isPinnedMsg
                     ? isDarkRoomBg ? 'text-amber-300 chat-text-outline-dark' : 'text-amber-800 chat-text-outline-light'
-                    : isDarkRoomBg ? 'text-slate-100 hover:text-amber-300 chat-text-outline-dark' : 'text-slate-900 hover:text-amber-800 chat-text-outline-light'
+                    : isDarkRoomBg ? 'text-slate-100 hover:text-amber-300 chat-text-outline-dark' : 'text-slate-800 hover:text-amber-800 chat-text-outline-light'
                 }`}
                 title={isPinnedMsg ? 'إلغاء تثبيت هذه الرسالة' : 'تثبيت الرسالة في أعلى الغرفة'}
               >
                 <Pin className="w-2.5 h-2.5" />
                 <span>{isPinnedMsg ? 'مثبتة' : 'تثبيت'}</span>
               </button>
+            )}
+          </div>
+
+          <div
+            dir="ltr"
+            className="mr-auto flex items-center gap-1 text-[10px] shrink-0"
+          >
+            <span className={`font-bold tabular-nums ${
+              isDarkRoomBg
+                ? 'text-slate-100/90 chat-text-outline-dark'
+                : 'text-slate-700 chat-text-outline-light'
+            }`}>
+              {formatArabicTime(msg.timestamp)}
+            </span>
+
+            {isMe && (
+              <MessageStatusIcon
+                status={msg.status}
+                variant={isDarkRoomBg ? 'room-dark' : 'room-light'}
+              />
             )}
           </div>
         </div>
@@ -1195,26 +1271,33 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [floatingHearts, setFloatingHearts] = useState<{ id: string; x: number; y: number }[]>([]);
 
   const handleMessageDoubleTap = useCallback((msg: Message, e: React.MouseEvent | React.TouchEvent) => {
-    sounds.playCoinsReward();
+    const alreadyLiked = msg.userReactions?.[currentUser.id] === '❤️';
     toggleMessageReaction(room.id, msg.id, '❤️', currentUser.id, currentUser.name, msg);
-    contributeToSharedRoomMission('likes', currentUser.id, 1).catch(() => {});
 
-    // Spawn floating heart
-    let clientX = 150;
-    let clientY = 300;
-    if ('clientX' in e) {
-      clientX = e.clientX;
-      clientY = e.clientY;
-    } else if ('touches' in e && e.touches[0]) {
-      clientX = e.touches[0].clientX;
-      clientY = e.touches[0].clientY;
+    if (!alreadyLiked) {
+      sounds.playCoinsReward();
+      contributeToSharedRoomMission('likes', currentUser.id, 1).catch(() => {});
+
+      // Spawn floating heart
+      let clientX = typeof window !== 'undefined' ? window.innerWidth / 2 : 180;
+      let clientY = typeof window !== 'undefined' ? window.innerHeight / 2 : 300;
+      if ('clientX' in e && (e.clientX || e.clientY)) {
+        clientX = e.clientX;
+        clientY = e.clientY;
+      } else if ('changedTouches' in e && e.changedTouches[0]) {
+        clientX = e.changedTouches[0].clientX;
+        clientY = e.changedTouches[0].clientY;
+      } else if ('touches' in e && e.touches[0]) {
+        clientX = e.touches[0].clientX;
+        clientY = e.touches[0].clientY;
+      }
+
+      const heartId = `heart_${Date.now()}_${Math.random()}`;
+      setFloatingHearts(prev => [...prev, { id: heartId, x: clientX, y: clientY }]);
+      setTimeout(() => {
+        setFloatingHearts(prev => prev.filter(h => h.id !== heartId));
+      }, 1000);
     }
-
-    const heartId = `heart_${Date.now()}_${Math.random()}`;
-    setFloatingHearts(prev => [...prev, { id: heartId, x: clientX, y: clientY }]);
-    setTimeout(() => {
-      setFloatingHearts(prev => prev.filter(h => h.id !== heartId));
-    }, 1000);
   }, [room.id, currentUser.id, currentUser.name]);
 
   // Invite & Share Room Link
@@ -1267,6 +1350,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
   // Arabic Music Library Modal State (100 Songs & Live FM)
   const [isMusicModalOpen, setIsMusicModalOpen] = useState(false);
+
+  // In-Room Interactive Chat Games (Saraha & Would You Rather)
+  const [isRoomGamesOpen, setIsRoomGamesOpen] = useState(false);
+  const [activeRoomGameMode, setActiveRoomGameMode] = useState<ChatGameMode>('saraha');
+  const [roomGameState, setRoomGameState] = useState<ChatGameSessionState | null>(null);
+  const roomGameScopeId = `room_${room.id}`;
+  useChatGameSubscription(roomGameScopeId, true, (nextState) => {
+    setRoomGameState(nextState);
+    if (nextState?.activeMode) {
+      setActiveRoomGameMode(nextState.activeMode);
+    }
+  });
 
   // Message Context Menu & Long-Press Deletion
   const [activeContextMenu, setActiveContextMenu] = useState<{ msg: Message; x: number; y: number } | null>(null);
@@ -1789,6 +1884,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     }
     const text = inputText.trim();
     if (!text) return;
+
+    if (text === '/صراحة' || text === 'لعبة الصراحة') {
+      setActiveRoomGameMode('saraha');
+      setIsRoomGamesOpen(true);
+    } else if (text === '/لو خيروك' || text === 'لعبة لو خيروك') {
+      setActiveRoomGameMode('would_you_rather');
+      setIsRoomGamesOpen(true);
+    }
 
     const now = Date.now();
     if (lastSentSpamRef.current.text === text && now - lastSentSpamRef.current.ts < 2000) {
@@ -2654,6 +2757,17 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setIsRoomGamesOpen(true)}
+            className="h-7.5 w-7.5 sm:h-8 sm:w-auto sm:px-2.5 rounded-xl bg-gradient-to-br from-rose-500 via-pink-500 to-indigo-600 hover:brightness-110 border border-rose-300/80 text-white text-[10.5px] font-black flex items-center justify-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+            title="ألعاب الدردشة: الصراحة ولو خيروك"
+            aria-label="ألعاب الدردشة"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-white" />
+            <span className="hidden md:inline">ألعاب</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsMusicModalOpen(true)}
             className="h-7.5 w-7.5 sm:h-8 sm:w-auto sm:px-2.5 rounded-xl bg-gradient-to-br from-orange-500 via-rose-500 to-fuchsia-600 hover:brightness-110 border border-rose-300/80 text-white text-[10.5px] font-black flex items-center justify-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
             title="راديو FM ومكتبة الأغاني"
@@ -2766,6 +2880,20 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                         <Volume2 className="w-4 h-4 text-emerald-600" />
                       )}
                       <span>{muteJoinNotices ? 'تفعيل إشعارات الدخول' : 'كتم إشعارات الدخول'}</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsHeaderToolsOpen(false);
+                      setIsRoomGamesOpen(true);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl hover:bg-rose-50 text-rose-800 text-xs font-black flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Gamepad2 className="w-4 h-4 text-rose-600" />
+                      <span>ألعاب: الصراحة ولو خيروك</span>
                     </span>
                   </button>
 
@@ -3016,6 +3144,51 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Room Chat Game Banner (when a Saraha or Would You Rather round is active) */}
+      {roomGameState?.activeMode && (
+        <div className="bg-gradient-to-l from-rose-50 via-white to-sky-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-b border-rose-200/80 dark:border-slate-800 px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 z-10">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveRoomGameMode(roomGameState.activeMode || 'saraha');
+              setIsRoomGamesOpen(true);
+            }}
+            className="flex items-center gap-2 min-w-0 flex-1 text-right cursor-pointer"
+          >
+            <span className="text-sm shrink-0">
+              {roomGameState.activeMode === 'saraha' ? '🎭' : '⚖️'}
+            </span>
+            <span className="text-[11px] font-black text-slate-900 dark:text-white truncate">
+              {roomGameState.activeMode === 'saraha'
+                ? `لعبة الصراحة: ${roomGameState.saraha?.questionText || 'جولة جديدة'}`
+                : `لو خيروك: ${roomGameState.wouldYouRather?.optionA || ''} أم ${roomGameState.wouldYouRather?.optionB || ''}`}
+            </span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveRoomGameMode(roomGameState.activeMode || 'saraha');
+                setIsRoomGamesOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10.5px] font-black cursor-pointer transition"
+            >
+              شارك الآن
+            </button>
+            {isModerator && (
+              <button
+                type="button"
+                onClick={() => dismissActiveRoomChatGame(roomGameScopeId)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                title="إغلاق شريط اللعبة"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Search Bar Strip inside Room */}
       {isSearchOpen && (
@@ -4592,6 +4765,91 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               >
                 إلغاء
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Room Chat Games Modal (Saraha & Would You Rather) */}
+      {isRoomGamesOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setIsRoomGamesOpen(false)}
+          className="fixed inset-0 z-[225] bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh] text-right"
+          >
+            <div className="p-3.5 bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Gamepad2 className="w-4 h-4 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black truncate">ألعاب الغرفة التفاعلية</h3>
+                  <p className="text-[10.5px] text-rose-100 truncate">{room.title}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRoomGamesOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-1.5 bg-slate-50 dark:bg-slate-950 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveRoomGameMode('saraha')}
+                className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  activeRoomGameMode === 'saraha'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <MessageSquareHeart className="w-3.5 h-3.5" />
+                <span>لعبة الصراحة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoomGameMode('would_you_rather')}
+                className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  activeRoomGameMode === 'would_you_rather'
+                    ? 'bg-[#1E96E8] text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>لو خيروك</span>
+              </button>
+            </div>
+
+            <div className="p-3 overflow-y-auto flex-1">
+              <ChatGamesPanel
+                scopeId={roomGameScopeId}
+                mode={activeRoomGameMode}
+                currentUser={currentUser}
+                externalState={roomGameState}
+                onPostToRoomChat={(text) => {
+                  onSendMessage({
+                    roomId: room.id,
+                    senderId: currentUser.id,
+                    senderName: currentUser.name,
+                    senderAvatar: currentUser.avatar,
+                    senderRole: currentUser.role,
+                    senderVipBadge: currentUser.vipBadge,
+                    badges: currentUser.badges || ['عضو نشط'],
+                    type: 'text',
+                    content: text,
+                    text,
+                    timestamp: Date.now(),
+                    status: 'sent',
+                  });
+                  toast.success('تمت مشاركة تحدي اللعبة في الشات 📢');
+                }}
+              />
             </div>
           </div>
         </div>

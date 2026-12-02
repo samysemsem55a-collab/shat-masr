@@ -1292,12 +1292,27 @@ html.dark select option {
   }
 }
 
+@keyframes nameplateShinePingPong {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(165%) skewX(-20deg);
+    opacity: 0.4;
+  }
+}
+
 .member-flame-nameplate {
   position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
-  padding: 1px 6px;
+  padding: 1px 7px;
   font-size: 12px;
   border-radius: 9999px;
   background-image: linear-gradient(110deg, #fff7ed 0%, #ffedd5 32%, #fef3c7 65%, #fff7ed 100%);
@@ -1306,7 +1321,7 @@ html.dark select option {
   color: #7c2d12 !important;
   -webkit-text-fill-color: #7c2d12 !important;
   text-shadow: none !important;
-  line-height: 1.22;
+  line-height: 1.25;
   vertical-align: middle;
   animation: memberFlameEmberFlow 3.2s ease-in-out infinite;
 }
@@ -1322,6 +1337,7 @@ html.dark select option {
 /* High-contrast solid-ink nameplates for privileged ranks in public chat */
 .rank-nameplate-chip {
   position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
@@ -1329,10 +1345,42 @@ html.dark select option {
   font-size: 12px;
   border-radius: 9999px;
   font-weight: 900;
-  line-height: 1.22;
+  line-height: 1.25;
   vertical-align: middle;
   text-shadow: none !important;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+}
+
+.member-flame-nameplate > *,
+.rank-nameplate-chip > * {
+  position: relative;
+  z-index: 1;
+}
+
+.member-flame-nameplate::after,
+.rank-nameplate-chip::after {
+  content: "";
+  position: absolute;
+  inset: -2px auto -2px 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.74) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: nameplateShinePingPong 2.8s ease-in-out alternate infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .member-flame-nameplate::after,
+  .rank-nameplate-chip::after {
+    animation: none;
+    opacity: 0;
+  }
 }
 .rank-nameplate-owner {
   background: linear-gradient(110deg, #fef3c7, #fde68a, #fed7aa);

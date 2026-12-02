@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Crown, Trophy, X, Sparkles, Flame, MessageCircle } from 'lucide-react';
 import { User } from '../types/chat';
-import { subscribeToLeaderboardUsers } from '../services/firebase';
+import { subscribeToLeaderboardUsers } from '../modules/games/gamesService';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { getLeaderboardScore, getRankDisplayMeta } from '../utils/userRanks';
 import { VerifiedBadge } from '../utils/verifiedBadge';
