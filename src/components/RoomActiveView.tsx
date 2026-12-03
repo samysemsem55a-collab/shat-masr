@@ -334,20 +334,13 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   }, []);
 
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
-  const isGuestSender =
-    !msg.senderRole ||
-    msg.senderRole === 'guest' ||
-    String(msg.senderId || '').startsWith('guest_');
-  const isEligibleNameplateMember = !isGuestSender;
   const rankNameplateVariant =
     senderStyle.isPrivileged && msg.senderRole
       ? `rank-nameplate-chip rank-nameplate-${msg.senderRole}`
       : '';
-  const senderNameClass = isEligibleNameplateMember
-    ? senderStyle.isPrivileged
-      ? `${rankNameplateVariant} max-w-full`
-      : 'font-black member-flame-nameplate max-w-full'
-    : `${senderStyle.name} inline font-black`;
+  const senderNameClass = senderStyle.isPrivileged
+    ? `${rankNameplateVariant} max-w-full`
+    : `${senderStyle.name} inline font-bold`;
   const msgTextOutlineClass = isDarkRoomBg ? 'chat-text-outline-strong-dark' : 'chat-text-outline-strong';
 
   const highlightOpt = msg.isHighlighted
@@ -369,7 +362,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row flex items-start gap-2 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -503,8 +496,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           </div>
         )}
 
-        {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Far-Left Cluster */}
-        <div className="min-h-[36px] flex items-center justify-between gap-1.5">
+        {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Button */}
+        <div className="min-h-[36px] flex items-center justify-between gap-1">
           <div className="flex-1 min-w-0 text-right leading-[1.45]">
             <button
               type="button"
@@ -512,7 +505,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 e.stopPropagation();
                 onOpenUserProfile(msg, e);
               }}
-              className={`inline-flex items-center align-middle ml-1.5 text-[13px] font-black cursor-pointer hover:underline ${senderNameClass}`}
+              className={`inline-flex items-center align-middle ml-1 text-[13px] cursor-pointer hover:underline ${senderNameClass}`}
             >
               <span className="truncate">{msg.senderName || 'عضو شات مصر'}</span>
             </button>
@@ -569,27 +562,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             )}
           </div>
 
-          {/* Grouped Far-Left Cluster: Timestamp + Status + Report/Options Flag */}
-          <div className="shrink-0 flex items-center gap-1 self-start mt-1.5">
-            <div dir="ltr" className="inline-flex items-center gap-0.5 text-[10px] shrink-0">
-              <span
-                className={`font-bold tabular-nums whitespace-nowrap ${
-                  isDarkRoomBg
-                    ? 'text-slate-100/90 chat-text-outline-dark'
-                    : 'text-slate-700 chat-text-outline-light'
-                }`}
-              >
-                {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
-              </span>
-
-              {isMe && (
-                <MessageStatusIcon
-                  status={msg.status}
-                  variant={isDarkRoomBg ? 'room-dark' : 'room-light'}
-                />
-              )}
-            </div>
-
+          {/* Compact Report/Options Flag at Far End */}
+          <div className="shrink-0 flex items-center self-center">
             <button
               type="button"
               onClick={(e) => {
@@ -727,6 +701,25 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               <span>{isPinnedMsg ? 'مثبتة' : 'تثبيت'}</span>
             </button>
           )}
+
+          <div dir="ltr" className="inline-flex items-center gap-0.5 text-[10px] shrink-0 mr-auto">
+            <span
+              className={`font-bold tabular-nums whitespace-nowrap ${
+                isDarkRoomBg
+                  ? 'text-slate-100/90 chat-text-outline-dark'
+                  : 'text-slate-700 chat-text-outline-light'
+              }`}
+            >
+              {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
+            </span>
+
+            {isMe && (
+              <MessageStatusIcon
+                status={msg.status}
+                variant={isDarkRoomBg ? 'room-dark' : 'room-light'}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -3804,10 +3797,10 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               </div>
               <span className="font-bold text-[11px] sm:text-xs text-slate-700 truncate">
                 {typingUsers.length === 1
-                  ? `${typingUsers[0].name} جاري الكتابة...`
+                  ? `${typingUsers[0].name} يكتب الآن ف العام...`
                   : typingUsers.length === 2
-                  ? `${typingUsers[0].name} و ${typingUsers[1].name} جاري الكتابة...`
-                  : `${typingUsers[0].name} و ${typingUsers.length - 1} آخرين جاري الكتابة...`}
+                  ? `${typingUsers[0].name} و ${typingUsers[1].name} يكتبان الآن ف العام...`
+                  : `${typingUsers[0].name} و ${typingUsers.length - 1} آخرين يكتبون الآن ف العام...`}
               </span>
             </motion.div>
           )}

@@ -17,6 +17,8 @@ export function hasPrivilegedRank(role?: string | UserRole): boolean {
 
 export interface RankDisplayMeta {
   isPrivileged: boolean;
+  isLeadership: boolean;
+  crownColor: string;
   label: string;
   shortIcon: string;
   badgeClass: string;
@@ -37,6 +39,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'owner':
       return {
         isPrivileged: true,
+        isLeadership: true,
+        crownColor: '#f59e0b',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'المالك 👑',
         shortIcon: '👑',
         badgeClass: 'bg-gradient-to-r from-amber-500/90 via-yellow-400/90 to-rose-500/90 text-slate-950 border-amber-300/80 shadow-2xs',
@@ -54,6 +58,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'super_admin':
       return {
         isPrivileged: true,
+        isLeadership: true,
+        crownColor: '#f43f5e',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'إدارة عليا ⚡',
         shortIcon: '⚡',
         badgeClass: 'bg-gradient-to-r from-rose-600/90 to-amber-500/90 text-white border-rose-300/80 shadow-2xs',
@@ -71,6 +77,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'admin':
       return {
         isPrivileged: true,
+        isLeadership: true,
+        crownColor: '#0284c7',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'مشرف عام 🛡️',
         shortIcon: '🛡️',
         badgeClass: 'bg-gradient-to-r from-sky-600/90 to-indigo-500/90 text-white border-sky-300/80 shadow-2xs',
@@ -88,6 +96,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'vip_diamond':
       return {
         isPrivileged: true,
+        isLeadership: false,
+        crownColor: '#06b6d4',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP ماسي 💎',
         shortIcon: '💎',
         badgeClass: 'bg-gradient-to-r from-cyan-500/90 via-sky-500/90 to-indigo-500/90 text-white border-cyan-300/80 shadow-2xs',
@@ -105,6 +115,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'vip_gold':
       return {
         isPrivileged: true,
+        isLeadership: false,
+        crownColor: '#eab308',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP ذهبي 👑',
         shortIcon: '🌟',
         badgeClass: 'bg-gradient-to-r from-amber-400/90 to-yellow-500/90 text-slate-950 border-amber-300/80 shadow-2xs',
@@ -122,6 +134,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'vip_silver':
       return {
         isPrivileged: true,
+        isLeadership: false,
+        crownColor: '#94a3b8',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP فضي 🥈',
         shortIcon: '🥈',
         badgeClass: 'bg-gradient-to-r from-slate-400 to-slate-500 text-white border-slate-300 shadow-2xs',
@@ -139,6 +153,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
     case 'vip_bronze':
       return {
         isPrivileged: true,
+        isLeadership: false,
+        crownColor: '#ea580c',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP برونزي 🥉',
         shortIcon: '🥉',
         badgeClass: 'bg-gradient-to-r from-orange-600/90 to-amber-700/90 text-white border-orange-300/80 shadow-2xs',
@@ -154,9 +170,11 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         ringGlowClass: '',
       };
     default:
-      // Strictly NO VIP badges, NO background pill, NO shimmer for regular members or guests
+      // Strictly NO VIP badges, NO background pill, NO shimmer, NO crown, NO fire for regular members or guests
       return {
         isPrivileged: false,
+        isLeadership: false,
+        crownColor: '',
         label: role === 'guest' ? 'زائر' : 'عضو',
         shortIcon: '',
         badgeClass: '',

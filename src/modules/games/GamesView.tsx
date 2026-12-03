@@ -841,10 +841,10 @@ export const GamesView: React.FC<GamesViewProps> = ({
               <div className="p-3 rounded-xl bg-[#072154]/80 border border-white/15 space-y-2">
                 <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-sky-300" />
-                  <span>عدد اللاعبين (1234):</span>
+                  <span>عدد اللاعبين (2 - 4):</span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {([1, 2, 3, 4] as const).map((cnt) => (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([2, 3, 4] as const).map((cnt) => (
                     <button
                       key={cnt}
                       type="button"
@@ -901,9 +901,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
               >
                 <Cpu className="w-4 h-4" />
                 <span>
-                  {ludoPlayersCount === 1
-                    ? 'ابدأ اللعب الفردي (لاعب 1)'
-                    : `ابدأ فوراً (${ludoPlayersCount} لاعبين مع الكمبيوتر)`}
+                  {`ابدأ فوراً (${ludoPlayersCount} لاعبين مع الكمبيوتر)`}
                 </span>
               </button>
 

@@ -385,16 +385,16 @@ export default function App() {
     }
   });
 
-  // Cumulative Visitors Counter (Increments with each visit/login and never decreases)
+  // Cumulative Visitors Counter (100% real count from Firestore/server)
   const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('shat_masr_cumulative_visitors');
       if (saved) {
         const val = parseInt(saved, 10);
-        if (!isNaN(val) && val >= 15480) return val;
+        if (!isNaN(val) && val >= 0) return val;
       }
     } catch {}
-    return 15480;
+    return 0;
   });
 
   const [rooms, setRooms] = useState<Room[]>(() => {
@@ -999,11 +999,31 @@ export default function App() {
     const handleBeforeUnload = () => {
       markUserPresenceOffline(currentUser.id, activeRoomRef.current?.id).catch(() => {});
     };
+    const handleVisibilityChange = () => {
+      const me = currentUserRef.current;
+      if (!me?.id) return;
+      if (document.visibilityState === 'hidden') {
+        markUserPresenceOffline(me.id, activeRoomRef.current?.id).catch(() => {});
+      } else if (document.visibilityState === 'visible') {
+        syncSelfPresenceProfile(me);
+        updatePresenceCurrentRoom(me.id, activeRoomRef.current?.id || null).catch(() => {});
+        if (realtimeSocket.isConnected()) {
+          realtimeSocket.registerUser(me);
+          if (activeRoomRef.current) {
+            realtimeSocket.joinRoom(activeRoomRef.current.id, me, Boolean(activeRoomRef.current.isPrivate));
+          }
+        } else {
+          realtimeSocket.connect(me);
+        }
+      }
+    };
     window.addEventListener('pagehide', handleBeforeUnload);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('pagehide', handleBeforeUnload);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [isProfileReady, currentUser.id]);
 
@@ -1491,7 +1511,7 @@ export default function App() {
         cumulativeVisitorsCount,
         (highestCount) => {
           setCumulativeVisitorsCount((prev) => {
-            const next = Math.max(prev, highestCount, 15480);
+            const next = Math.max(prev, highestCount);
             if (next === prev) return prev;
             try {
               localStorage.setItem('shat_masr_cumulative_visitors', String(next));
@@ -2294,7 +2314,7 @@ export default function App() {
         }
       });
       const merged = Array.from(mergedMap.values());
-      const count = Math.max(1, merged.length);
+      const count = merged.length;
       setRoomActiveUsers((prev) => (areUserListsEqual(prev, merged) ? prev : merged));
       setRoomActiveCount((prev) => (prev === count ? prev : count));
       setRooms((prev) => {
@@ -3011,16 +3031,12 @@ export default function App() {
       .map((n) => n.id);
     setRecentlyViewedUnreadIds(currentUnreadIds);
     setIsNotificationsOpen(true);
-    if (currentUnreadIds.length > 0) {
-      markAllNotificationsRead();
-    }
-  }, [bellNotifications, markAllNotificationsRead]);
+  }, [bellNotifications]);
 
   const closeNotifications = useCallback(() => {
     setIsNotificationsOpen(false);
     setRecentlyViewedUnreadIds([]);
-    markAllNotificationsRead();
-  }, [markAllNotificationsRead]);
+  }, []);
   const openOnlineUsers = useCallback(() => {
     closeAllModals();
     setIsOnlineUsersOpen(true);

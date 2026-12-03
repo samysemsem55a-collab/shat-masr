@@ -95,7 +95,7 @@ export const COLOR_META: Record<
     bg: 'bg-[#eab308]',
     tokenStyle: 'bg-gradient-to-b from-[#fde047] via-[#eab308] to-[#a16207] border-amber-200',
     capStyle: 'bg-gradient-to-br from-yellow-200 via-[#eab308] to-[#a16207]',
-    pinOuter: '#a16207',
+    pinOuter: '#713f12',
     pinInnerLight: '#fde047',
     pinInnerDark: '#eab308',
     ring: 'ring-amber-300',
@@ -132,12 +132,12 @@ export const QUICK_EMOTIONS: Array<{ emoji: string; label: string }> = [
 ];
 
 export const QUICK_LUDO_PHRASES: Array<{ emoji: string; text: string }> = [
-  { emoji: '😎', text: 'العب هكسبك!' },
   { emoji: '🔥', text: 'يلا بينا 🔥' },
-  { emoji: '😉', text: 'مفاجأة قريبة' },
-  { emoji: '🎲', text: 'دوري أنا' },
-  { emoji: '👏', text: 'عاش يا بطل' },
-  { emoji: '😂', text: 'حظك حلو!' },
+  { emoji: '😎', text: 'العب هغلبك' },
+  { emoji: '😜', text: 'جاي في السكة' },
+  { emoji: '💥', text: 'حاسب يا نجم' },
+  { emoji: '👏', text: 'عاش يا وحش' },
+  { emoji: '🤣', text: 'بالهنا والشفا' },
 ];
 
 export const DICE_DOTS: Record<number, number[]> = {
@@ -158,8 +158,7 @@ export const DICE_FACE_ROTATION: Record<number, string> = {
   6: 'rotateX(0deg) rotateY(180deg)',
 };
 
-export function getSeatColorsForCount(count: 1 | 2 | 3 | 4): LudoColor[] {
-  if (count === 1) return ['red'];
+export function getSeatColorsForCount(count: 2 | 3 | 4): LudoColor[] {
   if (count === 2) return ['red', 'yellow'];
   if (count === 3) return ['red', 'green', 'yellow'];
   return ['red', 'green', 'yellow', 'blue'];

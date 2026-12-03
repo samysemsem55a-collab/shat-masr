@@ -94,7 +94,7 @@ class RealtimeSocketManager {
   private tokenProvider: ((forceRefresh?: boolean) => Promise<string | null>) | null = null;
   private networkRecoveryHandler: (() => Promise<void>) | null = null;
   private visibilityBound = false;
-  private latestCumulativeVisitorsCount = 15480;
+  private latestCumulativeVisitorsCount = 0;
   private latestGlobalUsers: User[] = [];
   private latestRoomPresence: Map<string, { count: number; users: User[] }> = new Map();
   private pendingQueue: Array<{ type: string; payload: any }> = [];
@@ -252,8 +252,11 @@ class RealtimeSocketManager {
     if (this.visibilityBound || typeof document === 'undefined') return;
     this.visibilityBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'hidden') {
+        this.stopHeartbeat();
+      } else if (document.visibilityState === 'visible') {
         if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+          this.startHeartbeat();
           this.send('HEARTBEAT', { userId: this.currentUser?.id, timestamp: Date.now() });
         } else if (this.currentUser) {
           this.connect(this.currentUser);
@@ -729,7 +732,7 @@ class RealtimeSocketManager {
 
       case 'CUMULATIVE_VISITORS_UPDATE': {
         const count = Number(action.count);
-        if (!isNaN(count) && count >= 15480) {
+        if (!isNaN(count) && count >= 0) {
           this.latestCumulativeVisitorsCount = Math.max(this.latestCumulativeVisitorsCount, count);
           this.cumulativeVisitorsListeners.forEach(cb => cb(this.latestCumulativeVisitorsCount));
         }
@@ -999,7 +1002,7 @@ class RealtimeSocketManager {
 
   subscribeToCumulativeVisitors(callback: (count: number) => void): () => void {
     this.cumulativeVisitorsListeners.add(callback);
-    if (this.latestCumulativeVisitorsCount > 15480) {
+    if (this.latestCumulativeVisitorsCount > 0) {
       callback(this.latestCumulativeVisitorsCount);
     }
     return () => {

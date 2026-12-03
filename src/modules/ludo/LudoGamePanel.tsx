@@ -129,7 +129,7 @@ const LudoTeardropPin: React.FC<{
         </radialGradient>
         {showAvatar && (
           <clipPath id={avatarClipId}>
-            <circle cx="20" cy="15.8" r="13.2" />
+            <circle cx="20" cy="15.6" r="12.2" />
           </clipPath>
         )}
       </defs>
@@ -145,65 +145,67 @@ const LudoTeardropPin: React.FC<{
           style={{ transformOrigin: '20px 16.5px' }}
         />
       )}
-      <ellipse cx="20" cy="39.4" rx="10.2" ry="2.6" fill="rgba(0,0,0,0.45)" />
+      <ellipse cx="20" cy="39.4" rx="9.8" ry="2.4" fill="rgba(0,0,0,0.42)" />
       <path
-        d="M20 2.0 C10.4 2.0 4.6 8.2 4.6 15.8 C4.6 24.8 17.4 35.6 19.3 37.8 C19.7 38.2 20.3 38.2 20.7 37.8 C22.6 35.6 35.4 24.8 35.4 15.8 C35.4 8.2 29.6 2.0 20 2.0 Z"
+        d="M20 1.8 C10.6 1.8 4.8 8.0 4.8 15.6 C4.8 24.4 17.3 35.4 19.3 37.7 C19.7 38.2 20.3 38.2 20.7 37.7 C22.7 35.4 35.2 24.4 35.2 15.6 C35.2 8.0 29.4 1.8 20 1.8 Z"
         fill={`url(#${shellGradId})`}
         stroke={highlighted ? '#fef08a' : '#0f172a'}
-        strokeWidth={highlighted ? '2.0' : '1.3'}
+        strokeWidth={highlighted ? '2.1' : '1.45'}
         strokeLinejoin="round"
       />
       <circle
         cx="20"
-        cy="15.8"
-        r="14.0"
+        cy="15.6"
+        r="13.2"
         fill={`url(#${coreGradId})`}
-        stroke="rgba(15,23,42,0.28)"
-        strokeWidth="0.85"
+        stroke={meta.pinOuter}
+        strokeWidth="1.05"
       />
       {!showAvatar && (
         <circle
           cx="20"
-          cy="15.8"
-          r="5.6"
+          cy="15.6"
+          r="5.8"
           fill={`url(#${shellGradId})`}
+          stroke="rgba(15,23,42,0.22)"
+          strokeWidth="0.7"
         />
       )}
       {showAvatar && (
         <>
           <image
             href={avatar}
-            x="6.8"
-            y="2.6"
-            width="26.4"
-            height="26.4"
+            x="7.8"
+            y="3.4"
+            width="24.4"
+            height="24.4"
             clipPath={`url(#${avatarClipId})`}
             preserveAspectRatio="xMidYMid slice"
           />
           <circle
             cx="20"
-            cy="15.8"
-            r="13.2"
+            cy="15.6"
+            r="12.2"
             fill="none"
             stroke="#ffffff"
-            strokeWidth="1.25"
+            strokeWidth="1.2"
           />
           <circle
             cx="20"
-            cy="15.8"
-            r="13.9"
+            cy="15.6"
+            r="13.0"
             fill="none"
-            stroke={meta.pinInnerDark}
-            strokeWidth="0.9"
+            stroke={meta.pinOuter}
+            strokeWidth="0.95"
           />
         </>
       )}
       <ellipse
-        cx="14.2"
-        cy="7.8"
-        rx="2.1"
-        ry="0.95"
-        transform="rotate(-28 14.2 7.8)"
+        cx="14.4"
+        cy="7.6"
+        rx="2.0"
+        ry="0.9"
+        transform="rotate(-28 14.4 7.6)"
         fill="rgba(255,255,255,0.68)"
       />
     </svg>
@@ -410,20 +412,15 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
 
           if (cell.type === 'yard') {
             const bgMap: Record<LudoColor, string> = {
-              red: 'bg-[#e51a2e]',
+              red: 'bg-[#ef233c]',
               green: 'bg-[#16a34a]',
-              yellow: 'bg-[#eab308]',
+              yellow: 'bg-[#facc15]',
               blue: 'bg-[#0284c7]',
             };
-            const isInnerWhite =
-              (lr >= 1 && lr <= 4 && lc >= 1 && lc <= 4) ||
-              (lr >= 1 && lr <= 4 && lc >= 10 && lc <= 13) ||
-              (lr >= 10 && lr <= 13 && lc >= 10 && lc <= 13) ||
-              (lr >= 10 && lr <= 13 && lc >= 1 && lc <= 4);
             return (
               <div
                 key={i}
-                className={isInnerWhite ? 'bg-white' : bgMap[cell.color]}
+                className={bgMap[cell.color]}
               />
             );
           }
@@ -434,51 +431,59 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
 
           if (cell.type === 'home') {
             const homeBg: Record<LudoColor, string> = {
-              red: 'bg-[#e51a2e]',
+              red: 'bg-[#ef233c]',
               green: 'bg-[#16a34a]',
-              yellow: 'bg-[#eab308]',
+              yellow: 'bg-[#facc15]',
               blue: 'bg-[#0284c7]',
             };
             return (
               <div
                 key={i}
-                className={`${homeBg[cell.color]} border-[0.5px] border-slate-900/35`}
+                className={`${homeBg[cell.color]} border-[0.5px] border-slate-900/50`}
               />
             );
           }
 
           const startBg: Record<LudoColor, string> = {
-            red: 'bg-[#e51a2e] text-white',
+            red: 'bg-[#ef233c] text-white',
             green: 'bg-[#16a34a] text-white',
-            yellow: 'bg-[#eab308] text-white',
+            yellow: 'bg-[#facc15] text-slate-950',
             blue: 'bg-[#0284c7] text-white',
           };
 
           return (
             <div
               key={i}
-              className={`border-[0.5px] border-slate-600/55 flex items-center justify-center relative ${
+              className={`border-[0.5px] border-slate-700/60 flex items-center justify-center relative ${
                 cell.startColor
                   ? startBg[cell.startColor]
                   : cell.isStar
-                  ? 'bg-amber-50'
+                  ? 'bg-amber-50/85'
                   : 'bg-white'
               }`}
             >
-              {(cell.startColor || cell.isStar) && (
+              {cell.startColor ? (
                 <svg
                   viewBox="0 0 24 24"
-                  className={`w-[64%] h-[64%] ${
-                    cell.startColor
-                      ? 'text-white drop-shadow-xs'
-                      : 'text-amber-500 drop-shadow-[0_1px_1px_rgba(180,83,9,0.28)]'
-                  }`}
+                  className={`w-[62%] h-[62%] ${cell.startColor === 'yellow' ? 'text-amber-950/90' : 'text-white'} drop-shadow-xs`}
                   fill="currentColor"
                   aria-hidden="true"
                 >
                   <path d="M12 2.4l2.75 5.58 6.16.9-4.46 4.35 1.05 6.13L12 16.46l-5.5 2.9 1.05-6.13L3.09 8.88l6.16-.9L12 2.4z" />
                 </svg>
-              )}
+              ) : cell.isStar ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-[62%] h-[62%] text-slate-600"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 2.6l2.75 5.55 6.12.89-4.43 4.32 1.04 6.1L12 16.58l-5.48 2.88 1.04-6.1-4.43-4.32 6.12-.89L12 2.6z" />
+                </svg>
+              ) : null}
             </div>
           );
         })}
@@ -493,7 +498,7 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
             width: `${(4 / 15) * 100}%`,
             height: `${(4 / 15) * 100}%`,
           }}
-          className={`absolute rounded-xl border-[1.5px] border-slate-900/25 shadow-[inset_0_2px_6px_rgba(15,23,42,0.12)] pointer-events-none`}
+          className="absolute rounded-2xl bg-white border-[1.5px] border-slate-900/25 shadow-[inset_0_2px_6px_rgba(15,23,42,0.12)] pointer-events-none"
         />
       ))}
 
@@ -504,64 +509,56 @@ const LudoStaticBoard = React.memo<{ rotSteps?: 0 | 1 | 2 | 3 }>(({ rotSteps = 0
           width: '20%',
           height: '20%',
         }}
-        className="absolute pointer-events-none border-[0.8px] border-slate-800/75 overflow-hidden bg-slate-900"
+        className="absolute pointer-events-none border-[0.8px] border-slate-800/80 overflow-hidden bg-white"
       >
         <svg viewBox="0 0 100 100" className="w-full h-full block" aria-hidden="true">
           <defs>
             <linearGradient id="ludoCenterRed" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#dc2626" />
+              <stop offset="0%" stopColor="#ef233c" />
               <stop offset="100%" stopColor="#f87171" />
             </linearGradient>
             <linearGradient id="ludoCenterGreen" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#15803d" />
+              <stop offset="0%" stopColor="#16a34a" />
               <stop offset="100%" stopColor="#4ade80" />
             </linearGradient>
             <linearGradient id="ludoCenterYellow" x1="1" y1="0" x2="0" y2="0">
-              <stop offset="0%" stopColor="#ca8a04" />
-              <stop offset="100%" stopColor="#facc15" />
+              <stop offset="0%" stopColor="#eab308" />
+              <stop offset="100%" stopColor="#fde047" />
             </linearGradient>
             <linearGradient id="ludoCenterBlue" x1="0" y1="1" x2="0" y2="0">
-              <stop offset="0%" stopColor="#0369a1" />
+              <stop offset="0%" stopColor="#0284c7" />
               <stop offset="100%" stopColor="#38bdf8" />
             </linearGradient>
           </defs>
           <g transform={`rotate(${rotSteps * 90} 50 50)`}>
-            <polygon points="0,0 50,50 0,100" fill="url(#ludoCenterRed)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
-            <polygon points="0,0 100,0 50,50" fill="url(#ludoCenterGreen)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
-            <polygon points="100,0 100,100 50,50" fill="url(#ludoCenterYellow)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
-            <polygon points="0,100 100,100 50,50" fill="url(#ludoCenterBlue)" stroke="#0f172a" strokeWidth="1.2" strokeLinejoin="round" />
+            <polygon points="0,0 50,50 0,100" fill="url(#ludoCenterRed)" stroke="#0f172a" strokeWidth="1.25" strokeLinejoin="round" />
+            <polygon points="0,0 100,0 50,50" fill="url(#ludoCenterGreen)" stroke="#0f172a" strokeWidth="1.25" strokeLinejoin="round" />
+            <polygon points="100,0 100,100 50,50" fill="url(#ludoCenterYellow)" stroke="#0f172a" strokeWidth="1.25" strokeLinejoin="round" />
+            <polygon points="0,100 100,100 50,50" fill="url(#ludoCenterBlue)" stroke="#0f172a" strokeWidth="1.25" strokeLinejoin="round" />
           </g>
-          <circle cx="50" cy="50" r="20" fill="#0f172a" stroke="#fbbf24" strokeWidth="2.1" />
-          <circle cx="50" cy="50" r="15.5" fill="#fbbf24" stroke="#78350f" strokeWidth="1" />
-          <circle cx="50" cy="50" r="12.2" fill="#fef3c7" stroke="#78350f" strokeWidth="0.9" />
-          <path
-            d="M42.8 54 L44.3 46 L47.7 49.3 L50 43.8 L52.3 49.3 L55.7 46 L57.2 54 Z"
-            fill="#d97706"
-            stroke="#78350f"
-            strokeWidth="1.05"
-            strokeLinejoin="round"
-          />
         </svg>
       </div>
 
       {(['red', 'green', 'yellow', 'blue'] as LudoColor[]).map((color) =>
         YARD_SLOTS[color].map(([sr, sc], idx) => {
           const [vr, vc] = rotateCoords(sr, sc, rotSteps);
+          const slotBg: Record<LudoColor, string> = {
+            red: 'bg-[#ef233c]',
+            green: 'bg-[#16a34a]',
+            yellow: 'bg-[#facc15]',
+            blue: 'bg-[#0284c7]',
+          };
           return (
             <div
               key={`slot_${color}_${idx}`}
               style={{
                 top: `${((vr + 0.5) / 15) * 100}%`,
                 left: `${((vc + 0.5) / 15) * 100}%`,
-                width: `${(1.38 / 15) * 100}%`,
-                height: `${(1.38 / 15) * 100}%`,
+                width: `${(1.32 / 15) * 100}%`,
+                height: `${(1.32 / 15) * 100}%`,
               }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 rounded-[22%] bg-white/95 border-2 border-slate-900/20 shadow-[inset_0_2px_4px_rgba(0,0,0,0.16),0_2px_5px_rgba(0,0,0,0.22)] flex items-center justify-center pointer-events-none"
-            >
-              <span
-                className={`w-[62%] h-[62%] rounded-[20%] ${COLOR_META[color].bg} opacity-35 border border-white/80 shadow-inner`}
-              />
-            </div>
+              className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${slotBg[color]} border-[1.5px] border-slate-900/30 shadow-[inset_0_2px_4px_rgba(0,0,0,0.18),0_1px_2px_rgba(0,0,0,0.12)] pointer-events-none`}
+            />
           );
         })
       )}
@@ -604,7 +601,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [inviteSearchQuery, setInviteSearchQuery] = useState('');
   const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
   const [isLudoMicOn, setIsLudoMicOn] = useState(false);
+  const LUDO_TURN_SECONDS = 60;
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(LUDO_TURN_SECONDS);
   const autoMovedTurnKeyRef = useRef<string>('');
+  const timedOutTurnKeyRef = useRef<string>('');
   const golden7BotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftShareMatchIdRef = useRef<string>(`ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const [exitConfirmMode, setExitConfirmMode] = useState<'close_window' | 'leave_match' | null>(null);
@@ -855,18 +855,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
     const winningSeat = activeMatch.seats.find((s) => s.color === activeMatch.winnerColor);
     const didCurrentUserWin = winningSeat?.userId === currentUser.id;
-    if (didCurrentUserWin) {
-      if (!isLudoSoundMutedRef.current) sounds.playLudoWinFanfare();
-      try {
-        confetti({ particleCount: 120, spread: 85, origin: { y: 0.58 } });
-        setTimeout(() => {
-          try {
-            confetti({ particleCount: 70, angle: 60, spread: 60, origin: { x: 0.1, y: 0.6 } });
-            confetti({ particleCount: 70, angle: 120, spread: 60, origin: { x: 0.9, y: 0.6 } });
-          } catch {}
-        }, 260);
-      } catch {}
+    if (!isLudoSoundMutedRef.current) sounds.playLudoWinFanfare();
+    try {
+      confetti({ particleCount: didCurrentUserWin ? 130 : 85, spread: 85, origin: { y: 0.58 } });
+      setTimeout(() => {
+        try {
+          confetti({ particleCount: 70, angle: 60, spread: 60, origin: { x: 0.1, y: 0.6 } });
+          confetti({ particleCount: 70, angle: 120, spread: 60, origin: { x: 0.9, y: 0.6 } });
+        } catch {}
+      }, 260);
+    } catch {}
 
+    if (didCurrentUserWin) {
       if (!alreadyPersistedAward) {
         const prize = activeMatch.wager > 0 ? activeMatch.wager * activeMatch.seats.length + 50 : 50;
         const nextBalance = coinsRef.current + prize;
@@ -932,10 +932,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       phase: 'roll',
       consecutiveSixes: 0,
       golden7Used: false,
-      lastActionText:
-        count === 1
-          ? 'بدأت الجولة الفردية! أوصل أحجارك الأربعة للبيت 🎲'
-          : 'بدأت المباراة! دورك لرمي النرد 🎲',
+      lastActionText: 'بدأت المباراة! دورك لرمي النرد 🎲',
       winnerColor: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -1085,7 +1082,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const startOnlineLobbyAndInvite = async (target: User, count: LudoPlayerCount = playerCount, wagerOverride?: number) => {
-    const effectiveCount: LudoPlayerCount = count === 1 ? 2 : count;
+    const effectiveCount: LudoPlayerCount = count;
     const hasOpenLobby = Boolean(
       activeMatch &&
       matchMode === 'online' &&
@@ -1401,6 +1398,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         if (!isLudoSoundMutedRef.current) sounds.playLudoCapture();
         triggerBoardBurst(targetCoords[0], targetCoords[1], funnyCapture.boardLabel, 'capture');
         showFloatingReaction(funnyCapture.reaction);
+      } else if (landedOnSafeStar) {
+        if (!isLudoSoundMutedRef.current) sounds.playLudoStarLand();
       }
 
       if (didWin) {
@@ -1616,6 +1615,59 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       if (golden7BotTimerRef.current) clearTimeout(golden7BotTimerRef.current);
     };
   }, [activeMatch, matchMode, currentUser.id, isStepping, isRolling]);
+
+  // 60-second active turn countdown + automatic turn skip on timeout (with clean cleanup)
+  useEffect(() => {
+    if (!activeMatch || activeMatch.status !== 'playing') {
+      setTurnSecondsLeft(LUDO_TURN_SECONDS);
+      return;
+    }
+    const turnKey = `${activeMatch.id}_${activeMatch.turnIndex}_${activeMatch.phase}_${activeMatch.diceValue ?? 'roll'}_${activeMatch.updatedAt}`;
+    const startedAt = Date.now();
+    setTurnSecondsLeft(LUDO_TURN_SECONDS);
+
+    const interval = setInterval(() => {
+      if (isStepping || isRolling) return;
+      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+      const remaining = Math.max(0, LUDO_TURN_SECONDS - elapsedSec);
+      setTurnSecondsLeft(remaining);
+
+      if (remaining <= 0 && timedOutTurnKeyRef.current !== turnKey) {
+        const seat = activeMatch.seats[activeMatch.turnIndex];
+        const canSkip =
+          matchMode === 'local' ||
+          seat?.userId === currentUser.id ||
+          activeMatch.hostId === currentUser.id;
+        if (!canSkip) return;
+        timedOutTurnKeyRef.current = turnKey;
+        const nextTurn = (activeMatch.turnIndex + 1) % Math.max(1, activeMatch.seats.length);
+        const nextSeat = activeMatch.seats[nextTurn];
+        const patch: Partial<LudoMatchState> = {
+          turnIndex: nextTurn,
+          phase: 'roll',
+          diceValue: null,
+          consecutiveSixes: 0,
+          lastActionText: `⏱️ انتهى وقت ${seat?.name || 'اللاعب'} — انتقل الدور إلى ${nextSeat?.name || 'اللاعب التالي'}`,
+        };
+        persistMatchPatch({ ...activeMatch, ...patch }, patch);
+      }
+    }, 250);
+
+    return () => {
+      clearInterval(interval);
+    };
+  }, [
+    activeMatch?.id,
+    activeMatch?.status,
+    activeMatch?.turnIndex,
+    activeMatch?.phase,
+    activeMatch?.diceValue,
+    activeMatch?.updatedAt,
+    matchMode,
+    currentUser.id,
+    isStepping,
+    isRolling,
+  ]);
 
   const handleSendEmotion = (emoji: string, label: string) => {
     if (!activeMatch) return;
@@ -1967,7 +2019,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2.5">
                 <LudoRoyalLogo className="w-10 h-10" />
-                <span>لعبة اللودو الملكية (1 – 4 لاعبين)</span>
+                <span>لعبة اللودو الملكية (2 – 4 لاعبين)</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-300 mt-0.5">
                 نرد ثلاثي الأبعاد، حركة فائقة السلاسة {adaptiveTiming.hz}Hz، ومفاجأة الرقم الذهبي 7!
@@ -1989,10 +2041,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
               <div className="text-xs font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-indigo-500" />
-                <span>عدد اللاعبين (1234):</span>
+                <span>عدد اللاعبين (2 - 4):</span>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {([1, 2, 3, 4] as const).map((cnt) => (
+              <div className="grid grid-cols-3 gap-1.5">
+                {([2, 3, 4] as const).map((cnt) => (
                   <button
                     key={cnt}
                     type="button"
@@ -2043,9 +2095,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             >
               <Cpu className="w-4 h-4" />
               <span>
-                {playerCount === 1
-                  ? 'ابدأ اللعب الفردي (لاعب 1)'
-                  : `ابدأ فوراً (${playerCount} لاعبين مع بوتات ذكية)`}
+                {`ابدأ فوراً (${playerCount} لاعبين مع بوتات ذكية)`}
               </span>
             </button>
 
@@ -2190,30 +2240,84 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       !isRolling &&
       !isStepping;
 
-    const diceSlot = isTurn ? (
-      canRollThisSeat ? (
-        <button
-          type="button"
-          onClick={() => performDiceRoll(activeMatch)}
-          className="relative group shrink-0 overflow-visible cursor-pointer active:scale-95 transition focus:outline-none"
-          title="رمي النرد"
+    const turnPct = Math.max(0, Math.min(100, (turnSecondsLeft / LUDO_TURN_SECONDS) * 100));
+    const timerStrokeColor =
+      turnSecondsLeft > 25 ? '#22c55e' : turnSecondsLeft > 12 ? '#f59e0b' : '#ef4444';
+
+    const wrapDiceWithTimerRing = (node: React.ReactNode) => (
+      <div className="relative p-[3px] rounded-[15px] bg-slate-950/60 overflow-visible">
+        <svg
+          viewBox="0 0 48 48"
+          className="absolute inset-0 w-full h-full pointer-events-none z-40"
+          aria-hidden="true"
         >
-          <div className="rounded-xl ring-2 ring-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)] animate-pulse overflow-visible">
-            <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
-          </div>
-          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md border border-white/80">
-            رمي
-          </span>
-        </button>
-      ) : (
-        <div className="relative shrink-0 overflow-visible">
-          <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
-          {isMyTurn && activeMatch.phase === 'move' && (
-            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-emerald-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md">
-              {activeMatch.diceValue === 7 ? '✨ 7' : 'حرّك'}
+          <rect
+            x="2"
+            y="2"
+            width="44"
+            height="44"
+            rx="12"
+            fill="none"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth="3"
+          />
+          <rect
+            x="2"
+            y="2"
+            width="44"
+            height="44"
+            rx="12"
+            fill="none"
+            stroke={timerStrokeColor}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            pathLength={100}
+            strokeDasharray={100}
+            strokeDashoffset={100 - turnPct}
+            style={{ transition: 'stroke-dashoffset 0.25s linear, stroke 0.3s ease' }}
+          />
+        </svg>
+        {node}
+        <span
+          className={`absolute -top-2 ${
+            align === 'right' ? '-left-1.5' : '-right-1.5'
+          } z-50 px-1 py-[1px] rounded-md text-[8px] font-black tabular-nums leading-none shadow-md border border-white/70 ${
+            turnSecondsLeft <= 12
+              ? 'bg-rose-600 text-white animate-pulse'
+              : 'bg-slate-950 text-amber-200'
+          }`}
+        >
+          {turnSecondsLeft}s
+        </span>
+      </div>
+    );
+
+    const diceSlot = isTurn ? (
+      wrapDiceWithTimerRing(
+        canRollThisSeat ? (
+          <button
+            type="button"
+            onClick={() => performDiceRoll(activeMatch)}
+            className="relative group shrink-0 overflow-visible cursor-pointer active:scale-95 transition focus:outline-none block"
+            title="رمي النرد"
+          >
+            <div className="rounded-xl ring-2 ring-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.9)] animate-pulse overflow-visible">
+              <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
+            </div>
+            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md border border-white/80 z-50">
+              رمي
             </span>
-          )}
-        </div>
+          </button>
+        ) : (
+          <div className="relative shrink-0 overflow-visible">
+            <Dice3D compact value={activeMatch.diceValue || 6} rolling={isRolling} />
+            {isMyTurn && activeMatch.phase === 'move' && (
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-emerald-400 text-slate-950 text-[8px] font-black whitespace-nowrap shadow-md z-50">
+                {activeMatch.diceValue === 7 ? '✨ 7' : 'حرّك'}
+              </span>
+            )}
+          </div>
+        )
       )
     ) : (
       <div
@@ -2268,7 +2372,17 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                 align === 'left' ? 'left-2' : 'right-2'
               } z-50 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-1 whitespace-nowrap pointer-events-none animate-bounce`}
             >
-              <span className="text-sm leading-none">{visibleReaction.emoji}</span>
+              <span
+                className={`text-sm leading-none ${
+                  visibleReaction.emoji === '😂' || visibleReaction.emoji === '🤣'
+                    ? 'ludo-emoji-laugh'
+                    : visibleReaction.emoji === '😡'
+                    ? 'ludo-emoji-angry'
+                    : ''
+                }`}
+              >
+                {visibleReaction.emoji}
+              </span>
               {visibleReaction.label && <span className="text-[9.5px] font-black">{visibleReaction.label}</span>}
             </div>
           )}
@@ -2403,23 +2517,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
           </div>
-
-          <div className="flex items-center gap-0.5 overflow-x-auto scrollbar-none min-w-0">
-            <span className="text-[10px] font-black text-amber-200 flex items-center px-1 shrink-0">
-              <Smile className="w-3.5 h-3.5 text-amber-300" />
-            </span>
-            {QUICK_EMOTIONS.map((em) => (
-              <button
-                key={em.emoji}
-                type="button"
-                onClick={() => handleSendEmotion(em.emoji, em.label)}
-                title={em.label}
-                className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-white/15 active:scale-90 transition cursor-pointer shrink-0"
-              >
-                <span className="text-base leading-none">{em.emoji}</span>
-              </button>
-            ))}
-          </div>
+          <span className="text-[10px] font-black text-amber-200 px-1.5 truncate">
+            {activeMatch.lastActionText || `طاولة اللودو (${activeMatch.playerCount} لاعبين)`}
+          </span>
         </div>
 
         {(!fullWindow || activeMatch.status === 'lobby') && (
@@ -2485,8 +2585,20 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           {positionedTokens.map((token) => {
             const meta = COLOR_META[token.color];
             const isInYard = token.progress < 0;
-            const widthPct = isInYard ? 7.4 : token.stackCount > 1 ? 7.6 : 8.8;
-            const heightPct = isInYard ? 8.4 : token.stackCount > 1 ? 8.6 : 9.8;
+            const currentTurnColor = activeMatch.seats[activeMatch.turnIndex]?.color;
+            const isActiveTurnToken =
+              activeMatch.status === 'playing' &&
+              token.color === currentTurnColor &&
+              !token.isInactiveSeat;
+            const widthPct = isInYard ? 7.2 : token.stackCount > 1 ? 6.8 : 7.6;
+            const heightPct = isInYard ? 7.9 : token.stackCount > 1 ? 7.5 : 8.4;
+            const baseScale = token.isStepActive
+              ? 1.22
+              : token.isMovable
+              ? 1.16
+              : isActiveTurnToken
+              ? 1.15
+              : 1;
             return (
               <button
                 key={token.key}
@@ -2504,10 +2616,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   height: `${heightPct}%`,
                   transition: `top ${adaptiveTiming.transitionMs}ms linear, left ${adaptiveTiming.transitionMs}ms linear, transform ${adaptiveTiming.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
                   transform: token.isStepActive
-                    ? 'translate3d(-50%, -68%, 0) scale(1.22)'
+                    ? `translate3d(-50%, -62%, 0) scale(${baseScale})`
                     : isInYard
-                    ? `translate3d(-50%, -50%, 0) scale(${token.isMovable ? 1.12 : 1})`
-                    : `translate3d(-50%, -60%, 0) scale(${token.isMovable ? 1.15 : 1})`,
+                    ? `translate3d(-50%, -50%, 0) scale(${baseScale})`
+                    : `translate3d(-50%, -56%, 0) scale(${baseScale})`,
                 }}
                 className={`absolute bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
                   token.isInactiveSeat
@@ -2516,6 +2628,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                     ? 'z-40 drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
                     : token.isMovable
                     ? 'z-30 animate-bounce cursor-pointer drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
+                    : isActiveTurnToken
+                    ? 'z-25 drop-shadow-[0_3px_6px_rgba(0,0,0,0.35)]'
                     : 'z-20 cursor-default'
                 }`}
                 aria-label={`حجر ${meta.label}`}
@@ -2625,6 +2739,35 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             </button>
           </div>
         )}
+
+        {/* Animated Quick Emojis Strip Directly Above Phrases Bar */}
+        <div className="flex items-center justify-between gap-1 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none shadow-sm">
+          <span className="text-[10px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">
+            <Smile className="w-3.5 h-3.5 text-amber-300" />
+            <span>إيموشن:</span>
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {QUICK_EMOTIONS.map((em) => {
+              const animClass =
+                em.emoji === '😂'
+                  ? 'ludo-emoji-laugh'
+                  : em.emoji === '😡'
+                  ? 'ludo-emoji-angry'
+                  : 'hover:scale-115 transition-transform inline-block';
+              return (
+                <button
+                  key={em.emoji}
+                  type="button"
+                  onClick={() => handleSendEmotion(em.emoji, em.label)}
+                  title={em.label}
+                  className="flex items-center justify-center w-8 h-7 rounded-lg bg-white/8 hover:bg-white/20 active:scale-90 transition cursor-pointer shrink-0"
+                >
+                  <span className={`text-base leading-none ${animClass}`}>{em.emoji}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="flex items-center gap-1.5 bg-[#08235a]/92 border border-amber-300/40 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none shadow-sm">
           <span className="text-[9.5px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">

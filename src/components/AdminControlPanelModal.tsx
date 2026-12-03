@@ -364,17 +364,28 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   const runHealthChecks = useCallback(async () => {
     setHealthChecking(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
     try {
       const t0 = performance.now();
+      const apiPromise = fetch('/api/health', {
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+        .then(async (r) => {
+          if (!r.ok) return { ok: false, latencyMs: 0 };
+          return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) };
+        })
+        .catch(() => ({ ok: false, latencyMs: 0 }));
+
       const [apiRes, fsRes] = await Promise.all([
-        fetch('/api/health')
-          .then((r) => ({ ok: r.ok, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }))
-          .catch(() => ({ ok: false, latencyMs: 0 })),
+        apiPromise,
         checkFirestoreHealth(),
       ]);
       setServerHealth(apiRes);
       setDbHealth(fsRes);
     } finally {
+      clearTimeout(timeoutId);
       setHealthChecking(false);
     }
   }, []);
@@ -993,12 +1004,19 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold border ${
                   serverHealth.ok
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                    : healthChecking
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
                 }`}
               >
                 <Server className="w-3 h-3" />
                 <span>
-                  API: {serverHealth.ok ? `متصل (${serverHealth.latencyMs}ms)` : 'جاري إعادة الاتصال...'}
+                  API:{' '}
+                  {serverHealth.ok
+                    ? `متصل (${serverHealth.latencyMs}ms)`
+                    : healthChecking
+                    ? 'جاري الفحص...'
+                    : 'تعذر الاتصال • اضغط فحص'}
                 </span>
               </span>
 
@@ -1034,15 +1052,15 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           <div className="grid grid-cols-3 gap-2 text-[11px]">
             <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
               <span className="font-bold text-emerald-700">المتصلون الآن</span>
-              <span className="font-black tabular-nums">{(typeof onlineUsersCount === 'number' && onlineUsersCount > 0 ? onlineUsersCount : Math.max(onlineMembersCount, 1)).toLocaleString()}</span>
+              <span className="font-black tabular-nums">{(typeof onlineUsersCount === 'number' ? onlineUsersCount : onlineMembersCount).toLocaleString()}</span>
             </div>
             <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center justify-between">
               <span className="font-bold text-indigo-700">إجمالي الأعضاء</span>
-              <span className="font-black tabular-nums">{(typeof registeredUsersCount === 'number' && registeredUsersCount > 0 ? registeredUsersCount : Math.max(usersList.length, 1)).toLocaleString()}</span>
+              <span className="font-black tabular-nums">{(typeof registeredUsersCount === 'number' ? registeredUsersCount : usersList.length).toLocaleString()}</span>
             </div>
             <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between">
               <span className="font-bold text-amber-800">إجمالي الزوار</span>
-              <span className="font-black tabular-nums">{Math.max(cumulativeVisitorsCount ?? 0, registeredUsersCount ?? 0, usersList.length, 1).toLocaleString()}</span>
+              <span className="font-black tabular-nums">{Math.max(cumulativeVisitorsCount ?? 0, registeredUsersCount ?? 0, usersList.length).toLocaleString()}</span>
             </div>
           </div>
         </div>

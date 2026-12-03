@@ -94,6 +94,7 @@ export const CallModal: React.FC<CallModalProps> = ({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingOfferSdpRef = useRef<RTCSessionDescriptionInit | null>(null);
 
   // Latched props & session refs so parent/user state updates never re-create or drop an active call
   const onCloseRef = useRef(onClose);
@@ -230,6 +231,7 @@ export const CallModal: React.FC<CallModalProps> = ({
       remoteAudioRef.current.srcObject = null;
     }
     pendingIceRef.current = [];
+    pendingOfferSdpRef.current = null;
     hasRemoteDescRef.current = false;
     setHasRemoteStream(false);
     setHasRemoteVideo(false);
@@ -821,29 +823,37 @@ export const CallModal: React.FC<CallModalProps> = ({
         return;
       }
 
-      if (signal.type === 'call_offer' && signal.sdp && isIncoming && pcRef.current && callStateRef.current !== 'incoming') {
-        try {
-          if (pcRef.current.signalingState === 'stable') {
-            await pcRef.current.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-            hasRemoteDescRef.current = true;
-            if (localStreamRef.current) {
-              await attachStreamTracksToPeer(pcRef.current, localStreamRef.current);
+      if (signal.type === 'call_offer' && signal.sdp && isIncoming) {
+        pendingOfferSdpRef.current = signal.sdp;
+        incomingSignalRef.current = { ...(incomingSignalRef.current || {}), ...signal };
+        if (pcRef.current && !hasRemoteDescRef.current && !pcRef.current.remoteDescription && callStateRef.current !== 'incoming') {
+          try {
+            if (pcRef.current.signalingState === 'have-local-offer') {
+              await pcRef.current.setLocalDescription({ type: 'rollback' });
             }
-            for (const candidate of pendingIceRef.current) {
-              await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+            if (pcRef.current.signalingState === 'stable') {
+              await pcRef.current.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              hasRemoteDescRef.current = true;
+              pendingOfferSdpRef.current = null;
+              if (localStreamRef.current) {
+                await attachStreamTracksToPeer(pcRef.current, localStreamRef.current);
+              }
+              for (const candidate of pendingIceRef.current) {
+                await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+              }
+              pendingIceRef.current = [];
+              const answer = await pcRef.current.createAnswer();
+              await pcRef.current.setLocalDescription(answer);
+              emitCallSignal({
+                type: 'call_answer',
+                fromUserId: myId,
+                sdp: { type: answer.type, sdp: answer.sdp },
+              });
             }
-            pendingIceRef.current = [];
-            const answer = await pcRef.current.createAnswer();
-            await pcRef.current.setLocalDescription(answer);
-            emitCallSignal({
-              type: 'call_answer',
-              fromUserId: myId,
-              sdp: { type: answer.type, sdp: answer.sdp },
-            });
+          } catch (err) {
+            console.error('[Call] Failed handling delayed offer:', err);
+            setMicWarning('تعذر إتمام ربط المكالمة — يرجى المحاولة مرة أخرى.');
           }
-        } catch (err) {
-          console.error('[Call] Failed handling delayed offer:', err);
-          setMicWarning('تعذر إتمام ربط المكالمة — يرجى المحاولة مرة أخرى.');
         }
         return;
       }
@@ -1202,11 +1212,13 @@ export const CallModal: React.FC<CallModalProps> = ({
     if (isUnmountedOrClosedRef.current || hasEndedRef.current) return;
 
     const offerSignal = incomingSignalRef.current;
+    const resolvedOfferSdp = offerSignal?.sdp || pendingOfferSdpRef.current;
 
-    if (offerSignal?.sdp) {
+    if (resolvedOfferSdp) {
+      pendingOfferSdpRef.current = null;
       const pc = createPeerConnection(null, true);
       try {
-        await pc.setRemoteDescription(new RTCSessionDescription(offerSignal.sdp));
+        await pc.setRemoteDescription(new RTCSessionDescription(resolvedOfferSdp));
         hasRemoteDescRef.current = true;
         if (stream) {
           await attachStreamTracksToPeer(pc, stream);
@@ -1298,7 +1310,7 @@ export const CallModal: React.FC<CallModalProps> = ({
       dir="rtl"
     >
       <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
-      <div className="relative w-full max-w-md h-full sm:h-[88vh] sm:rounded-3xl bg-gradient-to-b from-indigo-50/90 via-white to-emerald-50/70 border border-slate-200 flex flex-col justify-between overflow-hidden shadow-2xl p-6 text-slate-900">
+      <div className="relative w-full max-w-md h-[100dvh] sm:h-[88vh] sm:rounded-3xl bg-gradient-to-b from-indigo-50/90 via-white to-emerald-50/70 border border-slate-200 flex flex-col justify-between overflow-hidden shadow-2xl p-3.5 sm:p-6 pb-[max(env(safe-area-inset-bottom,0px),1rem)] text-slate-900">
         {/* Top Header */}
         <div className="flex items-center justify-between text-xs shrink-0">
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
@@ -1313,7 +1325,7 @@ export const CallModal: React.FC<CallModalProps> = ({
         </div>
 
         {/* Center Call Visualizer */}
-        <div className="flex-1 flex flex-col items-center justify-center my-4 relative">
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center my-2 sm:my-4 relative">
           {(micWarning || (autoplayBlocked ? 'اضغط في أي مكان على الشاشة لتشغيل صوت المكالمة 🔊' : null)) && (
             <div className="mb-3 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold text-center max-w-xs flex flex-col items-center gap-1.5">
               <span>{micWarning || 'اضغط في أي مكان على الشاشة لتشغيل صوت المكالمة 🔊'}</span>
@@ -1333,7 +1345,7 @@ export const CallModal: React.FC<CallModalProps> = ({
           )}
 
           {callType === 'video' && (isVideoEnabled || hasRemoteVideo) ? (
-            <div className="relative w-full h-full max-h-[56vh] rounded-3xl overflow-hidden bg-slate-100 border border-slate-200 shadow-inner flex items-center justify-center">
+            <div className="relative w-full h-full max-h-[48dvh] sm:max-h-[56vh] rounded-3xl overflow-hidden bg-slate-100 border border-slate-200 shadow-inner flex items-center justify-center">
               <video
                 ref={remoteVideoRef}
                 autoPlay
@@ -1364,7 +1376,7 @@ export const CallModal: React.FC<CallModalProps> = ({
               )}
 
               {/* Local User Self-Preview Window */}
-              <div className="absolute top-3 right-3 w-24 h-32 rounded-2xl overflow-hidden border-2 border-indigo-500 shadow-xl bg-slate-900">
+              <div className="absolute top-2.5 right-2.5 w-20 h-28 sm:w-24 sm:h-32 rounded-2xl overflow-hidden border-2 border-indigo-500 shadow-xl bg-slate-900">
                 <video
                   ref={localVideoRef}
                   autoPlay

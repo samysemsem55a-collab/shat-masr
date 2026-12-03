@@ -359,7 +359,7 @@ function persistRoomLocks() {
 
 // Authoritative Monotonic Cumulative Visitors Counter (never decreases)
 const VISITORS_STATS_FILE = path.resolve(__dirname, '.cumulative-visitors.json');
-const BASE_VISITORS_COUNT = 15480;
+const BASE_VISITORS_COUNT = 0;
 let cumulativeVisitorsCount = BASE_VISITORS_COUNT;
 const recordedVisitTokens: Set<string> = new Set();
 
@@ -595,16 +595,12 @@ wss.on('connection', (ws: WebSocket) => {
             socketToUser.set(ws, { userId: user.id, sessionId: user.sessionId, roomId: prevInfo?.roomId, lastHeartbeatAt: Date.now() });
             connectedUsers.set(user.id, { ws, user: merged, lastSeen: Date.now() });
 
-            // Broadcast instant Global Join notification for registered non-guest users (with 4s reconnect cooldown)
+            // Broadcast instant Global Join notification for anyone joining with a valid display name (with cooldown)
             const cleanName = typeof merged.name === 'string' ? merged.name.trim() : '';
-            const isRegisteredRealUser =
-              !merged.isGuest &&
-              cleanName.length >= 2 &&
-              !cleanName.startsWith('زائر_') &&
-              cleanName !== 'ضيف عربي';
+            const isValidJoinUser = cleanName.length >= 2;
             const nowMs = Date.now();
             const lastJoinMs = lastAnnouncedJoinAt.get(merged.id) || 0;
-            if (isRegisteredRealUser && nowMs - lastJoinMs > GLOBAL_JOIN_COOLDOWN_MS) {
+            if (isValidJoinUser && nowMs - lastJoinMs > GLOBAL_JOIN_COOLDOWN_MS) {
               lastAnnouncedJoinAt.set(merged.id, nowMs);
               broadcastToAll({
                 type: 'GLOBAL_USER_JOINED',
@@ -642,7 +638,7 @@ wss.on('connection', (ws: WebSocket) => {
             broadcastToAll({
               type: 'GLOBAL_PRESENCE_UPDATE',
               users: getGlobalOnlineUsers(),
-              onlineCount: Math.max(1, connectedUsers.size)
+              onlineCount: connectedUsers.size
             });
           }
           break;
@@ -765,15 +761,11 @@ wss.on('connection', (ws: WebSocket) => {
           broadcastToAll({
             type: 'GLOBAL_PRESENCE_UPDATE',
             users: getGlobalOnlineUsers(),
-            onlineCount: Math.max(1, connectedUsers.size)
+            onlineCount: connectedUsers.size
           });
 
-          // Announce room entry globally if not recently announced (ensures room-level joins are visible everywhere)
-          const isValidRoomJoiner =
-            !user.isGuest &&
-            cleanJoinName.length >= 2 &&
-            !cleanJoinName.startsWith('زائر_') &&
-            cleanJoinName !== 'ضيف عربي';
+          // Announce room entry globally if not recently announced (includes guests and observers)
+          const isValidRoomJoiner = cleanJoinName.length >= 2;
           const joinNow = Date.now();
           const lastRoomJoinAnnounce = lastAnnouncedJoinAt.get(user.id) || 0;
           if (isValidRoomJoiner && joinNow - lastRoomJoinAnnounce > GLOBAL_JOIN_COOLDOWN_MS) {
@@ -1725,7 +1717,7 @@ app.post('/api/presence/offline', (req: Request, res: Response) => {
         broadcastToAll({
           type: 'GLOBAL_PRESENCE_UPDATE',
           users: getGlobalOnlineUsers(),
-          onlineCount: Math.max(1, connectedUsers.size)
+          onlineCount: connectedUsers.size
         });
       }
     }

@@ -1028,10 +1028,10 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
             {/* Story Likes Sheet ("المعجبون بالقصة") */}
             {showLikesSheet && (
               <div
-                className="absolute inset-x-0 bottom-0 z-30 bg-white text-slate-900 rounded-t-3xl p-4 max-h-[60%] flex flex-col shadow-2xl"
+                className="absolute inset-x-0 bottom-0 z-30 bg-white text-slate-900 rounded-t-3xl p-4 max-h-[64%] flex flex-col shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2.5 shrink-0">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2 shrink-0">
                   <h4 className="text-xs font-black flex items-center gap-1.5">
                     <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
                     <span>المعجبون بالقصة ({realLikesCount})</span>
@@ -1046,7 +1046,28 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-2 mb-3">
+                {/* Target Story Preview Banner */}
+                <div className="mb-2.5 px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200/80 flex items-center gap-2.5 shrink-0">
+                  {activeStory.mediaType === 'image' && activeStory.imageUrl ? (
+                    <img
+                      src={activeStory.imageUrl}
+                      alt=""
+                      className="w-9 h-9 rounded-lg object-cover border border-rose-200 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-rose-500 to-indigo-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                      📸
+                    </span>
+                  )}
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10px] font-black text-rose-700">قصة {activeStory.userName}</div>
+                    <p className="text-[11px] text-slate-700 font-bold truncate">
+                      {activeStory.caption || 'قصة مصورة'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto flex flex-col gap-2 mb-3">
                   {resolvedStoryLikers.length === 0 ? (
                     <p className="text-center text-xs text-slate-500 py-6">
                       كن أول من يعجب بهذه القصة ❤️
@@ -1102,13 +1123,18 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                               </span>
                             )}
                             <div className="min-w-0">
-                              <div className="font-black text-slate-900 truncate flex items-center gap-1">
+                              <div className="font-black text-slate-900 truncate flex items-center gap-1 flex-wrap">
                                 <span>{liker.name}</span>
                                 <span>{liker.countryFlag}</span>
+                                {rankMeta.isPrivileged && (
+                                  <span className={`inline-flex items-center px-1.5 py-0.2 rounded-md border text-[9px] font-black ${rankMeta.badgeClass}`}>
+                                    {rankMeta.label}
+                                  </span>
+                                )}
                               </div>
-                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9px] font-black mt-0.5 ${rankMeta.badgeClass}`}>
-                                {rankMeta.label}
-                              </span>
+                              <div className="text-[10.5px] text-rose-600 font-bold mt-0.5">
+                                تفاعل بـ ❤️ على قصتك
+                              </div>
                             </div>
                           </div>
                           <Heart className="w-4 h-4 text-rose-500 fill-rose-500 shrink-0" />
@@ -1136,10 +1162,10 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
             {/* Story Comments Sheet */}
             {showCommentsSheet && (
               <div
-                className="absolute inset-x-0 bottom-0 z-30 bg-white text-slate-900 rounded-t-3xl p-4 max-h-[65%] flex flex-col shadow-2xl"
+                className="absolute inset-x-0 bottom-0 z-30 bg-white text-slate-900 rounded-t-3xl p-4 max-h-[68%] flex flex-col shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2.5 shrink-0">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-2 shrink-0">
                   <h4 className="text-xs font-black flex items-center gap-1.5">
                     <MessageCircle className="w-4 h-4 text-indigo-600" />
                     <span>التعليقات ({realCommentsCount})</span>
@@ -1154,77 +1180,102 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-2 mb-3">
+                {/* Target Story Preview Banner */}
+                <div className="mb-2.5 px-3 py-2 rounded-xl bg-indigo-50/80 border border-indigo-200/80 flex items-center gap-2.5 shrink-0">
+                  {activeStory.mediaType === 'image' && activeStory.imageUrl ? (
+                    <img
+                      src={activeStory.imageUrl}
+                      alt=""
+                      className="w-9 h-9 rounded-lg object-cover border border-indigo-200 shrink-0"
+                    />
+                  ) : (
+                    <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-indigo-600 to-purple-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                      💬
+                    </span>
+                  )}
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10px] font-black text-indigo-700">قصة {activeStory.userName}</div>
+                    <p className="text-[11px] text-slate-700 font-bold truncate">
+                      {activeStory.caption || 'قصة مصورة'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto flex flex-col gap-2 mb-3">
                   {storyComments.length === 0 ? (
                     <p className="text-center text-xs text-slate-500 py-6">
                       لا توجد تعليقات حتى الآن. كن أول من يعلّق!
                     </p>
                   ) : (
-                    storyComments.map((c) => (
-                      <div
-                        key={c.id}
-                        className="flex items-start gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onOpenUserProfile) {
-                              closeViewer();
-                              onOpenUserProfile({
-                                id: c.authorId,
-                                name: c.authorName,
-                                username: c.authorName,
-                                avatar: c.authorAvatar || '',
-                                bio: '',
-                                country: 'مصر',
-                                countryFlag: '🇪🇬',
-                                role: 'member',
-                                coins: 0,
-                                earningsEgp: 0,
-                                earningsUsd: 0,
-                                vipBadge: '',
-                                frameStyle: 'default',
-                                profileWallpaper: 'default',
-                                fontPreference: 'cairo',
-                                isOnline: true,
-                                status: 'online',
-                                joinedAt: '',
-                                gender: 'male',
-                                level: 1,
-                                likesReceived: 0,
-                                giftsReceivedCount: 0,
-                                verified: c.authorVerified,
-                              });
-                            }
-                          }}
-                          className="shrink-0 cursor-pointer"
+                    storyComments.map((c) => {
+                      const fullDt = formatCompactArabicDateTime(c.createdAt, '');
+                      const relDt = formatRelativeArabicTime(c.createdAt);
+                      return (
+                        <div
+                          key={c.id}
+                          className="w-full flex items-start gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"
                         >
-                          {c.authorAvatar ? (
-                            <img
-                              src={c.authorAvatar}
-                              alt={c.authorName}
-                              className="w-8 h-8 rounded-full object-cover border border-slate-200"
-                            />
-                          ) : (
-                            <span className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-black flex items-center justify-center">
-                              {c.authorName.slice(0, 1)}
-                            </span>
-                          )}
-                        </button>
-                        <div className="flex-1 min-w-0 text-right">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-black text-slate-900 truncate inline-flex items-center gap-1">
-                              <span>{c.authorName}</span>
-                              {c.authorVerified && <VerifiedBadge verified size="xs" />}
-                            </span>
-                            <span className="text-[10px] text-slate-400 shrink-0">
-                              {formatRelativeArabicTime(c.createdAt)}
-                            </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (onOpenUserProfile) {
+                                closeViewer();
+                                onOpenUserProfile({
+                                  id: c.authorId,
+                                  name: c.authorName,
+                                  username: c.authorName,
+                                  avatar: c.authorAvatar || '',
+                                  bio: '',
+                                  country: 'مصر',
+                                  countryFlag: '🇪🇬',
+                                  role: 'member',
+                                  coins: 0,
+                                  earningsEgp: 0,
+                                  earningsUsd: 0,
+                                  vipBadge: '',
+                                  frameStyle: 'default',
+                                  profileWallpaper: 'default',
+                                  fontPreference: 'cairo',
+                                  isOnline: true,
+                                  status: 'online',
+                                  joinedAt: '',
+                                  gender: 'male',
+                                  level: 1,
+                                  likesReceived: 0,
+                                  giftsReceivedCount: 0,
+                                  verified: c.authorVerified,
+                                });
+                              }
+                            }}
+                            className="shrink-0 cursor-pointer"
+                          >
+                            {c.authorAvatar ? (
+                              <img
+                                src={c.authorAvatar}
+                                alt={c.authorName}
+                                className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                              />
+                            ) : (
+                              <span className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-black flex items-center justify-center">
+                                {c.authorName.slice(0, 1)}
+                              </span>
+                            )}
+                          </button>
+                          <div className="flex-1 min-w-0 text-right">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-black text-slate-900 truncate inline-flex items-center gap-1">
+                                <span>{c.authorName}</span>
+                                {c.authorVerified && <VerifiedBadge verified size="xs" />}
+                              </span>
+                              <span className="text-[10px] text-slate-500 shrink-0 tabular-nums">
+                                {fullDt ? `${relDt} • ${fullDt}` : relDt}
+                              </span>
+                            </div>
+                            <p className="text-slate-700 leading-relaxed mt-1 break-words">{c.text}</p>
                           </div>
-                          <p className="text-slate-700 leading-relaxed mt-0.5 break-words">{c.text}</p>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 

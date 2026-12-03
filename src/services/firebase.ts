@@ -317,12 +317,17 @@ if (typeof window !== 'undefined' && db) {
 export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: number; projectId: string }> {
   const start = Date.now();
   if (!db) return { ok: false, latencyMs: 0, projectId: firebaseConfig.projectId };
+  const withTimeout = <T,>(p: Promise<T>, ms: number = 4000): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error('health_timeout')), ms)),
+    ]);
   try {
-    await getDocFromServer(doc(db, 'stats', 'visitors'));
+    await withTimeout(getDocFromServer(doc(db, 'stats', 'visitors')));
     return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
   } catch {
     try {
-      await getDocFromServer(doc(db, 'config', 'app_version'));
+      await withTimeout(getDocFromServer(doc(db, 'config', 'app_version')));
       return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
     } catch {
       return { ok: false, latencyMs: Date.now() - start, projectId: firebaseConfig.projectId };
@@ -876,17 +881,50 @@ export function subscribeToGlobalPresence(
 
   let unloadHandler: (() => void) | null = null;
   if (user && user.id) {
-    sendPresenceHeartbeat();
-    heartbeatTimer = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
-    freshnessInterval = setInterval(emitPresence, 15000);
+    const startForegroundTimers = () => {
+      if (!heartbeatTimer) {
+        heartbeatTimer = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
+      }
+      if (!freshnessInterval) {
+        freshnessInterval = setInterval(emitPresence, 15000);
+      }
+    };
+    const stopForegroundTimers = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (freshnessInterval) {
+        clearInterval(freshnessInterval);
+        freshnessInterval = null;
+      }
+    };
 
-    focusOnlineHandler = () => sendPresenceHeartbeat();
-    visibilityHandler = () => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      sendPresenceHeartbeat();
+      startForegroundTimers();
+    }
+
+    focusOnlineHandler = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        startForegroundTimers();
         sendPresenceHeartbeat();
+        emitPresence();
+      }
+    };
+    visibilityHandler = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        stopForegroundTimers();
+        markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
+      } else if (document.visibilityState === 'visible') {
+        startForegroundTimers();
+        sendPresenceHeartbeat();
+        emitPresence();
       }
     };
     unloadHandler = () => {
+      stopForegroundTimers();
       markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
     };
     if (typeof window !== 'undefined') {
@@ -5802,9 +5840,9 @@ export function syncCumulativeVisitorsRealtime(
   localBaseline: number,
   onCountUpdate: (highestCount: number) => void
 ): () => void {
-  const BASE = 15480;
+  const BASE = 0;
   let currentMax = Math.max(BASE, localBaseline || BASE);
-  let lastEmittedMax = 0;
+  let lastEmittedMax = -1;
 
   const reportHighest = (candidate: number) => {
     if (typeof candidate !== 'number' || isNaN(candidate)) return;

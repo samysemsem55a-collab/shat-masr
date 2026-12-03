@@ -161,8 +161,8 @@ const ForumCommentsModal: React.FC<{
           <p className="text-xs text-slate-700 dark:text-slate-200 line-clamp-2 leading-relaxed">{post.text}</p>
         </div>
 
-        {/* Comments List */}
-        <div className="p-4 overflow-y-auto flex-1 space-y-2.5 bg-slate-50/80 dark:bg-slate-950/80">
+        {/* Comments List (Vertically Stacked Rows) */}
+        <div className="p-4 overflow-y-auto flex-1 flex flex-col gap-2 bg-slate-50/80 dark:bg-slate-950/80">
           {comments.length > 0 ? (
             comments.map((c) => {
               const matchedOnline = onlineUsers.find((u) => u.id === c.authorId);
@@ -190,8 +190,10 @@ const ForumCommentsModal: React.FC<{
                 likesReceived: 0,
                 giftsReceivedCount: 0,
               };
+              const fullDt = formatCompactArabicDateTime(c.createdAt, '');
+              const relDt = formatRelativeArabicTime(c.createdAt);
               return (
-                <div key={c.id} className="flex items-start gap-2.5 bg-white dark:bg-slate-900 rounded-2xl p-2.5 border border-rose-100 dark:border-rose-900/40 shadow-2xs">
+                <div key={c.id} className="w-full flex items-start gap-2.5 bg-white dark:bg-slate-900 rounded-2xl p-3 border border-rose-100 dark:border-rose-900/40 shadow-2xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -210,7 +212,7 @@ const ForumCommentsModal: React.FC<{
                     )}
                   </button>
                   <div className="flex-1 min-w-0 text-right">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => {
@@ -223,7 +225,9 @@ const ForumCommentsModal: React.FC<{
                       >
                         {c.authorName}
                       </button>
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 shrink-0">{formatRelativeArabicTime(c.createdAt)}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                        {fullDt ? `${relDt} • ${fullDt}` : relDt}
+                      </span>
                     </div>
                     <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed mt-1 break-words">{c.text}</p>
                   </div>
@@ -326,12 +330,25 @@ const ForumLikesModal: React.FC<{
           </button>
         </div>
 
-        {/* Likers List */}
-        <div className="p-3 overflow-y-auto flex-1 space-y-2 bg-slate-50/80 dark:bg-slate-950/80">
+        {/* Original Post Snippet Banner */}
+        <div className="px-4 py-2.5 bg-rose-50/70 dark:bg-rose-950/30 border-b border-rose-200/70 dark:border-rose-900/50 shrink-0">
+          <div className="text-[10.5px] font-black text-rose-800 dark:text-rose-300 mb-0.5">
+            منشور {post.authorName}
+          </div>
+          <p className="text-xs text-slate-700 dark:text-slate-200 line-clamp-2 leading-relaxed">
+            {post.text || '📸 مشاركة صورة'}
+          </p>
+        </div>
+
+        {/* Likers List (Vertically Stacked Rows) */}
+        <div className="p-3 overflow-y-auto flex-1 flex flex-col gap-2 bg-slate-50/80 dark:bg-slate-950/80">
           {resolvedLikers.length > 0 ? (
             resolvedLikers.map((liker) => {
               const rankMeta = getRankDisplayMeta(liker.role, liker.vipBadge);
               const isMe = liker.id === currentUser.id;
+              const storedMeta = post.likedUsers?.[liker.id] as { likedAt?: number; timestamp?: number } | undefined;
+              const likeTs = storedMeta?.likedAt || storedMeta?.timestamp || post.createdAt;
+              const likeTimeStr = likeTs ? formatCompactArabicDateTime(likeTs, '') : '';
               const likerUserObj: User = liker.fullUser || {
                 id: liker.id,
                 name: liker.name,
@@ -359,7 +376,7 @@ const ForumLikesModal: React.FC<{
               return (
                 <div
                   key={liker.id}
-                  className="p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-rose-100 dark:border-rose-900/40 flex items-center justify-between gap-2 shadow-2xs"
+                  className="w-full p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-rose-100 dark:border-rose-900/40 flex items-center justify-between gap-2 shadow-2xs"
                 >
                   <button
                     type="button"
@@ -387,16 +404,20 @@ const ForumLikesModal: React.FC<{
                           {liker.name}
                         </span>
                         <span className="text-xs">{liker.countryFlag}</span>
+                        {rankMeta.isPrivileged && (
+                          <span className={`inline-block text-[9.5px] px-1.5 py-0.2 rounded border font-black ${rankMeta.badgeClass}`}>
+                            {rankMeta.label}
+                          </span>
+                        )}
                       </div>
-                      {rankMeta.isPrivileged ? (
-                        <span className={`inline-block mt-0.5 text-[9.5px] px-1.5 py-0.2 rounded border font-black ${rankMeta.badgeClass}`}>
-                          {rankMeta.label}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
-                          {liker.gender === 'female' ? 'عضوة 👩' : 'عضو 👨'}
-                        </span>
-                      )}
+                      <div className="text-[10.5px] text-rose-600 dark:text-rose-400 font-bold mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>أعجب بالمنشور ❤️</span>
+                        {likeTimeStr && (
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium tabular-nums">
+                            • {likeTimeStr}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
 
@@ -673,9 +694,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onOpenLeaderboard,
   onOpenMissions,
   onClaimSharedRewardCoins,
-  totalActiveUsersCount = 1,
+  totalActiveUsersCount = 0,
   registeredUsersCount = 0,
-  cumulativeVisitorsCount = 15480,
+  cumulativeVisitorsCount = 0,
   onOpenOnlineUsers,
   onOpenUserProfile,
   unreadForumNotifsCount = 0,
@@ -876,25 +897,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
     return () => unsubLastMsgs();
   }, []);
 
+  // Persist unread room message badge counts until the user enters the room
   useEffect(() => {
-    if (Object.keys(pulsingRoomsMap).length === 0) return;
-    const timer = setInterval(() => {
-      const now = Date.now();
-      setPulsingRoomsMap((prev) => {
-        let changed = false;
-        const next: Record<string, { count: number; updatedAt: number }> = {};
-        for (const [id, entry] of Object.entries(prev)) {
-          if (now - entry.updatedAt < 15000) {
-            next[id] = entry;
-          } else {
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }, 1500);
-    return () => clearInterval(timer);
-  }, [pulsingRoomsMap]);
+    return () => {};
+  }, []);
 
   // Real-time WebSocket + Firebase RTDB typing indicator across all public rooms
   const [typingByRoom, setTypingByRoom] = useState<AllRoomsTypingMap>({});
@@ -1169,7 +1175,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             </div>
             <div className="flex items-center gap-1 leading-tight">
               <span className="text-xs sm:text-sm font-black text-teal-950 tabular-nums">
-                {Math.max(1, totalActiveUsersCount).toLocaleString()}
+                {Math.max(0, totalActiveUsersCount).toLocaleString()}
               </span>
               <span className="text-[9.5px] sm:text-[10px] font-bold text-emerald-800 whitespace-nowrap">
                 متصل الآن
@@ -1190,11 +1196,11 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             </div>
             <div className="flex items-baseline gap-1.5 leading-tight mt-0.5 flex-wrap">
               <span className="text-xs sm:text-sm font-black text-amber-950 tabular-nums">
-                {Math.max(registeredUsersCount || 0, totalActiveUsersCount || 0, 1).toLocaleString()}
+                {Math.max(registeredUsersCount || 0, totalActiveUsersCount || 0).toLocaleString()}
                 <span className="text-[9px] sm:text-[9.5px] font-bold text-rose-800 mr-0.5">عضو</span>
               </span>
               <span className="text-[9.5px] font-bold text-amber-900/90 tabular-nums">
-                • {Math.max(cumulativeVisitorsCount || 0, registeredUsersCount || 0, 1).toLocaleString()} زائر
+                • {Math.max(cumulativeVisitorsCount || 0, registeredUsersCount || 0).toLocaleString()} زائر
               </span>
             </div>
           </div>

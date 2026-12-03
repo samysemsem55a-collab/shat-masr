@@ -1,7 +1,7 @@
 import { User } from '../../types/chat';
 
 export type LudoColor = 'red' | 'green' | 'yellow' | 'blue';
-export type LudoPlayerCount = 1 | 2 | 3 | 4;
+export type LudoPlayerCount = 2 | 3 | 4;
 
 export interface LudoSeat {
   color: LudoColor;

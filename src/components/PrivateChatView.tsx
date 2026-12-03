@@ -2104,7 +2104,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       ? 'bg-transparent border-0 shadow-none p-1 text-slate-900 dark:text-slate-100'
                       : isMe
                       ? 'bg-gradient-to-l from-[#1E96E8] to-[#2196F3] text-white border border-sky-400/30 rounded-tr-none shadow-sm'
-                      : 'bg-white/95 dark:bg-slate-800/95 text-slate-900 dark:text-slate-100 border border-sky-100 dark:border-slate-700 rounded-tl-none shadow-xs'
+                      : 'bg-[#E3F2FD] dark:bg-sky-950/90 text-slate-900 dark:text-sky-50 border border-[#90CAF9] dark:border-sky-700/80 rounded-tl-none shadow-xs'
                   }`}
                     title="اسحب يميناً للرد السريع أو اضغط مطولاً للخيارات"
                   >
@@ -2242,13 +2242,13 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   transition={{ duration: 0.18, ease: 'easeOut' }}
                   className="flex items-center gap-2 justify-end my-1.5"
                 >
-                  <div className="bg-white/95 backdrop-blur-md border border-sky-200 rounded-2xl rounded-tl-none px-3.5 py-2 flex items-center gap-2 shadow-sm">
+                  <div className="bg-[#E3F2FD]/95 dark:bg-sky-950/90 backdrop-blur-md border border-[#90CAF9] dark:border-sky-700/80 rounded-2xl rounded-tl-none px-3.5 py-2 flex items-center gap-2 shadow-sm">
                     <div className="flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#1E96E8] animate-bounce" style={{ animationDelay: '0ms' }}></span>
                       <span className="w-1.5 h-1.5 rounded-full bg-[#1E96E8] animate-bounce" style={{ animationDelay: '150ms' }}></span>
                       <span className="w-1.5 h-1.5 rounded-full bg-[#1E96E8] animate-bounce" style={{ animationDelay: '300ms' }}></span>
                     </div>
-                    <span className="text-xs font-bold text-slate-800">
+                    <span className="text-xs font-bold text-slate-800 dark:text-sky-50">
                       {activeContact.name}: جاري الكتابة...
                     </span>
                   </div>

@@ -26,7 +26,7 @@ import {
 } from './types';
 
 function normalizePlayerCount(val: unknown): LudoPlayerCount {
-  if (val === 1 || val === 2 || val === 3 || val === 4) return val;
+  if (val === 2 || val === 3 || val === 4) return val;
   return 2;
 }
 
@@ -77,35 +77,39 @@ export function subscribeToLudoMatch(
     unsub = onSnapshot(
       doc(db, 'users', hostId, 'ludo_matches', matchId),
       (snap) => {
-        if (!snap.exists()) {
-          onMatch(null);
-          return;
+        try {
+          if (!snap.exists()) {
+            onMatch(null);
+            return;
+          }
+          const data = snap.data() as any;
+          onMatch({
+            id: snap.id,
+            hostId: String(data.hostId || hostId),
+            hostName: String(data.hostName || 'لاعب'),
+            playerCount: normalizePlayerCount(data.playerCount),
+            wager: Number(data.wager) || 0,
+            status: (data.status || 'lobby') as LudoMatchState['status'],
+            matchSource: data.matchSource || undefined,
+            seats: Array.isArray(data.seats) ? data.seats : [],
+            tokens: data.tokens && typeof data.tokens === 'object'
+              ? data.tokens
+              : createInitialTokens(),
+            turnIndex: Number(data.turnIndex) || 0,
+            diceValue: typeof data.diceValue === 'number' ? data.diceValue : null,
+            phase: data.phase === 'move' ? 'move' : 'roll',
+            consecutiveSixes: Number(data.consecutiveSixes) || 0,
+            golden7Used: Boolean(data.golden7Used),
+            lastActionText: data.lastActionText || '',
+            winnerColor: data.winnerColor || null,
+            winnerName: data.winnerName || '',
+            latestReaction: data.latestReaction || null,
+            createdAt: resolveTimestampMs(data.createdAt) ?? Date.now(),
+            updatedAt: resolveTimestampMs(data.updatedAt) ?? Date.now(),
+          });
+        } catch (cbErr) {
+          handleFirestoreError(cbErr, OperationType.GET, `users/${hostId}/ludo_matches/${matchId}`);
         }
-        const data = snap.data() as any;
-        onMatch({
-          id: snap.id,
-          hostId: String(data.hostId || hostId),
-          hostName: String(data.hostName || 'لاعب'),
-          playerCount: normalizePlayerCount(data.playerCount),
-          wager: Number(data.wager) || 0,
-          status: (data.status || 'lobby') as LudoMatchState['status'],
-          matchSource: data.matchSource || undefined,
-          seats: Array.isArray(data.seats) ? data.seats : [],
-          tokens: data.tokens && typeof data.tokens === 'object'
-            ? data.tokens
-            : createInitialTokens(),
-          turnIndex: Number(data.turnIndex) || 0,
-          diceValue: typeof data.diceValue === 'number' ? data.diceValue : null,
-          phase: data.phase === 'move' ? 'move' : 'roll',
-          consecutiveSixes: Number(data.consecutiveSixes) || 0,
-          golden7Used: Boolean(data.golden7Used),
-          lastActionText: data.lastActionText || '',
-          winnerColor: data.winnerColor || null,
-          winnerName: data.winnerName || '',
-          latestReaction: data.latestReaction || null,
-          createdAt: resolveTimestampMs(data.createdAt) ?? Date.now(),
-          updatedAt: resolveTimestampMs(data.updatedAt) ?? Date.now(),
-        });
       },
       (err) => {
         handleFirestoreError(err, OperationType.GET, `users/${hostId}/ludo_matches/${matchId}`);
@@ -166,27 +170,31 @@ export function subscribeToIncomingLudoInvites(
     unsub = onSnapshot(
       q,
       (snap) => {
-        const now = getServerNowMs();
-        const list: LudoInvite[] = snap.docs
-          .map((d) => {
-            const data = d.data() as any;
-            return {
-              id: data.id || d.id,
-              matchId: String(data.matchId || d.id),
-              hostId: String(data.hostId || ''),
-              hostName: String(data.hostName || 'عضو شات مصر'),
-              hostAvatar: data.hostAvatar || '',
-              targetId: String(data.targetId || data.receiverId || data.toId || userId),
-              seatColor: (data.seatColor || 'yellow') as LudoColor,
-              playerCount: normalizePlayerCount(data.playerCount),
-              wager: Number(data.wager) || 0,
-              status: (data.status || 'pending') as LudoInvite['status'],
-              createdAt: resolveTimestampMs(data.createdAt ?? data.createdAtMs) ?? now,
-            };
-          })
-          .filter((inv) => now - (inv.createdAt || now) < 600000)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        onInvites(list);
+        try {
+          const now = getServerNowMs();
+          const list: LudoInvite[] = snap.docs
+            .map((d) => {
+              const data = d.data() as any;
+              return {
+                id: data.id || d.id,
+                matchId: String(data.matchId || d.id),
+                hostId: String(data.hostId || ''),
+                hostName: String(data.hostName || 'عضو شات مصر'),
+                hostAvatar: data.hostAvatar || '',
+                targetId: String(data.targetId || data.receiverId || data.toId || userId),
+                seatColor: (data.seatColor || 'yellow') as LudoColor,
+                playerCount: normalizePlayerCount(data.playerCount),
+                wager: Number(data.wager) || 0,
+                status: (data.status || 'pending') as LudoInvite['status'],
+                createdAt: resolveTimestampMs(data.createdAt ?? data.createdAtMs) ?? now,
+              };
+            })
+            .filter((inv) => now - (inv.createdAt || now) < 600000)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          onInvites(list);
+        } catch (cbErr) {
+          handleFirestoreError(cbErr, OperationType.LIST, `users/${userId}/ludo_invites`);
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, `users/${userId}/ludo_invites`);
@@ -315,28 +323,32 @@ export function subscribeToLudoAccepts(
     unsub = onSnapshot(
       q,
       (snap) => {
-        const now = getServerNowMs();
-        const list: LudoAcceptNotice[] = snap.docs
-          .filter((d) => {
-            const data = d.data() as any;
-            return data.inviteStatus === 'accepted';
-          })
-          .map((d) => {
-            const data = d.data() as any;
-            return {
-              id: data.id || d.id,
-              matchId: String(data.matchId || d.id),
-              hostId: String(data.hostId || hostId),
-              acceptorId: String(data.acceptorId || ''),
-              acceptorName: String(data.acceptorName || 'لاعب'),
-              acceptorAvatar: data.acceptorAvatar || '',
-              status: (data.status || 'unread') as LudoAcceptNotice['status'],
-              createdAt: resolveTimestampMs(data.createdAtMs ?? data.createdAt) ?? now,
-            };
-          })
-          .filter((a) => now - (a.createdAt || now) < 180000)
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        onAccepts(list);
+        try {
+          const now = getServerNowMs();
+          const list: LudoAcceptNotice[] = snap.docs
+            .filter((d) => {
+              const data = d.data() as any;
+              return data.inviteStatus === 'accepted';
+            })
+            .map((d) => {
+              const data = d.data() as any;
+              return {
+                id: data.id || d.id,
+                matchId: String(data.matchId || d.id),
+                hostId: String(data.hostId || hostId),
+                acceptorId: String(data.acceptorId || ''),
+                acceptorName: String(data.acceptorName || 'لاعب'),
+                acceptorAvatar: data.acceptorAvatar || '',
+                status: (data.status || 'unread') as LudoAcceptNotice['status'],
+                createdAt: resolveTimestampMs(data.createdAtMs ?? data.createdAt) ?? now,
+              };
+            })
+            .filter((a) => now - (a.createdAt || now) < 180000)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          onAccepts(list);
+        } catch (cbErr) {
+          handleFirestoreError(cbErr, OperationType.LIST, `users/${hostId}/ludo_accepts`);
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, `users/${hostId}/ludo_accepts`);
@@ -391,7 +403,7 @@ export async function createAndSendPendingLudoInvite(params: {
 }): Promise<string> {
   const { hostUser, targetUser, playerCount = 2, wager = 0 } = params;
   if (!db || !hostUser?.id || !targetUser?.id) return '';
-  const effectiveCount: LudoPlayerCount = playerCount === 1 ? 2 : playerCount;
+  const effectiveCount: LudoPlayerCount = normalizePlayerCount(playerCount);
   const now = getServerNowMs();
   const matchId = `ludo_${now}_${Math.random().toString(36).slice(2, 6)}`;
   const colors = getSeatColorsForCount(effectiveCount);
@@ -521,31 +533,35 @@ export function subscribeToLudoMatchmakingQueue(
     unsub = onSnapshot(
       q,
       (snap) => {
-        const now = getServerNowMs();
-        const allEntries: LudoMatchmakingQueueEntry[] = snap.docs.map((d) => {
-          const data = d.data() as any;
-          return {
-            id: d.id,
-            userId: String(data.userId || d.id),
-            name: String(data.name || 'لاعب'),
-            avatar: data.avatar || '',
-            role: data.role || 'member',
-            vipBadge: data.vipBadge || '',
-            country: data.country || 'مصر',
-            countryFlag: data.countryFlag || '🇪🇬',
-            wager: Number(data.wager) || 0,
-            status: (data.status || 'cancelled') as LudoMatchmakingQueueEntry['status'],
-            matchedMatchId: data.matchedMatchId || '',
-            matchedHostId: data.matchedHostId || '',
-            pairedWithId: data.pairedWithId || '',
-            pairedWithName: data.pairedWithName || '',
-            updatedAt: resolveTimestampMs(data.updatedAt) ?? now,
-          };
-        });
-        const waitingList = allEntries
-          .filter((e) => e.status === 'waiting' && now - (e.updatedAt || now) < 180000)
-          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        onUpdate(waitingList, allEntries);
+        try {
+          const now = getServerNowMs();
+          const allEntries: LudoMatchmakingQueueEntry[] = snap.docs.map((d) => {
+            const data = d.data() as any;
+            return {
+              id: d.id,
+              userId: String(data.userId || d.id),
+              name: String(data.name || 'لاعب'),
+              avatar: data.avatar || '',
+              role: data.role || 'member',
+              vipBadge: data.vipBadge || '',
+              country: data.country || 'مصر',
+              countryFlag: data.countryFlag || '🇪🇬',
+              wager: Number(data.wager) || 0,
+              status: (data.status || 'cancelled') as LudoMatchmakingQueueEntry['status'],
+              matchedMatchId: data.matchedMatchId || '',
+              matchedHostId: data.matchedHostId || '',
+              pairedWithId: data.pairedWithId || '',
+              pairedWithName: data.pairedWithName || '',
+              updatedAt: resolveTimestampMs(data.updatedAt) ?? now,
+            };
+          });
+          const waitingList = allEntries
+            .filter((e) => e.status === 'waiting' && now - (e.updatedAt || now) < 180000)
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          onUpdate(waitingList, allEntries);
+        } catch (cbErr) {
+          handleFirestoreError(cbErr, OperationType.LIST, 'ludo_matchmaking_queue');
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'ludo_matchmaking_queue');
