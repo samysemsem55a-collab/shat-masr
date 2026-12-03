@@ -597,7 +597,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div className="w-full space-y-1.5 min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap w-full min-w-0">
-                <h2 className={`text-lg sm:text-xl font-black leading-snug break-words ${rankMeta.nameColorClass}`}>
+                <h2
+                  className={`text-lg sm:text-xl font-black leading-snug break-words ${
+                    rankMeta.isPrivileged
+                      ? `${rankMeta.nameColorClass} py-[1px]`
+                      : 'text-slate-900 dark:text-slate-100'
+                  }`}
+                >
                   {name}
                 </h2>
                 <VerifiedBadge

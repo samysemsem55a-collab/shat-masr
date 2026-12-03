@@ -130,6 +130,9 @@ import {
   deleteUserNotification,
   clearAllUserNotifications,
   subscribeToOwnerPendingItems,
+  markRoomAsReadInDB,
+  subscribeToPublicRoomsUnreadCounts,
+  recoverFirebaseNetwork,
   OwnerPendingSummary,
   RealtimeUserNotification,
   RoomInvitation,
@@ -450,10 +453,12 @@ export default function App() {
   }, [activeRoomMessages]);
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
   const [currentTab, setCurrentTab] = useState<NavTab>('home');
+  const [publicRoomUnreadCounts, setPublicRoomUnreadCounts] = useState<Record<string, number>>({});
+  const lastMarkedRoomReadKeyRef = useRef<string>('');
 
   // Real-time Presence
   const [roomActiveUsers, setRoomActiveUsers] = useState<User[]>([]);
-  const [roomActiveCount, setRoomActiveCount] = useState<number>(1);
+  const [roomActiveCount, setRoomActiveCount] = useState<number>(0);
   const [globalOnlineUsers, setGlobalOnlineUsers] = useState<User[]>(() => {
     const now = Date.now();
     const map = new Map<string, User>();
@@ -503,8 +508,8 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => Math.max(allRegisteredUsers.length, registeredUsersCount, trulyOnlineUsers.length),
-    [allRegisteredUsers.length, registeredUsersCount, trulyOnlineUsers.length]
+    () => Math.max(allRegisteredUsers.length, registeredUsersCount),
+    [allRegisteredUsers.length, registeredUsersCount]
   );
 
   // Friend Requests State
@@ -1005,6 +1010,7 @@ export default function App() {
       if (document.visibilityState === 'hidden') {
         markUserPresenceOffline(me.id, activeRoomRef.current?.id).catch(() => {});
       } else if (document.visibilityState === 'visible') {
+        recoverFirebaseNetwork().catch(() => {});
         syncSelfPresenceProfile(me);
         updatePresenceCurrentRoom(me.id, activeRoomRef.current?.id || null).catch(() => {});
         if (realtimeSocket.isConnected()) {
@@ -1783,7 +1789,7 @@ export default function App() {
                 senderId: rec.senderId,
                 senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
                 senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
-                count: Math.max(rec.count, prevEntry?.count || 0),
+                count: rec.count,
                 lastMessage: rec.lastMessage || prevEntry?.lastMessage || 'رسالة خاصة',
                 lastTimestamp: Math.max(rec.lastTimestamp || 0, prevEntry?.lastTimestamp || 0)
               };
@@ -1815,9 +1821,9 @@ export default function App() {
               }
             });
 
-            // Keep any live WS-only unread entries created recently while Firestore sync catches up
+            // Keep any live WS-only unread entries briefly while Firestore sync catches up
             Object.entries(prev).forEach(([peerId, entry]) => {
-              if (!dbIds.has(peerId) && now - (entry.lastTimestamp || 0) < 30000) {
+              if (!dbIds.has(peerId) && now - (entry.lastTimestamp || 0) < 8000) {
                 const clearedAt = recentlyClearedPeerRef.current.get(peerId) || 0;
                 if (now - clearedAt >= 2500) {
                   next[peerId] = entry;
@@ -2261,7 +2267,50 @@ export default function App() {
     };
   }, [activeRoom?.id, roomMsgLimit]);
 
-  // Send one public join notification through the real-time message flow when entering a room
+  // Real-time Firestore unread counters per public room using persisted read cursors
+  const publicRoomIdsKey = useMemo(
+    () =>
+      rooms
+        .filter((r) => r && r.id && !r.isPrivate && !r.isClosed)
+        .map((r) => r.id)
+        .sort()
+        .join('|'),
+    [rooms]
+  );
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id || !publicRoomIdsKey) {
+      setPublicRoomUnreadCounts({});
+      return;
+    }
+    const roomIds = publicRoomIdsKey.split('|').filter(Boolean);
+    const unsub = subscribeToPublicRoomsUnreadCounts(
+      currentUser.id,
+      roomIds,
+      activeRoom?.id || null,
+      (counts) => {
+        setPublicRoomUnreadCounts(counts);
+      }
+    );
+    return () => {
+      unsub();
+    };
+  }, [isProfileReady, currentUser.id, publicRoomIdsKey, activeRoom?.id]);
+
+  // Keep Firestore room read cursor updated while viewing an active room
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id || !activeRoom?.id) return;
+    const latestMsg = activeRoomMessages.length > 0 ? activeRoomMessages[activeRoomMessages.length - 1] : null;
+    const latestTs = latestMsg
+      ? resolveTimestampMs(latestMsg.createdAt || latestMsg.timestamp) || Date.now()
+      : Date.now();
+    const markKey = `${activeRoom.id}:${latestMsg?.id || 'empty'}:${latestTs}`;
+    if (lastMarkedRoomReadKeyRef.current === markKey) return;
+    lastMarkedRoomReadKeyRef.current = markKey;
+    void markRoomAsReadInDB(currentUser.id, activeRoom.id, latestTs, latestMsg?.id);
+  }, [isProfileReady, currentUser.id, activeRoom?.id, activeRoomMessages]);
+
+  // Send one public join notification through the real-time message flow (ranked banner vs plain notice handled at render)
   const lastAnnouncedJoinedRoomRef = useRef<string | null>(null);
   useEffect(() => {
     const roomId = activeRoom?.id;
@@ -2756,6 +2805,8 @@ export default function App() {
 
     closeAllModals();
     setActiveRoom(room);
+    setPublicRoomUnreadCounts((prev) => (prev[room.id] ? { ...prev, [room.id]: 0 } : prev));
+    void markRoomAsReadInDB(me.id, room.id);
 
     // Track Daily Mission: "دخول مجلس صوتي"
     if (room.type === 'voice' || room.roomType === 'voice' || room.isVoiceActive) {
@@ -4000,7 +4051,7 @@ export default function App() {
           onOpenLeaderboard={openLeaderboard}
           onOpenAdmin={openAdmin}
           pendingFriendRequestsCount={unreadFriendRequestsCount}
-          onlineUsersCount={Math.max(1, trulyOnlineUsers.length)}
+          onlineUsersCount={trulyOnlineUsers.length}
           onOpenRadio={openRadio}
           isRadioPlaying={isRadioPlaying}
           onLogout={handleLogout}
@@ -4093,6 +4144,7 @@ export default function App() {
               onConsumeForumJump={() => setPendingForumJump(null)}
               pendingStoryJump={pendingStoryJump}
               onConsumeStoryJump={() => setPendingStoryJump(null)}
+              roomUnreadCounts={publicRoomUnreadCounts}
             />
           </SectionErrorBoundary>
         </div>
@@ -4528,7 +4580,7 @@ export default function App() {
             pendingReportsCountExternal={ownerPendingSummary.pendingReportsCount}
             registeredUsersCount={authoritativeRegisteredCount}
             cumulativeVisitorsCount={cumulativeVisitorsCount}
-            onlineUsersCount={Math.max(1, trulyOnlineUsers.length)}
+            onlineUsersCount={trulyOnlineUsers.length}
             onUserModified={(updated) => {
               realtimeSocket.sendAdminAction(updated.id, updated);
               if (updated.id === currentUser.id) {

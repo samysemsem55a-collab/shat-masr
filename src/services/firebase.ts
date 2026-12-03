@@ -239,20 +239,21 @@ if (typeof window !== 'undefined' && db) {
     isBrowserMarkedOffline = true;
     hasFirestoreNetworkWarning = true;
   });
+  let lastHiddenAt = 0;
   window.addEventListener('online', () => {
     isBrowserMarkedOffline = false;
     hasFirestoreNetworkWarning = true;
-    recoverFirebaseNetwork().catch(() => {});
+    recoverFirebaseNetwork(true).catch(() => {});
   });
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (
-        document.visibilityState === 'visible' &&
-        navigator.onLine !== false &&
-        db &&
-        (isBrowserMarkedOffline || hasFirestoreNetworkWarning)
-      ) {
-        recoverFirebaseNetwork().catch(() => {});
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAt = Date.now();
+      } else if (document.visibilityState === 'visible' && navigator.onLine !== false && db) {
+        const wasHiddenLong = lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 8000;
+        if (isBrowserMarkedOffline || hasFirestoreNetworkWarning || wasHiddenLong) {
+          recoverFirebaseNetwork(wasHiddenLong).catch(() => {});
+        }
       }
     });
   }
@@ -269,14 +270,15 @@ export async function getFreshAuthToken(forceRefresh: boolean = false): Promise<
   return null;
 }
 
-export async function recoverFirebaseNetwork(): Promise<void> {
-  await getFreshAuthToken(true).catch(() => null);
+export async function recoverFirebaseNetwork(forceResume: boolean = false): Promise<void> {
+  await getFreshAuthToken(false).catch(() => null);
   const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
   if (!db || !onlineNow) return;
   const now = Date.now();
+  const minInterval = forceResume ? 15000 : 8000;
   if (
-    (isBrowserMarkedOffline || hasFirestoreNetworkWarning) &&
-    now - lastFirestoreRecoveryAttemptAt >= 8000
+    (isBrowserMarkedOffline || hasFirestoreNetworkWarning || forceResume) &&
+    now - lastFirestoreRecoveryAttemptAt >= minInterval
   ) {
     lastFirestoreRecoveryAttemptAt = now;
     isBrowserMarkedOffline = false;
@@ -6155,18 +6157,13 @@ export function subscribeToRegisteredUsersCount(
     const users = Array.from(usersMap.values());
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     // Never downgrade a real member count to 0 or 1 from a partial cache/offline snapshot
-    if (users.length === 0 && lastCount > 0) {
+    if (users.length === 0 && lastCount > 0 && (meta?.fromCache || !isBrowserOnline)) {
       return;
     }
     if (users.length <= 1 && lastCount > 1 && (meta?.fromCache || !isBrowserOnline)) {
       return;
     }
-    // Even if cache metadata isn't flagged, guard against transient 1-doc wipe while keeping monotonic count until real >1 server list arrives
-    if (users.length <= 1 && lastCount > 1) {
-      onUpdate(lastCount, users);
-      return;
-    }
-    const nextCount = Math.max(users.length, lastCount > 1 && meta?.fromCache ? lastCount : users.length);
+    const nextCount = meta?.fromCache && lastCount > users.length ? lastCount : users.length;
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
@@ -6367,6 +6364,7 @@ export async function createStory(
     userName: user.name,
     userAvatar: user.avatar || '',
     userRole: user.role,
+    userVipBadge: user.vipBadge || '',
     userVerified: Boolean(user.verified || user.role === 'owner'),
     mediaType: payload.mediaType,
     ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
@@ -6635,6 +6633,8 @@ export async function addStoryComment(
     authorId: user.id,
     authorName: user.name || 'عضو شات مصر',
     authorAvatar: user.avatar || '',
+    authorRole: user.role || 'member',
+    authorVipBadge: user.vipBadge || '',
     authorVerified: Boolean(user.verified || user.role === 'owner'),
     text: cleanText,
     createdAt: Date.now()
@@ -7846,6 +7846,9 @@ export async function addForumComment(
     authorId: user.id,
     authorName: user.name,
     authorAvatar: user.avatar || '',
+    authorRole: user.role || 'member',
+    authorVipBadge: user.vipBadge || '',
+    authorVerified: Boolean(user.verified || user.role === 'owner'),
     text: text.trim(),
     createdAt: Date.now()
   };
@@ -9271,6 +9274,199 @@ export function subscribeToAllRoomLastMessages(
     unsubSocket();
     if (unsubFirestore) unsubFirestore();
     liveChatBus?.removeEventListener('message', handleBroadcast);
+  };
+}
+
+export async function markRoomAsReadInDB(
+  userId: string,
+  roomId: string,
+  lastReadAtMs?: number,
+  lastMessageId?: string
+): Promise<void> {
+  if (!userId || !roomId) return;
+  const resolvedMs = Math.max(Number(lastReadAtMs) || 0, getServerNowMs());
+  const localKey = `shat_masr_room_read_cursors_${userId}`;
+  try {
+    const raw = localStorage.getItem(localKey);
+    const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+    parsed[roomId] = Math.max(Number(parsed[roomId]) || 0, resolvedMs);
+    localStorage.setItem(localKey, JSON.stringify(parsed));
+  } catch {}
+
+  liveChatBus?.postMessage({
+    type: 'ROOM_READ_CURSOR_UPDATED',
+    userId,
+    roomId,
+    lastReadAtMs: resolvedMs,
+  });
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('shat_masr_sync_event', {
+        detail: { type: 'ROOM_READ_CURSOR_UPDATED', userId, roomId, lastReadAtMs: resolvedMs },
+      })
+    );
+  }
+
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, 'users', userId, 'room_read_cursors', roomId),
+        {
+          roomId,
+          lastReadAt: serverTimestamp(),
+          lastReadAtMs: resolvedMs,
+          ...(lastMessageId ? { lastMessageId } : {}),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${userId}/room_read_cursors/${roomId}`);
+    }
+  }
+}
+
+export function subscribeToPublicRoomsUnreadCounts(
+  userId: string,
+  roomIds: string[],
+  activeRoomId: string | null,
+  onCountsChange: (counts: Record<string, number>) => void
+): () => void {
+  if (!userId || roomIds.length === 0) {
+    onCountsChange({});
+    return () => {};
+  }
+
+  const localKey = `shat_masr_room_read_cursors_${userId}`;
+  const cursors: Record<string, number> = {};
+  try {
+    const raw = localStorage.getItem(localKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.entries(parsed).forEach(([rId, ts]) => {
+          const n = Number(ts);
+          if (Number.isFinite(n) && n > 0) cursors[rId] = n;
+        });
+      }
+    }
+  } catch {}
+
+  const roomMessagesMap = new Map<string, Message[]>();
+
+  const recomputeAndEmit = () => {
+    const now = getServerNowMs();
+    const counts: Record<string, number> = {};
+    roomIds.forEach((rId) => {
+      if (activeRoomId && rId === activeRoomId) {
+        counts[rId] = 0;
+        return;
+      }
+      const cursorMs = cursors[rId] || 0;
+      const msgs = roomMessagesMap.get(rId) || [];
+      let unread = 0;
+      for (const m of msgs) {
+        if (!m) continue;
+        if (m.type === 'join' || m.type === 'system_welcome') continue;
+        if (m.senderId === userId) continue;
+        if (m.expiresAt && m.expiresAt <= now) continue;
+        const ts = Number(m.createdAt || m.timestamp || 0);
+        if (ts > cursorMs) {
+          unread += 1;
+        }
+      }
+      if (unread > 0) {
+        counts[rId] = unread;
+      }
+    });
+    onCountsChange(counts);
+  };
+
+  let unsubCursors: (() => void) | null = null;
+  const unsubRooms: (() => void)[] = [];
+
+  if (db) {
+    try {
+      unsubCursors = onSnapshot(
+        collection(db, 'users', userId, 'room_read_cursors'),
+        (snap) => {
+          snap.docs.forEach((d) => {
+            const data = d.data({ serverTimestamps: 'estimate' }) || {};
+            const rId = String(data.roomId || d.id);
+            const serverMs = resolveTimestampMs(data.lastReadAt) ?? 0;
+            const localMs = Number(data.lastReadAtMs) || 0;
+            const bestMs = Math.max(serverMs, localMs);
+            if (bestMs > (cursors[rId] || 0)) {
+              cursors[rId] = bestMs;
+            }
+          });
+          try {
+            localStorage.setItem(localKey, JSON.stringify(cursors));
+          } catch {}
+          recomputeAndEmit();
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, `users/${userId}/room_read_cursors`);
+        }
+      );
+    } catch {}
+
+    roomIds.forEach((roomId) => {
+      if (!db || !roomId) return;
+      try {
+        const q = query(
+          collection(db, 'rooms', roomId, 'messages'),
+          orderBy('createdAt', 'desc'),
+          limit(40)
+        );
+        const unsubRoom = onSnapshot(
+          q,
+          (snap) => {
+            const mapped = snap.docs.map((d) => mapFirestoreRoomMessage(roomId, d));
+            roomMessagesMap.set(roomId, mapped);
+            recomputeAndEmit();
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages`);
+          }
+        );
+        unsubRooms.push(unsubRoom);
+      } catch {}
+    });
+  }
+
+  const handleCursorEvent = (detail: any) => {
+    if (
+      detail?.type === 'ROOM_READ_CURSOR_UPDATED' &&
+      detail?.userId === userId &&
+      detail?.roomId &&
+      typeof detail?.lastReadAtMs === 'number'
+    ) {
+      cursors[detail.roomId] = Math.max(cursors[detail.roomId] || 0, detail.lastReadAtMs);
+      recomputeAndEmit();
+    }
+  };
+  const handleBus = (e: MessageEvent) => handleCursorEvent(e.data);
+  const handleCustomSync = (e: Event) => handleCursorEvent((e as CustomEvent)?.detail);
+
+  liveChatBus?.addEventListener('message', handleBus);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('shat_masr_sync_event', handleCustomSync);
+  }
+
+  recomputeAndEmit();
+
+  return () => {
+    if (unsubCursors) unsubCursors();
+    unsubRooms.forEach((u) => {
+      try {
+        u();
+      } catch {}
+    });
+    liveChatBus?.removeEventListener('message', handleBus);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('shat_masr_sync_event', handleCustomSync);
+    }
   };
 }
 

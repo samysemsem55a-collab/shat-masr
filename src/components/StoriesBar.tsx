@@ -28,12 +28,14 @@ import { compressImageFile } from '../utils/imageCompression';
 import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { getRankDisplayMeta } from '../utils/userRanks';
+import { AvatarWithFrame } from './AvatarWithFrame';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { toast } from '../utils/appToast';
 import { formatRelativeArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
 
 interface StoriesBarProps {
   currentUser: User;
+  onlineUsers?: User[];
   onOpenUserProfile?: (user: User) => void;
   unreadStoryNotifsCount?: number;
   onOpenNotifications?: () => void;
@@ -55,6 +57,7 @@ interface UserStoryGroup {
   userName: string;
   userAvatar: string;
   userRole?: User['role'];
+  userVipBadge?: string;
   userVerified?: boolean;
   latestCreatedAt: number;
   stories: StoryItem[];
@@ -62,6 +65,7 @@ interface UserStoryGroup {
 
 export const StoriesBar: React.FC<StoriesBarProps> = ({
   currentUser,
+  onlineUsers = [],
   onOpenUserProfile,
   unreadStoryNotifsCount = 0,
   onOpenNotifications,
@@ -118,16 +122,21 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           userName: story.userName,
           userAvatar: story.userAvatar,
           userRole: story.userRole,
+          userVipBadge: story.userVipBadge,
           userVerified: story.userVerified,
           latestCreatedAt: story.createdAt || 0,
           stories: [story],
         });
       } else {
         existing.stories.push(story);
+        if (!existing.userRole && story.userRole) existing.userRole = story.userRole;
+        if (!existing.userVipBadge && story.userVipBadge) existing.userVipBadge = story.userVipBadge;
         if ((story.createdAt || 0) > existing.latestCreatedAt) {
           existing.latestCreatedAt = story.createdAt || 0;
           existing.userName = story.userName;
           existing.userAvatar = story.userAvatar;
+          if (story.userRole) existing.userRole = story.userRole;
+          if (story.userVipBadge) existing.userVipBadge = story.userVipBadge;
         }
       }
     }
@@ -500,28 +509,19 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none pb-0.5">
+        <div className="flex items-center gap-2 sm:gap-2.5 overflow-x-auto scrollbar-none pt-2.5 pb-0.5 px-0.5">
           {/* Add Story Circular Button */}
           <button
             type="button"
             onClick={() => setIsCreatorOpen(true)}
-            className="flex flex-col items-center gap-0.5 shrink-0 w-11 sm:w-12 group cursor-pointer"
+            className="flex flex-col items-center gap-1 shrink-0 w-12 sm:w-13 group cursor-pointer"
           >
-            <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full p-[2px] bg-gradient-to-tr from-indigo-500 via-purple-500 to-amber-500 group-hover:scale-105 transition-transform">
-              <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 relative border-2 border-white dark:border-slate-900">
-                {currentUser.avatar ? (
-                  <img
-                    src={currentUser.avatar}
-                    alt={currentUser.name}
-                    className="w-full h-full object-cover opacity-90"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-sm bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-black">
-                    {currentUser.name.slice(0, 1)}
-                  </div>
-                )}
-              </div>
-              <span className="absolute -bottom-0.5 -left-0.5 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center border-2 border-white dark:border-slate-900 shadow">
+            <div className="relative group-hover:scale-105 transition-transform">
+              <AvatarWithFrame
+                user={currentUser}
+                size="md"
+              />
+              <span className="absolute -bottom-0.5 -left-0.5 z-20 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center border-2 border-white dark:border-slate-900 shadow">
                 <Plus className="w-2.5 h-2.5" />
               </span>
             </div>
@@ -540,6 +540,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               group.userAvatar ||
               (coverStory?.mediaType === 'image' ? coverStory.imageUrl : '') ||
               '';
+            const livePeer = onlineUsers.find((u) => u.id === group.userId);
+            const resolvedRole = livePeer?.role || group.userRole || 'member';
+            const resolvedVipBadge = livePeer?.vipBadge || group.userVipBadge || '';
+            const resolvedVerified = Boolean(livePeer?.verified || group.userVerified || resolvedRole === 'owner');
+            const groupRankMeta = getRankDisplayMeta(resolvedRole, resolvedVipBadge);
 
             return (
               <button
@@ -551,42 +556,37 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   setSelectedUserId(group.userId);
                   setActiveItemIndex(0);
                 }}
-                className="flex flex-col items-center gap-0.5 shrink-0 w-11 sm:w-12 group cursor-pointer"
+                className="flex flex-col items-center gap-1 shrink-0 w-12 sm:w-13 group cursor-pointer"
               >
-                <div
-                  className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full p-[2px] transition-transform group-hover:scale-105 ${
-                    allViewed
-                      ? 'bg-slate-300 dark:bg-slate-600'
-                      : 'bg-gradient-to-tr from-amber-500 via-rose-500 to-indigo-600 shadow-sm'
-                  }`}
-                >
-                  <div className="w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 p-[1.5px]">
-                    {circlePhoto ? (
-                      <img
-                        src={circlePhoto}
-                        alt={group.userName}
-                        className="w-full h-full object-cover rounded-full"
-                      />
-                    ) : (
-                      <div
-                        className={`w-full h-full rounded-full bg-gradient-to-br ${
-                          coverStory?.bgGradient || STORY_GRADIENTS[0]
-                        } text-white flex items-center justify-center text-sm font-black`}
-                      >
-                        {(group.userName || 'ع').slice(0, 1)}
-                      </div>
-                    )}
-                  </div>
+                <div className="relative group-hover:scale-105 transition-transform">
+                  <AvatarWithFrame
+                    user={{
+                      id: group.userId,
+                      name: group.userName,
+                      avatar: circlePhoto,
+                      role: resolvedRole,
+                      vipBadge: resolvedVipBadge,
+                    }}
+                    size="md"
+                  />
+                  {!allViewed && (
+                    <span
+                      title="قصة جديدة"
+                      className="absolute -bottom-0.5 -left-0.5 z-20 w-3 h-3 rounded-full bg-rose-500 border-2 border-white dark:border-slate-900 shadow-xs"
+                    />
+                  )}
                   {group.stories.length > 1 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-black flex items-center justify-center border border-white dark:border-slate-900 shadow-xs">
+                    <span className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-black flex items-center justify-center border border-white dark:border-slate-900 shadow-xs">
                       {group.stories.length}
                     </span>
                   )}
                 </div>
-                <span className="text-[9.5px] font-bold text-slate-800 dark:text-slate-200 truncate w-full text-center inline-flex items-center justify-center gap-0.5">
-                  <span className="truncate">{group.userName}</span>
-                  {(group.userVerified || group.userRole === 'owner') && (
-                    <VerifiedBadge verified={group.userVerified} role={group.userRole} size="xs" />
+                <span className="text-[9.5px] truncate w-full text-center inline-flex items-center justify-center gap-0.5">
+                  <span className={`truncate py-[1px] ${groupRankMeta.isPrivileged ? groupRankMeta.nameColorClass : 'font-bold text-slate-800 dark:text-slate-200'}`}>
+                    {group.userName}
+                  </span>
+                  {resolvedVerified && (
+                    <VerifiedBadge verified={resolvedVerified} role={resolvedRole} size="xs" />
                   )}
                 </span>
               </button>
@@ -770,6 +770,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 ))}
               </div>
 
+              {(() => {
+                const liveAuthor = onlineUsers.find((u) => u.id === activeStory.userId);
+                const resolvedStoryRole = liveAuthor?.role || activeStory.userRole || 'member';
+                const resolvedStoryVipBadge = liveAuthor?.vipBadge || activeStory.userVipBadge || '';
+                const storyRankMeta = getRankDisplayMeta(resolvedStoryRole, resolvedStoryVipBadge);
+                return (
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -784,11 +790,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                         bio: '',
                         country: 'مصر',
                         countryFlag: '🇪🇬',
-                        role: activeStory.userRole || 'member',
+                        role: resolvedStoryRole,
                         coins: 0,
                         earningsEgp: 0,
                         earningsUsd: 0,
-                        vipBadge: '',
+                        vipBadge: resolvedStoryVipBadge,
                         frameStyle: 'default',
                         profileWallpaper: 'default',
                         fontPreference: 'cairo',
@@ -803,25 +809,26 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                       });
                     }
                   }}
-                  className="flex items-center gap-2 text-right cursor-pointer min-w-0"
+                  className="flex items-center gap-2 text-right cursor-pointer min-w-0 chat-dark-bg"
                 >
-                  {activeStory.userAvatar ? (
-                    <img
-                      src={activeStory.userAvatar}
-                      alt={activeStory.userName}
-                      className="w-9 h-9 rounded-full object-cover border-2 border-white/75 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-indigo-600 flex items-center justify-center font-black shrink-0">
-                      {(activeStory.userName || 'ع').slice(0, 1)}
-                    </div>
-                  )}
+                  <AvatarWithFrame
+                    user={{
+                      id: activeStory.userId,
+                      name: activeStory.userName,
+                      avatar: activeStory.userAvatar,
+                      role: resolvedStoryRole,
+                      vipBadge: resolvedStoryVipBadge,
+                    }}
+                    size="sm"
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1 text-xs font-black text-white">
-                      <span className="truncate">{activeStory.userName || 'عضو'}</span>
+                      <span className={`truncate py-[1px] ${storyRankMeta.isPrivileged ? storyRankMeta.nameColorDarkClass : 'text-white font-black'}`}>
+                        {activeStory.userName || 'عضو'}
+                      </span>
                       <VerifiedBadge
                         verified={activeStory.userVerified}
-                        role={activeStory.userRole}
+                        role={resolvedStoryRole}
                         size="xs"
                       />
                     </div>
@@ -856,6 +863,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   </button>
                 </div>
               </div>
+                );
+              })()}
             </div>
 
             {/* Inline Delete Confirmation (Story Owner) */}
@@ -1074,7 +1083,10 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     </p>
                   ) : (
                     resolvedStoryLikers.map((liker) => {
-                      const rankMeta = getRankDisplayMeta(liker.role, liker.vipBadge);
+                      const liveLiker = onlineUsers.find((u) => u.id === liker.id);
+                      const likerRole = liveLiker?.role || liker.role || 'member';
+                      const likerVipBadge = liveLiker?.vipBadge || liker.vipBadge || '';
+                      const rankMeta = getRankDisplayMeta(likerRole, likerVipBadge);
                       return (
                         <button
                           key={liker.id}
@@ -1090,11 +1102,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                                 bio: '',
                                 country: 'مصر',
                                 countryFlag: liker.countryFlag || '🇪🇬',
-                                role: liker.role,
+                                role: likerRole,
                                 coins: 0,
                                 earningsEgp: 0,
                                 earningsUsd: 0,
-                                vipBadge: liker.vipBadge || '',
+                                vipBadge: likerVipBadge,
                                 frameStyle: 'default',
                                 profileWallpaper: 'default',
                                 fontPreference: 'cairo',
@@ -1110,21 +1122,22 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                           }}
                           className="w-full flex items-center justify-between p-2.5 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 text-xs cursor-pointer transition text-right"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {liker.avatar ? (
-                              <img
-                                src={liker.avatar}
-                                alt={liker.name}
-                                className="w-8 h-8 rounded-full object-cover border border-rose-200 shrink-0"
-                              />
-                            ) : (
-                              <span className="w-8 h-8 rounded-full bg-rose-100 text-rose-700 font-black flex items-center justify-center shrink-0">
-                                {liker.name.slice(0, 1)}
-                              </span>
-                            )}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <AvatarWithFrame
+                              user={{
+                                id: liker.id,
+                                name: liker.name,
+                                avatar: liker.avatar,
+                                role: likerRole,
+                                vipBadge: likerVipBadge,
+                              }}
+                              size="sm"
+                            />
                             <div className="min-w-0">
                               <div className="font-black text-slate-900 truncate flex items-center gap-1 flex-wrap">
-                                <span>{liker.name}</span>
+                                <span className={rankMeta.isPrivileged ? rankMeta.nameColorClass : 'font-black text-slate-900'}>
+                                  {liker.name}
+                                </span>
                                 <span>{liker.countryFlag}</span>
                                 {rankMeta.isPrivileged && (
                                   <span className={`inline-flex items-center px-1.5 py-0.2 rounded-md border text-[9px] font-black ${rankMeta.badgeClass}`}>
@@ -1210,62 +1223,64 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     storyComments.map((c) => {
                       const fullDt = formatCompactArabicDateTime(c.createdAt, '');
                       const relDt = formatRelativeArabicTime(c.createdAt);
+                      const liveAuthor = onlineUsers.find((u) => u.id === c.authorId);
+                      const cRole = liveAuthor?.role || c.authorRole || 'member';
+                      const cVipBadge = liveAuthor?.vipBadge || c.authorVipBadge || '';
+                      const cRankMeta = getRankDisplayMeta(cRole, cVipBadge);
                       return (
                         <div
                           key={c.id}
-                          className="w-full flex items-start gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"
+                          className="w-full flex items-start gap-2.5 p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs"
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (onOpenUserProfile) {
-                                closeViewer();
-                                onOpenUserProfile({
-                                  id: c.authorId,
-                                  name: c.authorName,
-                                  username: c.authorName,
-                                  avatar: c.authorAvatar || '',
-                                  bio: '',
-                                  country: 'مصر',
-                                  countryFlag: '🇪🇬',
-                                  role: 'member',
-                                  coins: 0,
-                                  earningsEgp: 0,
-                                  earningsUsd: 0,
-                                  vipBadge: '',
-                                  frameStyle: 'default',
-                                  profileWallpaper: 'default',
-                                  fontPreference: 'cairo',
-                                  isOnline: true,
-                                  status: 'online',
-                                  joinedAt: '',
-                                  gender: 'male',
-                                  level: 1,
-                                  likesReceived: 0,
-                                  giftsReceivedCount: 0,
-                                  verified: c.authorVerified,
-                                });
-                              }
-                            }}
-                            className="shrink-0 cursor-pointer"
-                          >
-                            {c.authorAvatar ? (
-                              <img
-                                src={c.authorAvatar}
-                                alt={c.authorName}
-                                className="w-8 h-8 rounded-full object-cover border border-slate-200"
-                              />
-                            ) : (
-                              <span className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-black flex items-center justify-center">
-                                {c.authorName.slice(0, 1)}
-                              </span>
-                            )}
-                          </button>
+                          <div className="shrink-0">
+                            <AvatarWithFrame
+                              user={{
+                                id: c.authorId,
+                                name: c.authorName,
+                                avatar: c.authorAvatar || '',
+                                role: cRole,
+                                vipBadge: cVipBadge,
+                              }}
+                              size="sm"
+                              onClick={() => {
+                                if (onOpenUserProfile) {
+                                  closeViewer();
+                                  onOpenUserProfile({
+                                    id: c.authorId,
+                                    name: c.authorName,
+                                    username: c.authorName,
+                                    avatar: c.authorAvatar || '',
+                                    bio: '',
+                                    country: 'مصر',
+                                    countryFlag: '🇪🇬',
+                                    role: cRole,
+                                    coins: 0,
+                                    earningsEgp: 0,
+                                    earningsUsd: 0,
+                                    vipBadge: cVipBadge,
+                                    frameStyle: 'default',
+                                    profileWallpaper: 'default',
+                                    fontPreference: 'cairo',
+                                    isOnline: true,
+                                    status: 'online',
+                                    joinedAt: '',
+                                    gender: 'male',
+                                    level: 1,
+                                    likesReceived: 0,
+                                    giftsReceivedCount: 0,
+                                    verified: c.authorVerified,
+                                  });
+                                }
+                              }}
+                            />
+                          </div>
                           <div className="flex-1 min-w-0 text-right">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="font-black text-slate-900 truncate inline-flex items-center gap-1">
-                                <span>{c.authorName}</span>
-                                {c.authorVerified && <VerifiedBadge verified size="xs" />}
+                              <span className="truncate inline-flex items-center gap-1">
+                                <span className={cRankMeta.isPrivileged ? cRankMeta.nameColorClass : 'font-black text-slate-900'}>
+                                  {c.authorName}
+                                </span>
+                                {c.authorVerified && <VerifiedBadge verified role={cRole} size="xs" />}
                               </span>
                               <span className="text-[10px] text-slate-500 shrink-0 tabular-nums">
                                 {fullDt ? `${relDt} • ${fullDt}` : relDt}
@@ -1327,59 +1342,68 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                       لا توجد مشاهدات مسجلة حتى الآن
                     </p>
                   ) : (
-                    viewersList.map((v) => (
-                      <div
-                        key={v.id}
-                        onClick={() => {
-                          if (onOpenUserProfile) {
-                            closeViewer();
-                            onOpenUserProfile({
-                              id: v.userId || v.id,
-                              name: v.name,
-                              username: v.name,
-                              avatar: v.avatar || '',
-                              bio: '',
-                              country: 'مصر',
-                              countryFlag: '🇪🇬',
-                              role: 'member',
-                              coins: 0,
-                              earningsEgp: 0,
-                              earningsUsd: 0,
-                              vipBadge: '',
-                              frameStyle: 'default',
-                              profileWallpaper: 'default',
-                              fontPreference: 'cairo',
-                              isOnline: true,
-                              status: 'online',
-                              joinedAt: '',
-                              gender: 'male',
-                              level: 1,
-                              likesReceived: 0,
-                              giftsReceivedCount: 0,
-                            });
-                          }
-                        }}
-                        className="flex items-center justify-between p-2 rounded-xl bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 text-xs cursor-pointer transition"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {v.avatar ? (
-                            <img
-                              src={v.avatar}
-                              alt={v.name}
-                              className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                    viewersList.map((v) => {
+                      const liveViewer = onlineUsers.find((u) => u.id === (v.userId || v.id));
+                      const vRole = liveViewer?.role || 'member';
+                      const vVipBadge = liveViewer?.vipBadge || '';
+                      const vRankMeta = getRankDisplayMeta(vRole, vVipBadge);
+                      return (
+                        <div
+                          key={v.id}
+                          onClick={() => {
+                            if (onOpenUserProfile) {
+                              closeViewer();
+                              onOpenUserProfile(
+                                liveViewer || {
+                                  id: v.userId || v.id,
+                                  name: v.name,
+                                  username: v.name,
+                                  avatar: v.avatar || '',
+                                  bio: '',
+                                  country: 'مصر',
+                                  countryFlag: '🇪🇬',
+                                  role: vRole,
+                                  coins: 0,
+                                  earningsEgp: 0,
+                                  earningsUsd: 0,
+                                  vipBadge: vVipBadge,
+                                  frameStyle: 'default',
+                                  profileWallpaper: 'default',
+                                  fontPreference: 'cairo',
+                                  isOnline: true,
+                                  status: 'online',
+                                  joinedAt: '',
+                                  gender: 'male',
+                                  level: 1,
+                                  likesReceived: 0,
+                                  giftsReceivedCount: 0,
+                                }
+                              );
+                            }
+                          }}
+                          className="flex items-center justify-between p-2 rounded-xl bg-slate-50 hover:bg-indigo-50/70 border border-slate-200 text-xs cursor-pointer transition"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <AvatarWithFrame
+                              user={{
+                                id: v.userId || v.id,
+                                name: v.name,
+                                avatar: v.avatar || '',
+                                role: vRole,
+                                vipBadge: vVipBadge,
+                              }}
+                              size="sm"
                             />
-                          ) : (
-                            <span className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-black flex items-center justify-center shrink-0">
-                              {v.name.slice(0, 1)}
+                            <span className={`truncate ${vRankMeta.isPrivileged ? vRankMeta.nameColorClass : 'font-bold text-slate-900'}`}>
+                              {v.name}
                             </span>
-                          )}
-                          <span className="font-bold text-slate-900 truncate">{v.name}</span>
+                          </div>
+                          <span className="text-[10.5px] font-semibold text-slate-500 shrink-0">
+                            {formatRelativeArabicTime(v.viewedAt)}
+                          </span>
                         </div>
-                        <span className="text-[10.5px] font-semibold text-slate-500 shrink-0">
-                          {formatRelativeArabicTime(v.viewedAt)}
-                        </span>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>

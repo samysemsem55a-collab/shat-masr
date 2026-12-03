@@ -548,18 +548,34 @@ html.dark {
 }
 
 .vip-owner-glow {
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.55), 0 0 20px rgba(236, 72, 153, 0.25);
+  box-shadow: 0 0 13px rgba(245, 158, 11, 0.72), 0 0 22px rgba(220, 38, 38, 0.45);
+}
+
+.vip-super-glow {
+  box-shadow: 0 0 12px rgba(220, 38, 38, 0.65), 0 0 20px rgba(249, 115, 22, 0.38);
+}
+
+.vip-admin-glow {
+  box-shadow: 0 0 11px rgba(37, 99, 235, 0.58), 0 0 18px rgba(245, 158, 11, 0.35);
 }
 
 .vip-diamond-glow {
-  box-shadow: 0 0 11px rgba(6, 182, 212, 0.5), 0 0 18px rgba(168, 85, 247, 0.25);
+  box-shadow: 0 0 11px rgba(14, 165, 233, 0.58), 0 0 18px rgba(125, 211, 252, 0.35);
 }
 
 .vip-gold-glow {
-  box-shadow: 0 0 9px rgba(250, 204, 21, 0.45);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.52), 0 0 16px rgba(16, 185, 129, 0.28);
 }
 
-/* Lightweight GPU-accelerated glowing fire aura strictly for Owner / Super Admin / Admin */
+.vip-silver-glow {
+  box-shadow: 0 0 10px rgba(226, 232, 240, 0.65), 0 0 16px rgba(148, 163, 184, 0.35);
+}
+
+.vip-bronze-glow {
+  box-shadow: 0 0 10px rgba(234, 88, 12, 0.52), 0 0 16px rgba(251, 146, 60, 0.3);
+}
+
+/* Lightweight GPU-accelerated glowing fire/aura strictly for Privileged Tiers */
 @keyframes vipLeadershipFirePulse {
   0%, 100% {
     transform: scale(1) rotate(0deg);
@@ -572,9 +588,25 @@ html.dark {
 }
 
 .vip-leadership-fire-ring {
-  background: radial-gradient(circle, rgba(251, 146, 60, 0.58) 38%, rgba(239, 68, 68, 0.45) 66%, rgba(245, 158, 11, 0) 82%);
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.62) 38%, rgba(220, 38, 38, 0.48) 66%, rgba(245, 158, 11, 0) 82%);
   filter: blur(2.5px);
   animation: vipLeadershipFirePulse 1.8s ease-in-out infinite;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.vip-bronze-fire-ring {
+  background: radial-gradient(circle, rgba(249, 115, 22, 0.52) 42%, rgba(194, 65, 12, 0.35) 68%, rgba(234, 88, 12, 0) 84%);
+  filter: blur(2px);
+  animation: vipLeadershipFirePulse 2.3s ease-in-out infinite;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.vip-crystal-aura-ring {
+  background: radial-gradient(circle, rgba(186, 230, 253, 0.58) 42%, rgba(56, 189, 248, 0.32) 68%, rgba(56, 189, 248, 0) 84%);
+  filter: blur(2px);
+  animation: vipLeadershipFirePulse 2.4s ease-in-out infinite;
   will-change: transform, opacity;
   pointer-events: none;
 }
@@ -789,7 +821,7 @@ html.dark .chat-msg-row:not([data-preserve-light="true"]) .chat-text-outline-str
   background-image: linear-gradient(120deg, #c2410c, #fb923c, #f59e0b, #ea580c, #c2410c);
 }
 
-/* True back-and-forth gradient text shimmer for VIP / Privileged display names */
+/* True back-and-forth gradient text shimmer for VIP / Privileged display names (Arabic & English identical) */
 @keyframes featuredTextShimmer {
   0% {
     background-position: 0% 50%;
@@ -804,13 +836,22 @@ html.dark .chat-msg-row:not([data-preserve-light="true"]) .chat-text-outline-str
 
 .featured-name-shimmer {
   display: inline-block;
-  font-weight: 900;
+  font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, sans-serif;
+  font-weight: 800;
+  line-height: 1.48;
+  letter-spacing: 0;
+  padding-block: 1px;
+  padding-inline: 2px;
+  unicode-bidi: isolate;
+  font-feature-settings: "liga" 1, "calt" 1;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   background-image: linear-gradient(
     90deg,
     var(--shimmer-c1, #92400e) 0%,
-    var(--shimmer-c2, #f59e0b) 28%,
-    var(--shimmer-c3, #be185d) 52%,
-    var(--shimmer-c2, #f59e0b) 76%,
+    var(--shimmer-c2, #fde047) 25%,
+    var(--shimmer-c3, #d97706) 50%,
+    var(--shimmer-c2, #fde047) 75%,
     var(--shimmer-c1, #92400e) 100%
   );
   background-size: 240% 100%;
@@ -818,85 +859,99 @@ html.dark .chat-msg-row:not([data-preserve-light="true"]) .chat-text-outline-str
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  animation: featuredTextShimmer 3.8s ease-in-out infinite;
+  animation: featuredTextShimmer 3.4s ease-in-out infinite;
   text-shadow: none !important;
+  filter: drop-shadow(0 1px 1.6px rgba(15, 23, 42, 0.72)) drop-shadow(0 0 0.6px rgba(15, 23, 42, 0.48));
+  will-change: background-position;
+}
+
+html.dark .featured-name-shimmer,
+.chat-dark-bg .featured-name-shimmer {
+  filter: drop-shadow(0 1px 2.4px rgba(0, 0, 0, 0.92));
 }
 
 .featured-shimmer-owner {
-  --shimmer-c1: #92400e;
-  --shimmer-c2: #f59e0b;
-  --shimmer-c3: #db2777;
+  --shimmer-c1: #b45309;
+  --shimmer-c2: #fef08a;
+  --shimmer-c3: #dc2626;
 }
-html.dark .featured-shimmer-owner {
-  --shimmer-c1: #fde047;
-  --shimmer-c2: #fb923c;
-  --shimmer-c3: #f472b6;
+html.dark .featured-shimmer-owner,
+.chat-dark-bg .featured-shimmer-owner {
+  --shimmer-c1: #f59e0b;
+  --shimmer-c2: #fff7cc;
+  --shimmer-c3: #f87171;
 }
 
 .featured-shimmer-super {
   --shimmer-c1: #9f1239;
-  --shimmer-c2: #f43f5e;
-  --shimmer-c3: #f59e0b;
+  --shimmer-c2: #fde047;
+  --shimmer-c3: #e11d48;
 }
-html.dark .featured-shimmer-super {
-  --shimmer-c1: #fda4af;
-  --shimmer-c2: #fbbf24;
-  --shimmer-c3: #fb7185;
+html.dark .featured-shimmer-super,
+.chat-dark-bg .featured-shimmer-super {
+  --shimmer-c1: #fb7185;
+  --shimmer-c2: #fef08a;
+  --shimmer-c3: #ef4444;
 }
 
 .featured-shimmer-admin {
-  --shimmer-c1: #075985;
-  --shimmer-c2: #0ea5e9;
-  --shimmer-c3: #6366f1;
+  --shimmer-c1: #1e3a8a;
+  --shimmer-c2: #fde047;
+  --shimmer-c3: #0284c7;
 }
-html.dark .featured-shimmer-admin {
-  --shimmer-c1: #7dd3fc;
-  --shimmer-c2: #a5b4fc;
+html.dark .featured-shimmer-admin,
+.chat-dark-bg .featured-shimmer-admin {
+  --shimmer-c1: #60a5fa;
+  --shimmer-c2: #fef08a;
   --shimmer-c3: #38bdf8;
 }
 
 .featured-shimmer-diamond {
-  --shimmer-c1: #0e7490;
-  --shimmer-c2: #06b6d4;
-  --shimmer-c3: #9333ea;
+  --shimmer-c1: #0369a1;
+  --shimmer-c2: #bae6fd;
+  --shimmer-c3: #1d4ed8;
 }
-html.dark .featured-shimmer-diamond {
-  --shimmer-c1: #67e8f9;
-  --shimmer-c2: #e879f9;
-  --shimmer-c3: #38bdf8;
+html.dark .featured-shimmer-diamond,
+.chat-dark-bg .featured-shimmer-diamond {
+  --shimmer-c1: #38bdf8;
+  --shimmer-c2: #f0f9ff;
+  --shimmer-c3: #06b6d4;
 }
 
 .featured-shimmer-gold {
   --shimmer-c1: #92400e;
-  --shimmer-c2: #eab308;
-  --shimmer-c3: #ea580c;
+  --shimmer-c2: #fef08a;
+  --shimmer-c3: #065f46;
 }
-html.dark .featured-shimmer-gold {
-  --shimmer-c1: #fef08a;
-  --shimmer-c2: #fbbf24;
-  --shimmer-c3: #fdba74;
+html.dark .featured-shimmer-gold,
+.chat-dark-bg .featured-shimmer-gold {
+  --shimmer-c1: #f59e0b;
+  --shimmer-c2: #fffbeb;
+  --shimmer-c3: #34d399;
 }
 
 .featured-shimmer-silver {
-  --shimmer-c1: #334155;
-  --shimmer-c2: #64748b;
-  --shimmer-c3: #0284c7;
+  --shimmer-c1: #1e293b;
+  --shimmer-c2: #f1f5f9;
+  --shimmer-c3: #334155;
 }
-html.dark .featured-shimmer-silver {
-  --shimmer-c1: #f8fafc;
-  --shimmer-c2: #cbd5e1;
-  --shimmer-c3: #7dd3fc;
+html.dark .featured-shimmer-silver,
+.chat-dark-bg .featured-shimmer-silver {
+  --shimmer-c1: #94a3b8;
+  --shimmer-c2: #ffffff;
+  --shimmer-c3: #cbd5e1;
 }
 
 .featured-shimmer-bronze {
   --shimmer-c1: #7c2d12;
-  --shimmer-c2: #ea580c;
-  --shimmer-c3: #d97706;
+  --shimmer-c2: #fed7aa;
+  --shimmer-c3: #c2410c;
 }
-html.dark .featured-shimmer-bronze {
-  --shimmer-c1: #fdba74;
-  --shimmer-c2: #fb923c;
-  --shimmer-c3: #fcd34d;
+html.dark .featured-shimmer-bronze,
+.chat-dark-bg .featured-shimmer-bronze {
+  --shimmer-c1: #ea580c;
+  --shimmer-c2: #ffedd5;
+  --shimmer-c3: #fb923c;
 }
 
 /* Soft, eye-friendly muted shimmer strictly for VIP/Rank username pills */

@@ -734,6 +734,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (fromProg < 0 || toProg <= fromProg) {
       setSteppingTokens({ [key]: toProg });
       setIsStepping(true);
+      if (!isLudoSoundMutedRef.current) {
+        sounds.playLudoStep(1);
+      }
       const t = setTimeout(() => {
         onDone?.();
         setSteppingTokens({});
@@ -749,12 +752,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
     for (let s = 1; s <= totalSteps; s++) {
       const targetStep = fromProg + s;
+      const delayMs = s === 1 ? 16 : (s - 1) * STEP_MS + 16;
       const t = setTimeout(() => {
         setSteppingTokens({ [key]: targetStep });
         if (!isLudoSoundMutedRef.current) {
           sounds.playLudoStep(s);
         }
-      }, (s - 1) * STEP_MS);
+      }, delayMs);
       stepTimersRef.current.push(t);
     }
 
@@ -763,7 +767,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       setSteppingTokens({});
       setIsStepping(false);
       localSteppingKeyRef.current = null;
-    }, totalSteps * STEP_MS + 25);
+    }, totalSteps * STEP_MS + 36);
     stepTimersRef.current.push(endT);
   };
 
@@ -783,7 +787,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         for (let i = 0; i < 4; i++) {
           const fp = pArr[i];
           const tp = nArr[i];
-          if (typeof fp === 'number' && typeof tp === 'number' && tp > fp && tp - fp <= 6) {
+          if (typeof fp === 'number' && typeof tp === 'number' && tp > fp && tp - fp <= 15) {
             const key = `${c}_${i}`;
             if (localSteppingKeyRef.current !== key) {
               remoteMoved = { color: c, tokenIdx: i, from: fp, to: tp };
@@ -2590,15 +2594,19 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               activeMatch.status === 'playing' &&
               token.color === currentTurnColor &&
               !token.isInactiveSeat;
-            const widthPct = isInYard ? 7.2 : token.stackCount > 1 ? 6.8 : 7.6;
-            const heightPct = isInYard ? 7.9 : token.stackCount > 1 ? 7.5 : 8.4;
+            const pinSizeClass = isInYard
+              ? 'w-[106%] h-[116%] -mt-[4%]'
+              : token.stackCount > 1
+              ? 'w-[96%] h-[106%] -mt-[8%]'
+              : 'w-[114%] h-[126%] -mt-[12%]';
             const baseScale = token.isStepActive
               ? 1.22
               : token.isMovable
-              ? 1.16
-              : isActiveTurnToken
               ? 1.15
+              : isActiveTurnToken
+              ? 1.12
               : 1;
+            const liftY = token.isStepActive ? '-12%' : isInYard ? '0%' : '-4%';
             return (
               <button
                 key={token.key}
@@ -2610,37 +2618,43 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   }
                 }}
                 style={{
-                  top: `${((token.renderRow + 0.5) / 15) * 100}%`,
-                  left: `${((token.renderCol + 0.5) / 15) * 100}%`,
-                  width: `${widthPct}%`,
-                  height: `${heightPct}%`,
-                  transition: `top ${adaptiveTiming.transitionMs}ms linear, left ${adaptiveTiming.transitionMs}ms linear, transform ${adaptiveTiming.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-                  transform: token.isStepActive
-                    ? `translate3d(-50%, -62%, 0) scale(${baseScale})`
-                    : isInYard
-                    ? `translate3d(-50%, -50%, 0) scale(${baseScale})`
-                    : `translate3d(-50%, -56%, 0) scale(${baseScale})`,
+                  top: 0,
+                  left: 0,
+                  width: `${100 / 15}%`,
+                  height: `${100 / 15}%`,
+                  transition: `transform ${adaptiveTiming.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                  transform: `translate3d(${token.renderCol * 100}%, ${token.renderRow * 100}%, 0)`,
                 }}
-                className={`absolute bg-transparent p-0 border-0 flex items-center justify-center will-change-transform ${
+                className={`absolute bg-transparent p-0 border-0 flex items-center justify-center overflow-visible will-change-transform ${
                   token.isInactiveSeat
                     ? 'z-10 opacity-55 pointer-events-none grayscale-[15%]'
                     : token.isStepActive
                     ? 'z-40 drop-shadow-[0_10px_12px_rgba(0,0,0,0.5)]'
                     : token.isMovable
-                    ? 'z-30 animate-bounce cursor-pointer drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
+                    ? 'z-30 cursor-pointer drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]'
                     : isActiveTurnToken
                     ? 'z-25 drop-shadow-[0_3px_6px_rgba(0,0,0,0.35)]'
                     : 'z-20 cursor-default'
                 }`}
                 aria-label={`حجر ${meta.label}`}
               >
-                <LudoTeardropPin
-                  color={token.color}
-                  uid={token.key}
-                  highlighted={token.isMovable || token.isStepActive}
-                  avatar={token.avatar}
-                  isBot={token.isBot}
-                />
+                <span
+                  style={{
+                    transition: `transform ${adaptiveTiming.transitionMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                    transform: `translate3d(0, ${liftY}, 0) scale(${baseScale})`,
+                  }}
+                  className={`relative flex items-center justify-center shrink-0 pointer-events-none ${pinSizeClass}`}
+                >
+                  <span className={`w-full h-full flex items-center justify-center ${token.isMovable ? 'animate-bounce' : ''}`}>
+                    <LudoTeardropPin
+                      color={token.color}
+                      uid={token.key}
+                      highlighted={token.isMovable || token.isStepActive}
+                      avatar={token.avatar}
+                      isBot={token.isBot}
+                    />
+                  </span>
+                </span>
               </button>
             );
           })}

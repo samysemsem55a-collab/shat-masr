@@ -430,6 +430,18 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["scopeId"]
+    },
+    "RoomReadCursor": {
+      "title": "RoomReadCursor",
+      "description": "Per-user persisted read cursor for computing real public room unread message counts",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 128 },
+        "lastReadAt": { "type": "string" },
+        "lastReadAtMs": { "type": "number" },
+        "lastMessageId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["roomId", "lastReadAtMs"]
     }
   },
   "firestore": {
@@ -464,6 +476,10 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": "UserThemeSettings",
       "description": "Per-user persisted theme, dark mode, and wallpaper preferences"
+    },
+    "/users/{userId}/room_read_cursors/{roomId}": {
+      "schema": "RoomReadCursor",
+      "description": "Per-user persisted read cursor per public chat room"
     },
     "/presence/{uid}": {
       "schema": "Presence",

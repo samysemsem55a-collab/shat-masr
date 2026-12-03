@@ -57,7 +57,7 @@ import { ChatWallpapersModal } from './ChatWallpapersModal';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { MessageStatusIcon } from './MessageStatusIcon';
 import { BlurredChatImage } from './BlurredChatImage';
-import { getRankDisplayMeta } from '../utils/userRanks';
+import { getRankDisplayMeta, hasPrivilegedRank } from '../utils/userRanks';
 import { InlineRichText } from './InlineRichText';
 import { offlineQueue } from '../services/offlineQueue';
 import { buildSmartAssistantReply } from '../utils/translateMessage';
@@ -334,12 +334,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   }, []);
 
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
-  const rankNameplateVariant =
-    senderStyle.isPrivileged && msg.senderRole
-      ? `rank-nameplate-chip rank-nameplate-${msg.senderRole}`
-      : '';
   const senderNameClass = senderStyle.isPrivileged
-    ? `${rankNameplateVariant} max-w-full`
+    ? `${senderStyle.name} inline-block font-black max-w-full`
     : `${senderStyle.name} inline font-bold`;
   const msgTextOutlineClass = isDarkRoomBg ? 'chat-text-outline-strong-dark' : 'chat-text-outline-strong';
 
@@ -362,7 +358,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -497,7 +493,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         )}
 
         {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Button */}
-        <div className="min-h-[36px] flex items-center justify-between gap-1">
+        <div className="min-h-[42px] flex items-center justify-between gap-1">
           <div className="flex-1 min-w-0 text-right leading-[1.45]">
             <button
               type="button"
@@ -505,9 +501,9 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                 e.stopPropagation();
                 onOpenUserProfile(msg, e);
               }}
-              className={`inline-flex items-center align-middle ml-1 text-[13px] cursor-pointer hover:underline ${senderNameClass}`}
+              className="inline-flex items-center align-middle ml-1.5 text-[13px] cursor-pointer hover:underline max-w-[68%] shrink-0"
             >
-              <span className="truncate">{msg.senderName || 'عضو شات مصر'}</span>
+              <span className={`${senderNameClass} truncate py-[1px]`}>{msg.senderName || 'عضو شات مصر'}</span>
             </button>
 
             {isPrivateMsg && (
@@ -702,7 +698,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             </button>
           )}
 
-          <div dir="ltr" className="inline-flex items-center gap-0.5 text-[10px] shrink-0 mr-auto">
+          <div dir="ltr" className="inline-flex items-center gap-0.5 text-[10px] shrink-0">
             <span
               className={`font-bold tabular-nums whitespace-nowrap ${
                 isDarkRoomBg
@@ -710,7 +706,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                   : 'text-slate-700 chat-text-outline-light'
               }`}
             >
-              {formatCompactArabicDateTime(msg.createdAt || msg.timestamp)}
+              {formatCompactArabicDateTime(msg.createdAt || msg.timestamp || Date.now())}
             </span>
 
             {isMe && (
@@ -1542,12 +1538,33 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     };
   }, [room.id]);
 
-  // Sequential 1-by-1 Room Join System Notice (5 seconds per user, clickable for 3 quick actions)
-  const [activeJoinNotice, setActiveJoinNotice] = useState<{ id: string; userId: string; name: string; avatar: string } | null>(null);
-  const activeJoinNoticeRef = useRef<{ id: string; userId: string; name: string; avatar: string } | null>(null);
+  // Sequential 1-by-1 Privileged-Rank Room Join System Notice (~4.5 seconds per user, clickable for 3 quick actions)
+  const [activeJoinNotice, setActiveJoinNotice] = useState<{
+    id: string;
+    userId: string;
+    name: string;
+    avatar: string;
+    role?: User['role'] | string;
+    vipBadge?: string;
+  } | null>(null);
+  const activeJoinNoticeRef = useRef<{
+    id: string;
+    userId: string;
+    name: string;
+    avatar: string;
+    role?: User['role'] | string;
+    vipBadge?: string;
+  } | null>(null);
   activeJoinNoticeRef.current = activeJoinNotice;
   const [isJoinActionMenuOpen, setIsJoinActionMenuOpen] = useState(false);
-  const joinNoticeQueueRef = useRef<{ id: string; userId: string; name: string; avatar: string }[]>([]);
+  const joinNoticeQueueRef = useRef<{
+    id: string;
+    userId: string;
+    name: string;
+    avatar: string;
+    role?: User['role'] | string;
+    vipBadge?: string;
+  }[]>([]);
   const processedJoinIdsRef = useRef<Set<string>>(new Set());
   const joinNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1561,9 +1578,11 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     activeJoinNoticeRef.current = next;
     setActiveJoinNotice(next);
     if (next) {
+      const nextMeta = getRankDisplayMeta(next.role, next.vipBadge);
+      const durationMs = nextMeta.isLeadership ? 5000 : nextMeta.isPrivileged ? 4200 : 3000;
       joinNoticeTimerRef.current = setTimeout(() => {
         advanceJoinQueue();
-      }, 5000);
+      }, durationMs);
     }
   };
 
@@ -1635,7 +1654,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     return () => window.removeEventListener('shatmasr:gift_attempt', handleGiftAttempt);
   }, [currentUser.coins, currentUser.role, onOpenWallet]);
 
-  // Subscribe to public room entry events for OTHER occupants only (excludes entering user)
+  // Subscribe to public room entry events for OTHER room occupants (rank-graded for VIP/Admins, plain notice for regular members)
   useEffect(() => {
     if (muteJoinNotices) return;
     const unsubRoomJoin = realtimeSocket.subscribeToRoomUserJoined(room.id, (joinedUser, eventId) => {
@@ -1653,6 +1672,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         userId: joinedUser.id,
         name: joinedUser.name,
         avatar: joinedUser.avatar || '',
+        role: joinedUser.role,
+        vipBadge: joinedUser.vipBadge,
       });
 
       if (!joinNoticeTimerRef.current && !activeJoinNoticeRef.current) {
@@ -2556,7 +2577,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 title="عرض قائمة المتصلين الآن"
               >
                 <Users className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{Math.max(1, room.activeUsers || 1)} متصل</span>
+                <span>{Math.max(1, Number(room.activeUsers) || 0)} متصل</span>
               </button>
 
               <span
@@ -2564,7 +2585,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 title="زوار المنصة"
               >
                 <Eye className="w-2.5 h-2.5 text-[#1E96E8]" />
-                <span>{room.visitorsCount || '1'}</span>
+                <span>{room.visitorsCount ?? '0'}</span>
               </span>
             </div>
           </div>
@@ -3340,140 +3361,186 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         </div>
       )}
 
-      {/* Sequential 1-by-1 Clickable Join System Notice (Quick actions: DM / Friend Request / Profile) */}
-      {activeJoinNotice && !muteJoinNotices && (
-        <div className="relative flex flex-col items-center py-1 px-3 shrink-0 z-20 animate-in fade-in">
-          <button
-            type="button"
-            onClick={() => {
-              const nextOpen = !isJoinActionMenuOpen;
-              setIsJoinActionMenuOpen(nextOpen);
-              if (nextOpen && joinNoticeTimerRef.current) {
-                clearTimeout(joinNoticeTimerRef.current);
-                joinNoticeTimerRef.current = null;
-              } else if (!nextOpen) {
-                joinNoticeTimerRef.current = setTimeout(() => {
-                  advanceJoinQueue();
-                }, 4000);
-              }
-            }}
-            className="pointer-events-auto cursor-pointer px-3.5 py-1.5 rounded-2xl bg-slate-200/95 dark:bg-slate-800/95 hover:bg-indigo-100/95 dark:hover:bg-indigo-900/70 backdrop-blur-sm border border-slate-300/80 dark:border-slate-700 hover:border-indigo-300 text-slate-800 dark:text-slate-100 text-[11px] font-bold shadow-xs whitespace-normal break-words text-center leading-snug max-w-[92vw] transition"
-            title="اضغط للتفاعل مع العضو"
+      {/* Sequential 1-by-1 Join Notice (Rank-graded with avatar & frame for privileged ranks; plain simple notice for regular members) */}
+      {activeJoinNotice && !muteJoinNotices && (() => {
+        const isPrivilegedJoin = hasPrivilegedRank(activeJoinNotice.role);
+        const joinMeta = getRankDisplayMeta(activeJoinNotice.role, activeJoinNotice.vipBadge);
+        const noticeRole = (activeJoinNotice.role as User['role']) || 'member';
+        const resumeMs = joinMeta.isLeadership ? 5000 : joinMeta.isPrivileged ? 4200 : 3000;
+        const sizeTierClass =
+          joinMeta.tierKey === 'owner'
+            ? 'px-3.5 py-2 text-[11.5px]'
+            : joinMeta.isLeadership
+            ? 'px-3 py-1.5 text-[11px]'
+            : 'px-2.5 py-1.5 text-[11px]';
+        return (
+          <motion.div
+            key={activeJoinNotice.id}
+            initial={{ opacity: 0, y: -8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.96 }}
+            transition={{ duration: 0.24, ease: 'easeOut' }}
+            className={`relative flex flex-col items-center py-1 px-3 shrink-0 z-20 ${isPrivilegedJoin ? 'chat-dark-bg' : ''}`}
           >
-            انضم {activeJoinNotice.name} إلى الغرفة {room.title}
-          </button>
-
-          {isJoinActionMenuOpen && (
-            <div
-              dir="rtl"
-              className="mt-1.5 w-full max-w-xs p-2 rounded-2xl bg-white/95 backdrop-blur-md border border-indigo-200 shadow-xl flex flex-col gap-1.5 text-right z-30"
+            <button
+              type="button"
+              onClick={() => {
+                const nextOpen = !isJoinActionMenuOpen;
+                setIsJoinActionMenuOpen(nextOpen);
+                if (nextOpen && joinNoticeTimerRef.current) {
+                  clearTimeout(joinNoticeTimerRef.current);
+                  joinNoticeTimerRef.current = null;
+                } else if (!nextOpen) {
+                  joinNoticeTimerRef.current = setTimeout(() => {
+                    advanceJoinQueue();
+                  }, resumeMs);
+                }
+              }}
+              className={
+                isPrivilegedJoin
+                  ? `pointer-events-auto cursor-pointer ${sizeTierClass} rounded-2xl border backdrop-blur-md font-black flex items-center justify-center gap-2 max-w-[94vw] transition-transform active:scale-95 ${joinMeta.joinBannerClass}`
+                  : 'pointer-events-auto cursor-pointer px-3 py-1 rounded-full bg-white/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold shadow-2xs flex items-center justify-center gap-1.5 max-w-[90vw] transition-transform active:scale-95'
+              }
+              title="اضغط للتفاعل مع العضو"
             >
-              <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
-                <span className="text-[11px] font-black text-slate-900 truncate">
-                  {activeJoinNotice.name}
+              {isPrivilegedJoin ? (
+                <>
+                  <AvatarWithFrame
+                    user={{
+                      id: activeJoinNotice.userId,
+                      name: activeJoinNotice.name,
+                      avatar: activeJoinNotice.avatar,
+                      role: noticeRole,
+                      vipBadge: activeJoinNotice.vipBadge,
+                    }}
+                    size="xs"
+                  />
+                  <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
+                    {joinMeta.label}
+                  </span>
+                  <span className="truncate">
+                    انضم <span className={joinMeta.nameColorDarkClass}>{activeJoinNotice.name}</span> إلى {room.title}
+                  </span>
+                </>
+              ) : (
+                <span className="truncate">
+                  انضم {activeJoinNotice.name} إلى {room.title}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => advanceJoinQueue()}
-                  className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 cursor-pointer"
-                  aria-label="إغلاق"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              )}
+            </button>
+
+            {isJoinActionMenuOpen && (
+              <div
+                dir="rtl"
+                className="mt-1.5 w-full max-w-xs p-2 rounded-2xl bg-white/95 backdrop-blur-md border border-indigo-200 shadow-xl flex flex-col gap-1.5 text-right z-30"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                  <span className="text-[11px] font-black text-slate-900 truncate">
+                    {activeJoinNotice.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => advanceJoinQueue()}
+                    className="p-0.5 rounded-full text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label="إغلاق"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetPeer: User = {
+                        id: activeJoinNotice.userId,
+                        name: activeJoinNotice.name,
+                        username: activeJoinNotice.name.replace(/\s+/g, '_').toLowerCase(),
+                        avatar: activeJoinNotice.avatar || '',
+                        bio: 'عضو في شات مصر',
+                        country: 'مصر',
+                        countryFlag: '🇪🇬',
+                        role: noticeRole,
+                        coins: 0,
+                        earningsEgp: 0,
+                        earningsUsd: 0,
+                        vipBadge: activeJoinNotice.vipBadge || '',
+                        frameStyle: 'border-amber-400',
+                        profileWallpaper: '',
+                        fontPreference: 'cairo',
+                        isOnline: true,
+                        status: 'online',
+                        joinedAt: new Date().toISOString(),
+                        gender: 'male',
+                        level: 1,
+                        likesReceived: 0,
+                        giftsReceivedCount: 0,
+                        badges: []
+                      };
+                      advanceJoinQueue();
+                      onOpenPrivateChatWith?.(targetPeer);
+                    }}
+                    className="flex-1 py-1.5 px-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10.5px] font-black text-center cursor-pointer"
+                  >
+                    💬 رسالة خاصة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const targetId = activeJoinNotice.userId;
+                      const targetName = activeJoinNotice.name;
+                      const ok = await sendFriendRequest(currentUser, targetId);
+                      if (ok) {
+                        toast.success(`تم إرسال طلب صداقة إلى ${targetName} 🤝`);
+                      } else {
+                        toast.error('تعذر إرسال طلب الصداقة حالياً');
+                      }
+                      advanceJoinQueue();
+                    }}
+                    className="flex-1 py-1.5 px-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10.5px] font-black text-center cursor-pointer"
+                  >
+                    🤝 طلب صداقة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetPeer: User = {
+                        id: activeJoinNotice.userId,
+                        name: activeJoinNotice.name,
+                        username: activeJoinNotice.name.replace(/\s+/g, '_').toLowerCase(),
+                        avatar: activeJoinNotice.avatar || '',
+                        bio: 'عضو في شات مصر',
+                        country: 'مصر',
+                        countryFlag: '🇪🇬',
+                        role: noticeRole,
+                        coins: 0,
+                        earningsEgp: 0,
+                        earningsUsd: 0,
+                        vipBadge: activeJoinNotice.vipBadge || '',
+                        frameStyle: 'border-amber-400',
+                        profileWallpaper: '',
+                        fontPreference: 'cairo',
+                        isOnline: true,
+                        status: 'online',
+                        joinedAt: new Date().toISOString(),
+                        gender: 'male',
+                        level: 1,
+                        likesReceived: 0,
+                        giftsReceivedCount: 0,
+                        badges: []
+                      };
+                      advanceJoinQueue();
+                      onOpenUserProfile(targetPeer);
+                    }}
+                    className="flex-1 py-1.5 px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10.5px] font-black text-center cursor-pointer"
+                  >
+                    👤 الملف الشخصي
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetPeer: User = {
-                      id: activeJoinNotice.userId,
-                      name: activeJoinNotice.name,
-                      username: activeJoinNotice.name.replace(/\s+/g, '_').toLowerCase(),
-                      avatar: activeJoinNotice.avatar || '',
-                      bio: 'عضو في شات مصر',
-                      country: 'مصر',
-                      countryFlag: '🇪🇬',
-                      role: 'member',
-                      coins: 0,
-                      earningsEgp: 0,
-                      earningsUsd: 0,
-                      vipBadge: '',
-                      frameStyle: 'border-amber-400',
-                      profileWallpaper: '',
-                      fontPreference: 'cairo',
-                      isOnline: true,
-                      status: 'online',
-                      joinedAt: new Date().toISOString(),
-                      gender: 'male',
-                      level: 1,
-                      likesReceived: 0,
-                      giftsReceivedCount: 0,
-                      badges: []
-                    };
-                    advanceJoinQueue();
-                    onOpenPrivateChatWith?.(targetPeer);
-                  }}
-                  className="flex-1 py-1.5 px-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10.5px] font-black text-center cursor-pointer"
-                >
-                  💬 رسالة خاصة
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const targetId = activeJoinNotice.userId;
-                    const targetName = activeJoinNotice.name;
-                    const ok = await sendFriendRequest(currentUser, targetId);
-                    if (ok) {
-                      toast.success(`تم إرسال طلب صداقة إلى ${targetName} 🤝`);
-                    } else {
-                      toast.error('تعذر إرسال طلب الصداقة حالياً');
-                    }
-                    advanceJoinQueue();
-                  }}
-                  className="flex-1 py-1.5 px-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10.5px] font-black text-center cursor-pointer"
-                >
-                  🤝 طلب صداقة
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetPeer: User = {
-                      id: activeJoinNotice.userId,
-                      name: activeJoinNotice.name,
-                      username: activeJoinNotice.name.replace(/\s+/g, '_').toLowerCase(),
-                      avatar: activeJoinNotice.avatar || '',
-                      bio: 'عضو في شات مصر',
-                      country: 'مصر',
-                      countryFlag: '🇪🇬',
-                      role: 'member',
-                      coins: 0,
-                      earningsEgp: 0,
-                      earningsUsd: 0,
-                      vipBadge: '',
-                      frameStyle: 'border-amber-400',
-                      profileWallpaper: '',
-                      fontPreference: 'cairo',
-                      isOnline: true,
-                      status: 'online',
-                      joinedAt: new Date().toISOString(),
-                      gender: 'male',
-                      level: 1,
-                      likesReceived: 0,
-                      giftsReceivedCount: 0,
-                      badges: []
-                    };
-                    advanceJoinQueue();
-                    onOpenUserProfile(targetPeer);
-                  }}
-                  className="flex-1 py-1.5 px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10.5px] font-black text-center cursor-pointer"
-                >
-                  👤 الملف الشخصي
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </motion.div>
+        );
+      })()}
 
       {/* 6. Chat Wallpaper & Feed Scroll Area (Locked Inner Scrolling) */}
       <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
@@ -3523,7 +3590,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         <div
           ref={messagesScrollRef}
           onScroll={handleMessagesScroll}
-          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1 pl-2.5 sm:pr-1.5 sm:pl-3.5 py-2 space-y-1 text-right"
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1.5 pl-2.5 sm:pr-2 sm:pl-3.5 py-2.5 space-y-1.5 text-right"
         >
         {hasMoreOlderMessages && onLoadOlderMessages && (
           <div className="flex justify-center py-1">
@@ -3602,9 +3669,36 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             );
           }
 
-          // Dedicated Public Room Join Bubble (Centered horizontally, prominent shimmer bubble, hides from UI after 4000ms)
+          // Public Room Join Notice — rank-graded welcome banner for privileged ranks, plain undecorated notice for regular visitors/members
           if (msg.type === 'join') {
-            if (dismissedJoinMsgIds.includes(msg.id)) return null;
+            if (dismissedJoinMsgIds.includes(msg.id) || (muteJoinNotices && msg.senderId !== currentUser.id)) return null;
+            const isPrivilegedJoin = hasPrivilegedRank(msg.senderRole);
+            if (!isPrivilegedJoin) {
+              return (
+                <motion.div
+                  key={uniqueKey}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  className="flex justify-center my-1 px-2"
+                >
+                  <div
+                    dir="rtl"
+                    className="max-w-[90%] px-3 py-1 rounded-full bg-white/85 dark:bg-slate-800/85 border border-slate-200/90 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-semibold text-center"
+                  >
+                    انضم {msg.senderName || 'عضو'} إلى الشات
+                  </div>
+                </motion.div>
+              );
+            }
+            const joinMeta = getRankDisplayMeta(msg.senderRole, msg.senderVipBadge);
+            const inlineRankScale =
+              joinMeta.tierKey === 'owner'
+                ? 'px-3.5 py-2 text-xs'
+                : joinMeta.isLeadership
+                ? 'px-3 py-1.5 text-[11.5px]'
+                : 'px-3 py-1.5 text-[11px]';
             return (
               <motion.div
                 key={uniqueKey}
@@ -3612,27 +3706,32 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6, scale: 0.94, transition: { duration: 0.2 } }}
                 transition={{ duration: 0.25, ease: 'easeOut' }}
-                className="flex justify-center my-2 px-2"
+                className="flex justify-center my-1.5 px-2 chat-dark-bg"
               >
                 <div
                   dir="rtl"
-                  data-preserve-light={!notifBgPreset.isDark ? 'true' : undefined}
-                  style={
-                    {
-                      background: notifBgPreset.background,
-                      borderColor: notifBgPreset.borderColor,
-                      color: notifBgPreset.textColor,
-                      '--notif-shimmer-color': notifBgPreset.shimmerColor,
-                    } as React.CSSProperties
-                  }
-                  className="notif-bubble-shimmer max-w-[92%] sm:max-w-md px-3.5 sm:px-4 py-1.5 rounded-2xl sm:rounded-full border text-[11px] sm:text-xs font-black leading-[1.45] flex items-center justify-center gap-2 shadow-sm backdrop-blur-xs"
+                  className={`max-w-[94%] sm:max-w-lg ${inlineRankScale} rounded-2xl border font-black leading-[1.45] flex items-center justify-center gap-2 backdrop-blur-md ${joinMeta.joinBannerClass}`}
                 >
-                  <span aria-hidden="true" className="notif-bubble-shimmer-glaze" />
-                  <span
-                    className="relative z-10 w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: notifBgPreset.dotColor }}
+                  <AvatarWithFrame
+                    user={{
+                      id: msg.senderId,
+                      name: msg.senderName || 'عضو',
+                      avatar: msg.senderAvatar,
+                      role: msg.senderRole,
+                      vipBadge: msg.senderVipBadge,
+                    }}
+                    size="xs"
                   />
-                  <span className="relative z-10 whitespace-normal break-words text-center">{msg.content}</span>
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: joinMeta.joinDotColor }}
+                  />
+                  <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
+                    {joinMeta.label}
+                  </span>
+                  <span className="whitespace-normal break-words text-center">
+                    انضم <span className={joinMeta.nameColorDarkClass}>{msg.senderName || 'عضو'}</span> إلى الشات
+                  </span>
                 </div>
               </motion.div>
             );

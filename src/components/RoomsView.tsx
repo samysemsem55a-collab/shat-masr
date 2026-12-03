@@ -83,6 +83,7 @@ interface RoomsViewProps {
   onCloseRoom?: (roomId: string) => void;
   onOpenRadio?: () => void;
   isRadioPlaying?: boolean;
+  roomUnreadCounts?: Record<string, number>;
   pendingForumJump?: { postId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeForumJump?: () => void;
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
@@ -166,6 +167,9 @@ const ForumCommentsModal: React.FC<{
           {comments.length > 0 ? (
             comments.map((c) => {
               const matchedOnline = onlineUsers.find((u) => u.id === c.authorId);
+              const resolvedRole = matchedOnline?.role || c.authorRole || 'member';
+              const resolvedVipBadge = matchedOnline?.vipBadge || c.authorVipBadge || '';
+              const commentRankMeta = getRankDisplayMeta(resolvedRole, resolvedVipBadge);
               const commentAuthorUser: User = matchedOnline || {
                 id: c.authorId || `comment_${c.id}`,
                 name: c.authorName || 'عضو شات مصر',
@@ -174,11 +178,11 @@ const ForumCommentsModal: React.FC<{
                 bio: 'عضو في منتدى شات مصر',
                 country: 'مصر',
                 countryFlag: '🇪🇬',
-                role: 'member',
+                role: resolvedRole,
                 coins: 0,
                 earningsEgp: 0,
                 earningsUsd: 0,
-                vipBadge: '',
+                vipBadge: resolvedVipBadge,
                 frameStyle: 'border-slate-300',
                 profileWallpaper: '',
                 fontPreference: 'cairo',
@@ -189,28 +193,23 @@ const ForumCommentsModal: React.FC<{
                 level: 1,
                 likesReceived: 0,
                 giftsReceivedCount: 0,
+                verified: c.authorVerified,
               };
               const fullDt = formatCompactArabicDateTime(c.createdAt, '');
               const relDt = formatRelativeArabicTime(c.createdAt);
               return (
                 <div key={c.id} className="w-full flex items-start gap-2.5 bg-white dark:bg-slate-900 rounded-2xl p-3 border border-rose-100 dark:border-rose-900/40 shadow-2xs">
-                  <button
-                    type="button"
+                  <AvatarWithFrame
+                    user={commentAuthorUser}
+                    size="sm"
                     onClick={() => {
                       if (onOpenUserProfile) {
                         onClose();
                         onOpenUserProfile(commentAuthorUser);
                       }
                     }}
-                    className="w-8 h-8 rounded-full overflow-hidden bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-bold text-xs flex items-center justify-center shrink-0 border border-rose-200 dark:border-rose-800 cursor-pointer hover:ring-2 hover:ring-rose-400 transition"
                     title="عرض الملف الشخصي"
-                  >
-                    {c.authorAvatar ? (
-                      <img src={c.authorAvatar} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    ) : (
-                      <span>{(c.authorName || 'ع').charAt(0)}</span>
-                    )}
-                  </button>
+                  />
                   <div className="flex-1 min-w-0 text-right">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <button
@@ -221,9 +220,14 @@ const ForumCommentsModal: React.FC<{
                             onOpenUserProfile(commentAuthorUser);
                           }
                         }}
-                        className="text-xs font-black text-slate-900 dark:text-white hover:text-rose-600 dark:hover:text-rose-400 hover:underline truncate cursor-pointer text-right"
+                        className="text-xs hover:underline truncate cursor-pointer text-right inline-flex items-center gap-1"
                       >
-                        {c.authorName}
+                        <span className={commentRankMeta.isPrivileged ? commentRankMeta.nameColorClass : 'font-black text-slate-900 dark:text-white'}>
+                          {c.authorName}
+                        </span>
+                        {(c.authorVerified || resolvedRole === 'owner') && (
+                          <VerifiedBadge verified={Boolean(c.authorVerified || resolvedRole === 'owner')} role={resolvedRole} size="xs" />
+                        )}
                       </button>
                       <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
                         {fullDt ? `${relDt} • ${fullDt}` : relDt}
@@ -594,6 +598,7 @@ const ForumViewersModal: React.FC<{
                 likesReceived: 0,
                 giftsReceivedCount: 0,
               };
+              const viewerRankMeta = getRankDisplayMeta(profileTarget.role, profileTarget.vipBadge);
 
               return (
                 <button
@@ -608,19 +613,10 @@ const ForumViewersModal: React.FC<{
                   className="w-full flex items-center justify-between gap-2.5 bg-white dark:bg-slate-900 hover:bg-rose-50/70 dark:hover:bg-rose-950/30 rounded-2xl p-2.5 border border-rose-100 dark:border-rose-900/40 shadow-2xs text-right cursor-pointer transition"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {viewer.avatar ? (
-                      <img
-                        src={viewer.avatar}
-                        alt={viewer.name}
-                        className="w-9 h-9 rounded-full object-cover border border-rose-200 dark:border-rose-800 shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <span className="w-9 h-9 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-black text-xs flex items-center justify-center shrink-0">
-                        {(viewer.name || 'ع').charAt(0)}
-                      </span>
-                    )}
-                    <span className="text-xs font-black text-slate-900 dark:text-white truncate">{viewer.name}</span>
+                    <AvatarWithFrame user={profileTarget} size="sm" />
+                    <span className={`text-xs truncate ${viewerRankMeta.isPrivileged ? viewerRankMeta.nameColorClass : 'font-black text-slate-900 dark:text-white'}`}>
+                      {viewer.name}
+                    </span>
                   </div>
                   <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
                     {formatRelativeArabicTime(viewer.viewedAt)}
@@ -708,6 +704,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onCloseRoom,
   onOpenRadio,
   isRadioPlaying = false,
+  roomUnreadCounts = {},
   pendingForumJump = null,
   onConsumeForumJump,
   pendingStoryJump = null,
@@ -804,103 +801,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
     return realtimeSocket.subscribeToConnectionState(setSocketState);
   }, []);
 
-  // Live Pulse Indicator & Numeric Counter for rooms receiving new messages (guides users to most active rooms)
-  const [pulsingRoomsMap, setPulsingRoomsMap] = useState<Record<string, { count: number; updatedAt: number }>>({});
-  const prevRoomLastMsgRef = useRef<Record<string, { timestamp?: number; content?: string }>>({});
-  const hasSeededRoomPulseRef = useRef<boolean>(false);
-
-  useEffect(() => {
-    const now = Date.now();
-    const newlyActiveIds: string[] = [];
-
-    for (const room of rooms) {
-      const lm = room.lastMessage;
-      const prev = prevRoomLastMsgRef.current[room.id];
-
-      if (!hasSeededRoomPulseRef.current) {
-        if (lm?.timestamp && now - lm.timestamp < 15000) {
-          newlyActiveIds.push(room.id);
-        }
-      } else if (lm?.timestamp || lm?.content) {
-        const isNewerTs = Boolean(lm.timestamp && (!prev?.timestamp || lm.timestamp > prev.timestamp));
-        const isSameTsChangedContent = Boolean(
-          lm.content &&
-            prev &&
-            lm.content !== prev.content &&
-            (!lm.timestamp || !prev.timestamp || lm.timestamp >= prev.timestamp)
-        );
-        if (isNewerTs || isSameTsChangedContent || (!prev && lm.content)) {
-          newlyActiveIds.push(room.id);
-        }
-      }
-
-      if (lm?.timestamp || lm?.content) {
-        prevRoomLastMsgRef.current[room.id] = {
-          timestamp: lm?.timestamp ?? prev?.timestamp,
-          content: lm?.content ?? prev?.content,
-        };
-      }
-    }
-
-    hasSeededRoomPulseRef.current = true;
-
-    if (newlyActiveIds.length > 0) {
-      setPulsingRoomsMap((prev) => {
-        const next = { ...prev };
-        for (const id of newlyActiveIds) {
-          const existing = next[id];
-          next[id] = {
-            count: existing ? existing.count + 1 : 1,
-            updatedAt: now,
-          };
-        }
-        return next;
-      });
-    }
-  }, [rooms]);
-
-  useEffect(() => {
-    const unsubLastMsgs = subscribeToAllRoomLastMessages((lastMessages) => {
-      const now = Date.now();
-      const newlyActiveIds: string[] = [];
-      for (const [roomId, lm] of Object.entries(lastMessages || {})) {
-        const prev = prevRoomLastMsgRef.current[roomId];
-        const isNewerTs = Boolean(lm?.timestamp && (!prev?.timestamp || lm.timestamp > prev.timestamp));
-        const isSameTsChangedContent = Boolean(
-          lm?.content &&
-            prev &&
-            lm.content !== prev.content &&
-            lm.timestamp === prev.timestamp
-        );
-        if ((isNewerTs || isSameTsChangedContent) && (!lm?.timestamp || now - lm.timestamp < 20000)) {
-          newlyActiveIds.push(roomId);
-          prevRoomLastMsgRef.current[roomId] = {
-            timestamp: lm?.timestamp ?? prev?.timestamp,
-            content: lm?.content ?? prev?.content,
-          };
-        }
-      }
-      if (newlyActiveIds.length > 0) {
-        setPulsingRoomsMap((prev) => {
-          const next = { ...prev };
-          for (const id of newlyActiveIds) {
-            const existing = next[id];
-            next[id] = {
-              count: existing ? existing.count + 1 : 1,
-              updatedAt: now,
-            };
-          }
-          return next;
-        });
-      }
-    });
-    return () => unsubLastMsgs();
-  }, []);
-
-  // Persist unread room message badge counts until the user enters the room
-  useEffect(() => {
-    return () => {};
-  }, []);
+  // Public room unread counts now come strictly from Firestore read cursors (`roomUnreadCounts`).
 
   // Real-time WebSocket + Firebase RTDB typing indicator across all public rooms
   const [typingByRoom, setTypingByRoom] = useState<AllRoomsTypingMap>({});
@@ -1196,11 +1097,11 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             </div>
             <div className="flex items-baseline gap-1.5 leading-tight mt-0.5 flex-wrap">
               <span className="text-xs sm:text-sm font-black text-amber-950 tabular-nums">
-                {Math.max(registeredUsersCount || 0, totalActiveUsersCount || 0).toLocaleString()}
+                {Math.max(0, registeredUsersCount || 0).toLocaleString()}
                 <span className="text-[9px] sm:text-[9.5px] font-bold text-rose-800 mr-0.5">عضو</span>
               </span>
               <span className="text-[9.5px] font-bold text-amber-900/90 tabular-nums">
-                • {Math.max(cumulativeVisitorsCount || 0, registeredUsersCount || 0).toLocaleString()} زائر
+                • {Math.max(0, cumulativeVisitorsCount || 0).toLocaleString()} زائر
               </span>
             </div>
           </div>
@@ -1264,6 +1165,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       {/* 1.5 Interactive 24h Stories Carousel */}
       <StoriesBar
         currentUser={currentUser}
+        onlineUsers={onlineUsers}
         onOpenUserProfile={onOpenUserProfile}
         unreadStoryNotifsCount={unreadStoryNotifsCount}
         onOpenNotifications={onOpenNotifications}
@@ -1313,8 +1215,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
               room.hostId === currentUser.id ||
               (room.moderators || []).includes(currentUser.id);
 
-            const roomPulseEntry = pulsingRoomsMap[room.id];
-            const newMsgCount = roomPulseEntry?.count || 0;
+            const newMsgCount = Math.max(0, Number(roomUnreadCounts[room.id]) || 0);
             const isRoomPulsing = newMsgCount > 0;
             const formattedNewMsgCount = newMsgCount > 99 ? '99+' : String(newMsgCount);
 
@@ -1334,14 +1235,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
               <div
                 key={room.id}
                 onClick={() => {
-                  if (isRoomPulsing) {
-                    setPulsingRoomsMap((prev) => {
-                      if (!(room.id in prev)) return prev;
-                      const next = { ...prev };
-                      delete next[room.id];
-                      return next;
-                    });
-                  }
                   onSelectRoom(room);
                 }}
                 className={`group relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${gradientTheme} border p-2.5 min-h-[78px] sm:min-h-[86px] text-white shadow-sm hover:shadow-lg hover:brightness-105 active:scale-[0.99] transition-all flex flex-col justify-between gap-1 ${

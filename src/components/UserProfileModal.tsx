@@ -346,7 +346,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           <div className="px-4 -mt-12 space-y-4 text-center">
             {/* Circular Avatar */}
             <div className="relative inline-block">
-              <div className="rounded-full p-1 bg-white dark:bg-slate-900 shadow-md">
+              <div
+                className={
+                  isPrivileged || hasPrivilegedRank(mergedUser.role)
+                    ? ''
+                    : 'rounded-full p-1 bg-white dark:bg-slate-900 shadow-md'
+                }
+              >
                 <AvatarWithFrame
                   user={{ ...mergedUser, isOnline: isAvailable, status: effectiveStatus }}
                   size="lg"

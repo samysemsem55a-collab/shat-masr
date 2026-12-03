@@ -15,7 +15,70 @@ export function hasPrivilegedRank(role?: string | UserRole): boolean {
   return PRIVILEGED_ROLES.includes(role as UserRole);
 }
 
+export type RankTierKey =
+  | 'owner'
+  | 'super_admin'
+  | 'admin'
+  | 'vip_diamond'
+  | 'vip_gold'
+  | 'vip_silver'
+  | 'vip_bronze'
+  | 'member';
+
+export interface RankFrameAsset {
+  src: string;
+  cxPct: number;
+  cyPct: number;
+  diameterPct: number;
+}
+
+export const RANK_FRAME_ASSETS: Record<Exclude<RankTierKey, 'member'>, RankFrameAsset> = {
+  vip_bronze: {
+    src: '/assets/frames/frame_vip_bronze.png',
+    cxPct: 50,
+    cyPct: 63.39,
+    diameterPct: 42.5,
+  },
+  vip_silver: {
+    src: '/assets/frames/frame_vip_silver.png',
+    cxPct: 49.91,
+    cyPct: 62.83,
+    diameterPct: 41.77,
+  },
+  vip_gold: {
+    src: '/assets/frames/frame_vip_gold.png',
+    cxPct: 49.91,
+    cyPct: 64.6,
+    diameterPct: 39.65,
+  },
+  vip_diamond: {
+    src: '/assets/frames/frame_vip_diamond.png',
+    cxPct: 49.91,
+    cyPct: 64.6,
+    diameterPct: 40,
+  },
+  admin: {
+    src: '/assets/frames/frame_admin.png',
+    cxPct: 49.91,
+    cyPct: 64.22,
+    diameterPct: 39.63,
+  },
+  super_admin: {
+    src: '/assets/frames/frame_super_admin.png',
+    cxPct: 49.91,
+    cyPct: 64.6,
+    diameterPct: 39.29,
+  },
+  owner: {
+    src: '/assets/frames/frame_owner.png',
+    cxPct: 50,
+    cyPct: 57.99,
+    diameterPct: 48.61,
+  },
+};
+
 export interface RankDisplayMeta {
+  tierKey: RankTierKey;
   isPrivileged: boolean;
   isLeadership: boolean;
   crownColor: string;
@@ -32,18 +95,21 @@ export interface RankDisplayMeta {
   frameGradient: string;
   frameAnimationClass: string;
   ringGlowClass: string;
+  joinBannerClass: string;
+  joinDotColor: string;
 }
 
 export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string): RankDisplayMeta {
   switch (role) {
     case 'owner':
       return {
+        tierKey: 'owner',
         isPrivileged: true,
         isLeadership: true,
         crownColor: '#f59e0b',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'المالك 👑',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'المالك الحصري 👑',
         shortIcon: '👑',
-        badgeClass: 'bg-gradient-to-r from-amber-500/90 via-yellow-400/90 to-rose-500/90 text-slate-950 border-amber-300/80 shadow-2xs',
+        badgeClass: 'bg-gradient-to-r from-amber-500/95 via-red-600/95 to-yellow-500/95 text-white border-amber-300/90 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-owner font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-owner font-black',
         namePillClass: 'bg-amber-100/70 border border-amber-300/70 px-1.5 py-0.5 rounded-md',
@@ -51,18 +117,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #f59e0b, #fde047, #ec4899, #a855f7, #f59e0b)',
+        frameGradient: 'conic-gradient(from 0deg, #b45309, #f59e0b, #dc2626, #fde047, #991b1b, #b45309)',
         frameAnimationClass: 'vip-frame-spin',
         ringGlowClass: 'vip-owner-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#2a0808]/95 via-[#7f1d1d]/95 to-[#92400e]/95 border-amber-400/90 text-amber-50 shadow-[0_8px_24px_rgba(220,38,38,0.42)]',
+        joinDotColor: '#fbbf24',
       };
     case 'super_admin':
       return {
+        tierKey: 'super_admin',
         isPrivileged: true,
         isLeadership: true,
-        crownColor: '#f43f5e',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'إدارة عليا ⚡',
+        crownColor: '#dc2626',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'مراقب سوبر ⚡',
         shortIcon: '⚡',
-        badgeClass: 'bg-gradient-to-r from-rose-600/90 to-amber-500/90 text-white border-rose-300/80 shadow-2xs',
+        badgeClass: 'bg-gradient-to-r from-red-700/95 via-rose-600/95 to-amber-500/95 text-white border-rose-300/80 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-super font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-super font-black',
         namePillClass: 'bg-rose-100/65 border border-rose-300/60 px-1.5 py-0.5 rounded-md',
@@ -70,18 +139,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #e11d48, #f59e0b, #fb7185, #e11d48)',
+        frameGradient: 'conic-gradient(from 0deg, #991b1b, #ef4444, #f97316, #fbbf24, #991b1b)',
         frameAnimationClass: 'vip-frame-spin',
-        ringGlowClass: 'vip-owner-glow',
+        ringGlowClass: 'vip-super-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#450a0a]/95 via-[#991b1b]/95 to-[#b45309]/95 border-rose-400/85 text-rose-50 shadow-[0_6px_20px_rgba(225,29,72,0.38)]',
+        joinDotColor: '#fb7185',
       };
     case 'admin':
       return {
+        tierKey: 'admin',
         isPrivileged: true,
         isLeadership: true,
-        crownColor: '#0284c7',
+        crownColor: '#1d4ed8',
         label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'مشرف عام 🛡️',
         shortIcon: '🛡️',
-        badgeClass: 'bg-gradient-to-r from-sky-600/90 to-indigo-500/90 text-white border-sky-300/80 shadow-2xs',
+        badgeClass: 'bg-gradient-to-r from-blue-800/95 via-indigo-600/95 to-amber-500/90 text-white border-sky-300/85 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-admin font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-admin font-black',
         namePillClass: 'bg-sky-100/70 border border-sky-300/60 px-1.5 py-0.5 rounded-md',
@@ -89,18 +161,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #0284c7, #38bdf8, #818cf8, #0284c7)',
+        frameGradient: 'conic-gradient(from 0deg, #1e3a8a, #2563eb, #f59e0b, #60a5fa, #1e3a8a)',
         frameAnimationClass: 'vip-frame-spin',
-        ringGlowClass: 'vip-diamond-glow',
+        ringGlowClass: 'vip-admin-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#0f172a]/95 via-[#1e3a8a]/95 to-[#1d4ed8]/95 border-sky-400/85 text-sky-50 shadow-[0_6px_20px_rgba(37,99,235,0.35)]',
+        joinDotColor: '#38bdf8',
       };
     case 'vip_diamond':
       return {
+        tierKey: 'vip_diamond',
         isPrivileged: true,
         isLeadership: false,
-        crownColor: '#06b6d4',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP ماسي 💎',
+        crownColor: '#0284c7',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'ماسي VIP 💎',
         shortIcon: '💎',
-        badgeClass: 'bg-gradient-to-r from-cyan-500/90 via-sky-500/90 to-indigo-500/90 text-white border-cyan-300/80 shadow-2xs',
+        badgeClass: 'bg-gradient-to-r from-cyan-500/95 via-sky-500/95 to-blue-600/95 text-white border-cyan-200/90 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-diamond font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-diamond font-black',
         namePillClass: 'bg-cyan-100/70 border border-cyan-300/60 px-1.5 py-0.5 rounded-md',
@@ -108,18 +183,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #06b6d4, #38bdf8, #a855f7, #e879f9, #06b6d4)',
+        frameGradient: 'conic-gradient(from 0deg, #0369a1, #38bdf8, #e0f2fe, #0ea5e9, #0369a1)',
         frameAnimationClass: 'vip-frame-spin',
         ringGlowClass: 'vip-diamond-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#082f49]/95 via-[#0369a1]/95 to-[#0284c7]/95 border-cyan-300/85 text-cyan-50 shadow-[0_6px_18px_rgba(14,165,233,0.32)]',
+        joinDotColor: '#67e8f9',
       };
     case 'vip_gold':
       return {
+        tierKey: 'vip_gold',
         isPrivileged: true,
         isLeadership: false,
         crownColor: '#eab308',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP ذهبي 👑',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'ذهبي VIP 👑',
         shortIcon: '🌟',
-        badgeClass: 'bg-gradient-to-r from-amber-400/90 to-yellow-500/90 text-slate-950 border-amber-300/80 shadow-2xs',
+        badgeClass: 'bg-gradient-to-r from-amber-500/95 via-yellow-400/95 to-emerald-600/90 text-slate-950 border-amber-300/90 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-gold font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-gold font-black',
         namePillClass: 'bg-amber-100/65 border border-amber-300/60 px-1.5 py-0.5 rounded-md',
@@ -127,18 +205,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #d97706, #facc15, #fef08a, #d97706)',
+        frameGradient: 'conic-gradient(from 0deg, #b45309, #facc15, #10b981, #fde047, #b45309)',
         frameAnimationClass: 'vip-frame-spin',
         ringGlowClass: 'vip-gold-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#451a03]/95 via-[#92400e]/95 to-[#065f46]/95 border-amber-300/85 text-amber-50 shadow-[0_5px_16px_rgba(245,158,11,0.32)]',
+        joinDotColor: '#facc15',
       };
     case 'vip_silver':
       return {
+        tierKey: 'vip_silver',
         isPrivileged: true,
         isLeadership: false,
-        crownColor: '#94a3b8',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP فضي 🥈',
-        shortIcon: '🥈',
-        badgeClass: 'bg-gradient-to-r from-slate-400 to-slate-500 text-white border-slate-300 shadow-2xs',
+        crownColor: '#cbd5e1',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'فضي VIP 💎',
+        shortIcon: '🤍',
+        badgeClass: 'bg-gradient-to-r from-slate-400 via-slate-200 to-slate-500 text-slate-900 border-white/90 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-silver font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-silver font-black',
         namePillClass: 'bg-slate-200/70 border border-slate-300/80 px-1.5 py-0.5 rounded-md',
@@ -146,18 +227,21 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #94a3b8, #e2e8f0, #64748b, #94a3b8)',
+        frameGradient: 'conic-gradient(from 0deg, #64748b, #f8fafc, #94a3b8, #e2e8f0, #64748b)',
         frameAnimationClass: 'vip-frame-spin-slow',
-        ringGlowClass: '',
+        ringGlowClass: 'vip-silver-glow',
+        joinBannerClass: 'bg-gradient-to-r from-slate-800/95 via-slate-600/95 to-slate-700/95 border-slate-300/85 text-slate-50 shadow-[0_5px_14px_rgba(148,163,184,0.3)]',
+        joinDotColor: '#e2e8f0',
       };
     case 'vip_bronze':
       return {
+        tierKey: 'vip_bronze',
         isPrivileged: true,
         isLeadership: false,
-        crownColor: '#ea580c',
-        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'VIP برونزي 🥉',
-        shortIcon: '🥉',
-        badgeClass: 'bg-gradient-to-r from-orange-600/90 to-amber-700/90 text-white border-orange-300/80 shadow-2xs',
+        crownColor: '#c2410c',
+        label: vipBadge && !vipBadge.includes('زائر') ? vipBadge : 'برونزي VIP 🥉',
+        shortIcon: '🔥',
+        badgeClass: 'bg-gradient-to-r from-orange-700/95 via-amber-700/95 to-orange-500/95 text-white border-orange-300/80 shadow-2xs',
         nameColorClass: 'featured-name-shimmer featured-shimmer-bronze font-black',
         nameColorDarkClass: 'featured-name-shimmer featured-shimmer-bronze font-black',
         namePillClass: 'bg-orange-100/65 border border-orange-300/60 px-1.5 py-0.5 rounded-md',
@@ -165,20 +249,23 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         msgBgClass: '',
         msgBgDarkClass: '',
         msgBorderClass: '',
-        frameGradient: 'conic-gradient(from 0deg, #c2410c, #fb923c, #ea580c, #c2410c)',
+        frameGradient: 'conic-gradient(from 0deg, #7c2d12, #ea580c, #fb923c, #9a3412, #7c2d12)',
         frameAnimationClass: 'vip-frame-spin-slow',
-        ringGlowClass: '',
+        ringGlowClass: 'vip-bronze-glow',
+        joinBannerClass: 'bg-gradient-to-r from-[#431407]/95 via-[#9a3412]/95 to-[#c2410c]/95 border-orange-300/80 text-orange-50 shadow-[0_5px_14px_rgba(234,88,12,0.3)]',
+        joinDotColor: '#fb923c',
       };
     default:
-      // Strictly NO VIP badges, NO background pill, NO shimmer, NO crown, NO fire for regular members or guests
+      // Strictly NO VIP badges, NO background pill, NO shimmer, NO crown, NO fire, NO join banner for regular members or guests
       return {
+        tierKey: 'member',
         isPrivileged: false,
         isLeadership: false,
         crownColor: '',
         label: role === 'guest' ? 'زائر' : 'عضو',
         shortIcon: '',
         badgeClass: '',
-        nameColorClass: 'text-slate-900 font-bold',
+        nameColorClass: 'text-slate-900 dark:text-slate-100 font-bold',
         nameColorDarkClass: 'text-slate-100 font-bold',
         namePillClass: '',
         namePillDarkClass: '',
@@ -188,6 +275,8 @@ export function getRankDisplayMeta(role?: UserRole | string, vipBadge?: string):
         frameGradient: '',
         frameAnimationClass: '',
         ringGlowClass: '',
+        joinBannerClass: '',
+        joinDotColor: '',
       };
   }
 }

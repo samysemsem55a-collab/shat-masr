@@ -286,6 +286,8 @@ export interface ForumComment {
   authorId: string;
   authorName: string;
   authorAvatar: string;
+  authorRole?: UserRole;
+  authorVipBadge?: string;
   authorVerified?: boolean;
   text: string;
   createdAt: number;
@@ -333,6 +335,7 @@ export interface StoryItem {
   userName: string;
   userAvatar: string;
   userRole?: UserRole;
+  userVipBadge?: string;
   userVerified?: boolean;
   mediaType: 'image' | 'text';
   imageUrl?: string;
@@ -354,6 +357,8 @@ export interface StoryComment {
   authorId: string;
   authorName: string;
   authorAvatar: string;
+  authorRole?: UserRole;
+  authorVipBadge?: string;
   authorVerified?: boolean;
   text: string;
   createdAt: number;

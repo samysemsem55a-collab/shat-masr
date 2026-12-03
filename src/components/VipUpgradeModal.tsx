@@ -17,6 +17,8 @@ import { sounds } from '../utils/soundEffects';
 import { submitPaymentRequest } from '../services/firebase';
 import { maskPhone } from '../utils/maskData';
 import { formatArabicDate, getVipDurationInfo } from '../utils/dateFormat';
+import { AvatarWithFrame } from './AvatarWithFrame';
+import { getRankDisplayMeta } from '../utils/userRanks';
 
 interface VipUpgradeModalProps {
   isOpen: boolean;
@@ -132,11 +134,14 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
         <div className="p-4 overflow-y-auto space-y-4 flex-1 bg-[#F8FAFC]">
           {/* User's current rank & active VIP duration */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3 text-xs shadow-2xs space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-600 font-bold">رتبتك الحالية:</span>
-              <span className="font-black text-purple-700 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 border border-purple-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AvatarWithFrame user={currentUser} size="sm" />
+                <span className="text-slate-600 font-bold">رتبتك الحالية:</span>
+              </div>
+              <span className="font-black text-purple-700 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 border border-purple-200 shrink-0">
                 <Crown className="w-3.5 h-3.5 text-purple-600" />
-                <span>{currentUser.vipBadge || 'عضو نشط'}</span>
+                <span>{currentUser.vipBadge || getRankDisplayMeta(currentUser.role, currentUser.vipBadge).label || 'عضو عادي'}</span>
               </span>
             </div>
             {vipInfo.isVipTier && !vipInfo.isPermanent && (
@@ -162,10 +167,49 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
                 </div>
               </div>
 
+              {/* Live Selected Rank Preview with current user's avatar */}
+              {(() => {
+                const selectedMeta = getRankDisplayMeta(selectedTier.id, selectedTier.badge);
+                const selectedPreviewUser: User = {
+                  ...currentUser,
+                  role: selectedTier.id as User['role'],
+                  vipBadge: selectedTier.badge,
+                };
+                return (
+                  <div className="p-3.5 rounded-2xl bg-gradient-to-l from-purple-50 via-white to-amber-50 border border-purple-200 shadow-2xs flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="shrink-0">
+                        <AvatarWithFrame user={selectedPreviewUser} size="lg" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[10.5px] font-bold text-purple-700 block">معاينة الرتبة المختارة:</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`text-sm font-black py-[1px] truncate ${selectedMeta.nameColorClass}`}>
+                            {currentUser.name || 'عضو شات مصر'}
+                          </span>
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-black border ${selectedMeta.badgeClass}`}>
+                            {selectedTier.badge}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs font-black text-emerald-700 shrink-0 tabular-nums">
+                      {selectedTier.priceEgp} ج.م
+                    </span>
+                  </div>
+                );
+              })()}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {VIP_TIERS.map((tier) => {
                   const isSelected = selectedTier.id === tier.id;
                   const isDiamond = tier.id === 'vip_diamond';
+                  const tierRankMeta = getRankDisplayMeta(tier.id, tier.badge);
+                  const previewUser: User = {
+                    ...currentUser,
+                    role: tier.id as User['role'],
+                    vipBadge: tier.badge,
+                  };
                   return (
                     <div
                       key={tier.id}
@@ -176,22 +220,31 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
                           : 'border-slate-200 hover:border-emerald-400 shadow-2xs'
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-2 gap-2">
-                        <span className="text-[11px] px-2.5 py-0.5 rounded-full font-black bg-purple-50 border border-purple-200 text-purple-700">
+                      <div className="flex items-center justify-between mb-2.5 gap-2">
+                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-black border ${tierRankMeta.badgeClass}`}>
                           {tier.badge}
                         </span>
-                        <span className="text-xs font-black text-emerald-700">
+                        <span className="text-xs font-black text-emerald-700 tabular-nums">
                           {tier.priceEgp} ج.م <span className="text-[10px] text-slate-400 font-bold">({tier.priceUsd}$)</span>
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-sm font-black text-[#1E293B]">{tier.name}</h4>
-                        <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
-                          مدة العضوية: {tier.durationDays || 30} يوماً
-                        </span>
+                      {/* Right side (RTL): Live preview of current user's actual avatar inside this exact rank frame */}
+                      <div className="flex items-center gap-3 mb-3">
+                        <div className="shrink-0 flex flex-col items-center justify-center">
+                          <AvatarWithFrame user={previewUser} size="lg" />
+                        </div>
+
+                        <div className="min-w-0 flex-1 text-right">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <h4 className={`text-sm font-black ${tierRankMeta.nameColorClass}`}>{tier.name}</h4>
+                            <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                              {tier.durationDays || 30} يوماً
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">{tier.tagline}</p>
+                        </div>
                       </div>
-                      <p className="text-[11px] text-slate-500 mb-3 mt-0.5">{tier.tagline}</p>
 
                       <ul className="space-y-1.5 mb-4">
                         {tier.perks.map((perk, pIdx) => (
@@ -237,15 +290,27 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
               </button>
 
               {/* Selected Tier Summary */}
-              <div className="p-3.5 rounded-2xl bg-white border border-purple-200 flex items-center justify-between shadow-2xs">
-                <div>
-                  <span className="text-[10.5px] text-purple-600 font-bold block">الباقة المختارة:</span>
-                  <span className="text-sm font-black text-[#1E293B]">{selectedTier.name} ({selectedTier.badge})</span>
-                  <span className="text-[10.5px] text-indigo-700 font-bold block mt-0.5">
-                    المدة: {selectedTier.durationDays || 30} يوماً من التفعيل
-                  </span>
+              <div className="p-3.5 rounded-2xl bg-white border border-purple-200 flex items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="shrink-0">
+                    <AvatarWithFrame
+                      user={{
+                        ...currentUser,
+                        role: selectedTier.id as User['role'],
+                        vipBadge: selectedTier.badge,
+                      }}
+                      size="md"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10.5px] text-purple-600 font-bold block">الباقة المختارة:</span>
+                    <span className="text-sm font-black text-[#1E293B] truncate block">{selectedTier.name} ({selectedTier.badge})</span>
+                    <span className="text-[10.5px] text-indigo-700 font-bold block mt-0.5">
+                      المدة: {selectedTier.durationDays || 30} يوماً من التفعيل
+                    </span>
+                  </div>
                 </div>
-                <div className="text-left">
+                <div className="text-left shrink-0">
                   <span className="text-base font-black text-emerald-700">{selectedTier.priceEgp} ج.م</span>
                   <span className="text-[10px] text-slate-400 block">({selectedTier.priceUsd}$)</span>
                 </div>

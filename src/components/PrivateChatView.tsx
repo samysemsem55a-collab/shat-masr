@@ -53,7 +53,8 @@ import {
   subscribeToPrivateTyping,
   submitUserReport,
   recordGiftRecipientStats,
-  getLocalActiveCall
+  getLocalActiveCall,
+  subscribeToUserProfile
 } from '../services/firebase';
 import { FriendsList } from './FriendsList';
 import { LuxuryGiftModal } from './LuxuryGiftModal';
@@ -107,6 +108,7 @@ interface ChatContact {
   countryFlag: string;
   avatar: string;
   role: string;
+  vipBadge?: string;
   status: 'online' | 'offline';
   lastMessage: string;
   lastMessageTime: string;
@@ -143,11 +145,23 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const [recentChats, setRecentChats] = useState<any[]>([]);
   const [friendsList, setFriendsList] = useState<Friend[]>([]);
   const [activeContact, setActiveContact] = useState<ChatContact | null>(null);
+  const [peerProfileOverride, setPeerProfileOverride] = useState<Partial<User> | null>(null);
   const activeContactIdRef = useRef<string | null>(null);
   activeContactIdRef.current = activeContact?.id || null;
   const onMarkSenderReadRef = useRef(onMarkSenderRead);
   onMarkSenderReadRef.current = onMarkSenderRead;
   const lastMarkedBatchRef = useRef<string>('');
+
+  useEffect(() => {
+    setPeerProfileOverride(null);
+    if (!activeContact?.id) return;
+    const unsubPeer = subscribeToUserProfile(activeContact.id, (profile) => {
+      if (profile && profile.id === activeContact.id) {
+        setPeerProfileOverride(profile);
+      }
+    });
+    return () => unsubPeer();
+  }, [activeContact?.id]);
 
   useEffect(() => {
     onChatActiveChange?.(Boolean(activeContact));
@@ -343,14 +357,22 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         name: targetUser.name,
         countryFlag: targetUser.countryFlag || '🌍',
         avatar: targetUser.avatar || '',
-        role: targetUser.vipBadge || targetUser.role || 'عضو',
+        role: targetUser.role || 'member',
+        vipBadge: targetUser.vipBadge || '',
         status: isOnline ? 'online' : 'offline',
         lastMessage: 'محادثة خاصة جديدة...',
         lastMessageTime: 'الآن',
         unreadCount: 0
       };
       setActiveContact((prev) => {
-        if (prev && prev.id === targetContact.id && prev.name === targetContact.name && prev.avatar === targetContact.avatar) {
+        if (
+          prev &&
+          prev.id === targetContact.id &&
+          prev.name === targetContact.name &&
+          prev.avatar === targetContact.avatar &&
+          prev.role === targetContact.role &&
+          prev.vipBadge === targetContact.vipBadge
+        ) {
           return prev;
         }
         return targetContact;
@@ -1306,13 +1328,17 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     type="button"
                     onClick={() => {
                       onMarkSenderRead?.(sender.senderId);
-                      const peerOnline = globalOnlineUsers.some(u => u.id === sender.senderId);
+                      const matchedPeer =
+                        globalOnlineUsers.find(u => u.id === sender.senderId) ||
+                        allRegisteredUsers.find(u => u.id === sender.senderId);
+                      const peerOnline = Boolean(matchedPeer && isUserTrulyOnline(matchedPeer));
                       setActiveContact({
                         id: sender.senderId,
-                        name: sender.senderName,
-                        countryFlag: '🇪🇬',
-                        avatar: sender.senderAvatar,
-                        role: 'عضو',
+                        name: matchedPeer?.name || sender.senderName,
+                        countryFlag: matchedPeer?.countryFlag || '🇪🇬',
+                        avatar: matchedPeer?.avatar || sender.senderAvatar,
+                        role: matchedPeer?.role || 'member',
+                        vipBadge: matchedPeer?.vipBadge || '',
                         status: peerOnline ? 'online' : 'offline',
                         lastMessage: sender.lastMessage,
                         lastMessageTime: formatCompactArabicDateTime(sender.lastTimestamp, 'الآن'),
@@ -1429,10 +1455,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         }
                         setActiveContact({
                           id: chat.peerId,
-                          name: chat.peerName || 'عضو شات مصر',
-                          countryFlag: chat.peerCountryFlag || '🌍',
-                          avatar: chat.peerAvatar || '',
-                          role: chat.peerRole || 'عضو',
+                          name: livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر',
+                          countryFlag: livePeer?.countryFlag || regPeer?.countryFlag || chat.peerCountryFlag || '🌍',
+                          avatar: livePeer?.avatar || regPeer?.avatar || chat.peerAvatar || '',
+                          role: livePeer?.role || regPeer?.role || chat.peerRole || 'member',
+                          vipBadge: livePeer?.vipBadge || regPeer?.vipBadge || chat.peerVipBadge || '',
                           status: peerOnline ? 'online' : 'offline',
                           lastMessage: chat.lastMessage || '',
                           lastMessageTime: chat.lastTimestamp ? formatCompactArabicDateTime(chat.lastTimestamp, 'مؤخراً') : 'مؤخراً',
@@ -1611,8 +1638,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             const liveOnlinePeer = globalOnlineUsers.find(u => u.id === activeContact.id);
             const registeredPeer = allRegisteredUsers.find(u => u.id === activeContact.id);
             const isPeerTrulyOnline = Boolean(liveOnlinePeer && isUserTrulyOnline(liveOnlinePeer));
-            const effectiveLastSeen = liveOnlinePeer?.lastSeen ?? registeredPeer?.lastSeen;
-            const resolvedPeerUser: User = liveOnlinePeer
+            const effectiveLastSeen =
+              liveOnlinePeer?.lastSeen ??
+              registeredPeer?.lastSeen ??
+              peerProfileOverride?.lastSeen;
+            const basePeer: User = liveOnlinePeer
               ? { ...liveOnlinePeer, isOnline: isPeerTrulyOnline, lastSeen: effectiveLastSeen }
               : registeredPeer
               ? { ...registeredPeer, isOnline: false, status: 'offline', lastSeen: effectiveLastSeen }
@@ -1624,11 +1654,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   bio: 'عضو في شات مصر',
                   country: 'مصر',
                   countryFlag: activeContact.countryFlag || '🇪🇬',
-                  role: 'member',
+                  role: (activeContact.role as User['role']) || 'member',
                   coins: 0,
                   earningsEgp: 0,
                   earningsUsd: 0,
-                  vipBadge: '',
+                  vipBadge: activeContact.vipBadge || '',
                   frameStyle: 'border-slate-300',
                   profileWallpaper: '',
                   fontPreference: 'cairo',
@@ -1641,9 +1671,19 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   likesReceived: 0,
                   giftsReceivedCount: 0,
                 };
+            const resolvedPeerUser: User = peerProfileOverride
+              ? {
+                  ...basePeer,
+                  ...peerProfileOverride,
+                  isOnline: isPeerTrulyOnline,
+                  status: isPeerTrulyOnline ? basePeer.status : 'offline',
+                  lastSeen: effectiveLastSeen ?? peerProfileOverride.lastSeen,
+                }
+              : basePeer;
+            const peerRankMeta = getRankDisplayMeta(resolvedPeerUser.role, resolvedPeerUser.vipBadge);
 
             return (
-              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] sm:py-1.5 bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
                 {/* Zone 1: Back + Peer Avatar & Status */}
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
@@ -1666,15 +1706,17 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   >
                     <AvatarWithFrame
                       user={resolvedPeerUser}
-                      size="sm"
+                      size="md"
                       showOnlineDot={isPeerTrulyOnline}
                     />
 
                     <div className="min-w-0 flex-1 text-right">
-                      <h3 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1 min-w-0 group-hover:text-[#1E96E8] transition-colors">
-                        <span className="truncate">{activeContact.name}</span>
-                        <VerifiedBadge verified={resolvedPeerUser.verified} size="xs" />
-                        <span className="shrink-0">{activeContact.countryFlag}</span>
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex items-center gap-1 min-w-0 transition-colors">
+                        <span className={`truncate py-0.5 ${peerRankMeta.isPrivileged ? peerRankMeta.nameColorClass : 'group-hover:text-[#1E96E8]'}`}>
+                          {resolvedPeerUser.name || activeContact.name}
+                        </span>
+                        <VerifiedBadge verified={resolvedPeerUser.verified} role={resolvedPeerUser.role} size="xs" />
+                        <span className="shrink-0">{resolvedPeerUser.countryFlag || activeContact.countryFlag}</span>
                       </h3>
                       {isPeerTyping ? (
                         <span className="text-[10px] sm:text-[11px] text-[#1E96E8] font-bold flex items-center gap-1.5 truncate">

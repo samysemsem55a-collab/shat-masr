@@ -1,6 +1,6 @@
 import React from 'react';
 import { User } from '../types/chat';
-import { getRankDisplayMeta, hasPrivilegedRank } from '../utils/userRanks';
+import { getRankDisplayMeta, hasPrivilegedRank, RANK_FRAME_ASSETS } from '../utils/userRanks';
 import { isUserTrulyOnline } from '../utils/presenceStatus';
 
 interface AvatarWithFrameProps {
@@ -15,15 +15,26 @@ interface AvatarWithFrameProps {
   title?: string;
 }
 
-const SIZE_CLASSES: Record<
+const PLAIN_SIZE_CLASSES: Record<
   NonNullable<AvatarWithFrameProps['size']>,
-  { outer: string; padding: string; text: string; dot: string; crownBox: string; crownPos: string }
+  { box: string; text: string; dot: string }
 > = {
-  xs: { outer: 'w-7 h-7', padding: 'p-[2px]', text: 'text-[10px]', dot: 'w-2 h-2 border', crownBox: 'w-3.5 h-2.5', crownPos: '-top-2' },
-  sm: { outer: 'w-9 h-9', padding: 'p-[2px]', text: 'text-xs', dot: 'w-2.5 h-2.5 border-[1.5px]', crownBox: 'w-4 h-3', crownPos: '-top-2.5' },
-  md: { outer: 'w-11 h-11', padding: 'p-[2.5px]', text: 'text-sm', dot: 'w-3 h-3 border-2', crownBox: 'w-[18px] h-3.5', crownPos: '-top-2.5' },
-  lg: { outer: 'w-16 h-16', padding: 'p-[3px]', text: 'text-lg', dot: 'w-3.5 h-3.5 border-2', crownBox: 'w-6 h-4', crownPos: '-top-3' },
-  xl: { outer: 'w-24 h-24', padding: 'p-[3.5px]', text: 'text-2xl', dot: 'w-4 h-4 border-2', crownBox: 'w-7 h-5', crownPos: '-top-3.5' },
+  xs: { box: 'w-7 h-7', text: 'text-[10px]', dot: 'w-2 h-2 border' },
+  sm: { box: 'w-9 h-9', text: 'text-xs', dot: 'w-2.5 h-2.5 border-[1.5px]' },
+  md: { box: 'w-11 h-11', text: 'text-sm', dot: 'w-3 h-3 border-2' },
+  lg: { box: 'w-14 h-14', text: 'text-lg', dot: 'w-3.5 h-3.5 border-2' },
+  xl: { box: 'w-20 h-20', text: 'text-2xl', dot: 'w-4 h-4 border-2' },
+};
+
+const FRAMED_SIZE_CLASSES: Record<
+  NonNullable<AvatarWithFrameProps['size']>,
+  { box: string; scaleClass: string; text: string; dot: string }
+> = {
+  xs: { box: 'w-9 h-9', scaleClass: 'scale-[1.12]', text: 'text-[9px]', dot: 'w-2 h-2 border' },
+  sm: { box: 'w-12 h-12', scaleClass: 'scale-[1.12] -translate-y-[1px]', text: 'text-[10px]', dot: 'w-2.5 h-2.5 border-[1.5px]' },
+  md: { box: 'w-14 h-14', scaleClass: 'scale-[1.12] -translate-y-[1px]', text: 'text-xs', dot: 'w-3 h-3 border-2' },
+  lg: { box: 'w-20 h-20', scaleClass: 'scale-[1.06]', text: 'text-base', dot: 'w-3.5 h-3.5 border-2' },
+  xl: { box: 'w-28 h-28', scaleClass: 'scale-[1.04]', text: 'text-xl', dot: 'w-4 h-4 border-2' },
 };
 
 export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
@@ -42,10 +53,16 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
   const effectiveRole = role ?? user?.role;
   const isPrivileged = hasPrivilegedRank(effectiveRole);
   const rankMeta = getRankDisplayMeta(effectiveRole, user?.vipBadge);
-  const dims = SIZE_CLASSES[size];
+  const frameAsset =
+    isPrivileged && rankMeta.tierKey !== 'member'
+      ? RANK_FRAME_ASSETS[rankMeta.tierKey]
+      : null;
 
-  const renderInnerImage = () => (
-    <div className={`w-full h-full rounded-full overflow-hidden bg-slate-100 flex items-center justify-center font-black text-slate-700 ${dims.text}`}>
+  const plainDims = PLAIN_SIZE_CLASSES[size];
+  const framedDims = FRAMED_SIZE_CLASSES[size];
+
+  const renderInnerImage = (textClass: string) => (
+    <div className={`w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 flex items-center justify-center font-black text-slate-700 dark:text-slate-200 ${textClass}`}>
       {effectiveAvatar ? (
         <img
           src={effectiveAvatar}
@@ -59,60 +76,67 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
     </div>
   );
 
+  if (frameAsset) {
+    return (
+      <div
+        onClick={onClick}
+        title={title}
+        className={`relative inline-flex items-center justify-center shrink-0 select-none ${framedDims.box} ${onClick ? 'cursor-pointer' : ''} ${className}`}
+      >
+        <div className={`relative w-full h-full ${framedDims.scaleClass}`}>
+          {/* Circular user avatar mathematically centered inside the transparent inner ring */}
+          <div
+            style={{
+              width: `${frameAsset.diameterPct + 1.5}%`,
+              height: `${frameAsset.diameterPct + 1.5}%`,
+              left: `${frameAsset.cxPct}%`,
+              top: `${frameAsset.cyPct}%`,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className="absolute rounded-full overflow-hidden z-[1]"
+          >
+            {renderInnerImage(framedDims.text)}
+          </div>
+
+          {/* Exact pixel-extracted transparent rank frame overlay */}
+          <img
+            src={frameAsset.src}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none z-[2]"
+          />
+        </div>
+
+        {showOnlineDot && isUserTrulyOnline(user) && (
+          <span
+            className={`absolute bottom-0.5 right-0.5 rounded-full border-white dark:border-slate-900 shadow-xs z-[3] ${framedDims.dot} ${
+              user?.status === 'busy'
+                ? 'bg-amber-500'
+                : user?.status === 'dnd'
+                ? 'bg-rose-500'
+                : 'bg-emerald-500'
+            }`}
+          />
+        )}
+      </div>
+    );
+  }
+
+  /* Completely plain avatar for regular visitors / عضو عادي (zero frame, crown, glow, shine, or fire) */
   return (
     <div
       onClick={onClick}
       title={title}
-      className={`relative inline-flex items-center justify-center shrink-0 ${dims.outer} ${onClick ? 'cursor-pointer' : ''} ${className}`}
+      className={`relative inline-flex items-center justify-center shrink-0 ${plainDims.box} ${onClick ? 'cursor-pointer' : ''} ${className}`}
     >
-      {isPrivileged ? (
-        <>
-          {/* Lightweight glowing fire aura strictly for Owner / Super Admin / Admin */}
-          {rankMeta.isLeadership && (
-            <span
-              aria-hidden="true"
-              className="absolute -inset-[3px] rounded-full vip-leadership-fire-ring"
-            />
-          )}
-          {/* Rotating GPU-accelerated conic gradient ring strictly for VIP/Admin/Owner */}
-          <span
-            aria-hidden="true"
-            style={{ background: rankMeta.frameGradient }}
-            className={`absolute inset-0 rounded-full ${rankMeta.frameAnimationClass} ${rankMeta.ringGlowClass}`}
-          />
-          <div className={`relative w-full h-full rounded-full ${dims.padding}`}>
-            <div className="w-full h-full rounded-full bg-white p-[1px]">
-              {renderInnerImage()}
-            </div>
-          </div>
-          {rankMeta.crownColor && (
-            <span
-              className={`absolute ${dims.crownPos} left-1/2 -translate-x-1/2 z-10 select-none pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]`}
-              aria-hidden="true"
-            >
-              <svg viewBox="0 0 24 18" className={dims.crownBox} fill="none">
-                <path
-                  d="M2 14L4 5L9 9.5L12 3L15 9.5L20 5L22 14H2Z"
-                  fill={rankMeta.crownColor}
-                  stroke="#ffffff"
-                  strokeWidth="1.4"
-                  strokeLinejoin="round"
-                />
-                <rect x="3" y="14.5" width="18" height="2.4" rx="1.2" fill={rankMeta.crownColor} stroke="#ffffff" strokeWidth="0.9" />
-              </svg>
-            </span>
-          )}
-        </>
-      ) : (
-        /* Clean plain circular avatar for regular members and guests */
-        <div className="w-full h-full rounded-full border border-slate-200/90 bg-white overflow-hidden shadow-2xs">
-          {renderInnerImage()}
-        </div>
-      )}
+      <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+        {renderInnerImage(plainDims.text)}
+      </div>
 
       {showOnlineDot && isUserTrulyOnline(user) && (
         <span
-          className={`absolute bottom-0 right-0 rounded-full border-white shadow-xs z-10 ${dims.dot} ${
+          className={`absolute bottom-0 right-0 rounded-full border-white dark:border-slate-900 shadow-xs z-10 ${plainDims.dot} ${
             user?.status === 'busy'
               ? 'bg-amber-500'
               : user?.status === 'dnd'
