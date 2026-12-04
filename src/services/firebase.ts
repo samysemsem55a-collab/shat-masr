@@ -118,9 +118,21 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export let isFirestoreQuotaExceeded = false;
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errorMsg = error instanceof Error ? error.message : String(error);
   const code = (error as { code?: string })?.code || '';
+  if (
+    code === 'resource-exhausted' ||
+    errorMsg.includes('resource-exhausted') ||
+    errorMsg.includes('Quota limit exceeded') ||
+    errorMsg.includes('quota metric')
+  ) {
+    isFirestoreQuotaExceeded = true;
+    db = null as any;
+    return;
+  }
   const errInfo: FirestoreErrorInfo = {
     error: errorMsg,
     authInfo: {
@@ -160,19 +172,8 @@ function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?:
 
 try {
   app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  const dbId = firebaseConfig.firestoreDatabaseId;
-  try {
-    db = initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        ignoreUndefinedProperties: true
-      },
-      dbId || undefined
-    );
-  } catch {
-    db = dbId ? getFirestore(app, dbId) : getFirestore(app);
-  }
+  // Disable Firestore entirely to avoid free-tier quota exhaustion errors (resource-exhausted)
+  db = null;
   
   try {
     rtdb = getDatabase(app, firebaseConfig.databaseURL);
@@ -6299,6 +6300,32 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
   onUpdate(readLocal());
 
+  fetch('/api/stories')
+    .then(r => r.json())
+    .then(res => {
+      if (res.ok && Array.isArray(res.stories)) {
+        const valid = filterValid(res.stories);
+        try {
+          localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid));
+        } catch {}
+        onUpdate(valid);
+      }
+    })
+    .catch(() => {});
+
+  const unsubSocket = realtimeSocket.subscribeToStoriesUpdates((story) => {
+    if (story?.id) {
+      const current = readLocal();
+      const filtered = current.filter(s => s.id !== story.id);
+      filtered.unshift(story);
+      const valid = filterValid(filtered);
+      try {
+        localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid));
+      } catch {}
+      onUpdate(valid);
+    }
+  });
+
   let unsubFs: (() => void) | null = null;
 
   if (db) {
@@ -6353,6 +6380,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
   return () => {
     if (unsubFs) unsubFs();
+    unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleLocalSync);
@@ -6395,11 +6423,19 @@ export async function createStory(
   } catch {}
   liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
 
+  try {
+    await fetch('/api/stories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ story })
+    });
+  } catch {}
+
   if (db) {
     try {
       await setDoc(doc(db, 'stories', id), story);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `stories/${id}`);
+      console.warn('Firestore story write notice:', err);
     }
   }
   return story;
@@ -7411,6 +7447,26 @@ export function subscribeToForumPosts(
 
   onUpdate(readLocal());
 
+  fetch('/api/forum/posts')
+    .then(r => r.json())
+    .then(res => {
+      if (res.ok && Array.isArray(res.posts) && res.posts.length > 0) {
+        writeLocal(res.posts);
+        onUpdate(readLocal());
+      }
+    })
+    .catch(() => {});
+
+  const unsubSocket = realtimeSocket.subscribeToForumUpdates((post) => {
+    if (post?.id) {
+      const current = readLocal();
+      const filtered = current.filter(p => p.id !== post.id);
+      filtered.unshift(post);
+      writeLocal(filtered);
+      onUpdate(readLocal());
+    }
+  });
+
   let unsubFirestore: (() => void) | null = null;
   if (db) {
     try {
@@ -7504,6 +7560,7 @@ export function subscribeToForumPosts(
 
   return () => {
     if (unsubFirestore) unsubFirestore();
+    unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleLocalSync);
@@ -7627,11 +7684,19 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
     });
   }
 
+  try {
+    await fetch('/api/forum/posts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ post })
+    });
+  } catch {}
+
   if (db) {
     try {
       await setDoc(doc(db, 'forum_posts', id), { ...post, createdAt: serverTimestamp(), createdAtMs: now });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `forum_posts/${id}`);
+      console.warn('Firestore forum write notice:', err);
     }
   }
   return post;

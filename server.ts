@@ -25,7 +25,8 @@ function computeServerBuildVersion(): string {
 }
 const SERVER_BUILD_VERSION = computeServerBuildVersion();
 
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ limit: '15mb', extended: true }));
 app.use(express.text({ type: 'text/plain' }));
 
 // In-Memory Authoritative Real-Time Data Store
@@ -1800,6 +1801,362 @@ app.get('/api/presence', (_req: Request, res: Response) => {
 app.get('/api/stats/visitors', (_req: Request, res: Response) => {
   res.json({ count: cumulativeVisitorsCount });
 });
+
+// ==========================================
+// DURABLE REST API BACKING FOR 5 CORE FEATURES
+// ==========================================
+const FORUM_POSTS_FILE = path.resolve(__dirname, '.forum-posts.json');
+const STORIES_FILE = path.resolve(__dirname, '.stories.json');
+const FRIEND_REQS_FILE = path.resolve(__dirname, '.friend-requests.json');
+const FRIENDS_MAP_FILE = path.resolve(__dirname, '.friends-map.json');
+const NOTIFS_FILE = path.resolve(__dirname, '.user-notifications.json');
+const DIRECT_CHATS_FILE = path.resolve(__dirname, '.direct-chats-store.json');
+
+let forumPostsStoreMap: Map<string, any> = new Map();
+let forumCommentsMap: Map<string, any[]> = new Map();
+let storiesStoreMap: Map<string, any> = new Map();
+let storyCommentsMap: Map<string, any[]> = new Map();
+let friendRequestsStoreMap: Map<string, any> = new Map();
+let friendsMapStore: Map<string, any[]> = new Map();
+let notificationsStoreMap: Map<string, any[]> = new Map();
+
+try {
+  if (fs.existsSync(FORUM_POSTS_FILE)) {
+    const raw = fs.readFileSync(FORUM_POSTS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach(p => { if (p?.id) forumPostsStoreMap.set(p.id, p); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(STORIES_FILE)) {
+    const raw = fs.readFileSync(STORIES_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach(s => { if (s?.id) storiesStoreMap.set(s.id, s); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(FRIEND_REQS_FILE)) {
+    const raw = fs.readFileSync(FRIEND_REQS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach(r => { if (r?.id) friendRequestsStoreMap.set(r.id, r); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(FRIENDS_MAP_FILE)) {
+    const raw = fs.readFileSync(FRIENDS_MAP_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([uid, list]) => {
+        if (Array.isArray(list)) friendsMapStore.set(uid, list);
+      });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(NOTIFS_FILE)) {
+    const raw = fs.readFileSync(NOTIFS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([uid, list]) => {
+        if (Array.isArray(list)) notificationsStoreMap.set(uid, list);
+      });
+    }
+  }
+} catch {}
+
+function persistForumPosts() {
+  try {
+    fs.writeFileSync(FORUM_POSTS_FILE, JSON.stringify(Array.from(forumPostsStoreMap.values()), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistStories() {
+  try {
+    fs.writeFileSync(STORIES_FILE, JSON.stringify(Array.from(storiesStoreMap.values()), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistFriendRequests() {
+  try {
+    fs.writeFileSync(FRIEND_REQS_FILE, JSON.stringify(Array.from(friendRequestsStoreMap.values()), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistFriendsMap() {
+  try {
+    fs.writeFileSync(FRIENDS_MAP_FILE, JSON.stringify(Object.fromEntries(friendsMapStore), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistNotifications() {
+  try {
+    fs.writeFileSync(NOTIFS_FILE, JSON.stringify(Object.fromEntries(notificationsStoreMap), null, 2), 'utf-8');
+  } catch {}
+}
+
+// 1. Public Chat Post Message
+app.post('/api/messages/:roomId', (req: Request, res: Response) => {
+  const roomId = req.params.roomId;
+  const message = req.body?.message || req.body;
+  if (!roomId || !message) {
+    return res.status(400).json({ ok: false, error: 'Invalid roomId or message' });
+  }
+  let roomMsgs = messagesByRoom.get(roomId);
+  if (!roomMsgs) {
+    roomMsgs = [];
+    messagesByRoom.set(roomId, roomMsgs);
+  }
+  const completeMsg: ChatMessage = {
+    id: message.id || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    roomId,
+    senderId: message.senderId,
+    senderName: message.senderName,
+    senderAvatar: message.senderAvatar,
+    senderRole: message.senderRole,
+    senderVipBadge: message.senderVipBadge,
+    badges: message.badges || [],
+    type: message.type || 'text',
+    isPrivate: !!message.isPrivate,
+    recipientId: message.recipientId,
+    content: message.content || message.text || '',
+    text: message.text || message.content || '',
+    gift: message.gift,
+    replyTo: message.replyTo,
+    audioDuration: message.audioDuration,
+    audioUrl: message.audioUrl,
+    voiceUrl: message.voiceUrl,
+    mediaUrl: message.mediaUrl,
+    mediaType: message.mediaType,
+    stickerId: message.stickerId,
+    stickerEmoji: message.stickerEmoji,
+    stickerLabel: message.stickerLabel,
+    stickerAnimation: message.stickerAnimation,
+    reactions: message.reactions || {},
+    userReactions: message.userReactions || {},
+    reactionUsers: message.reactionUsers || {},
+    expiresAt: message.expiresAt || ((message.createdAt || Date.now()) + PUBLIC_MESSAGE_TTL_MS),
+    createdAt: message.createdAt || Date.now(),
+    timestamp: message.timestamp || Date.now(),
+    status: message.status || 'read'
+  };
+  roomMsgs.push(completeMsg);
+  if (roomMsgs.length > 250) roomMsgs.shift();
+
+  broadcastToRoom(roomId, {
+    type: 'NEW_MESSAGE',
+    roomId,
+    message: completeMsg
+  });
+
+  res.json({ ok: true, message: completeMsg });
+});
+
+// 2. Direct Messages APIs
+app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
+  const userId = req.params.userId;
+  const recentMap: Record<string, any> = {};
+  directMessagesByConv.forEach((msgs, convId) => {
+    if (!convId.includes(userId)) return;
+    const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+    if (active.length > 0) {
+      recentMap[convId] = active[active.length - 1];
+    }
+  });
+  res.json({ ok: true, recentChats: recentMap });
+});
+
+app.post('/api/direct-chats/send', (req: Request, res: Response) => {
+  const { convId, message } = req.body || {};
+  if (!convId || !message) {
+    return res.status(400).json({ ok: false, error: 'Invalid convId or message' });
+  }
+  const enriched = {
+    ...message,
+    expiresAt: message.expiresAt || ((message.timestamp || Date.now()) + DM_MESSAGE_TTL_MS)
+  };
+  const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+  if (!convList.some(m => m.id === enriched.id)) {
+    convList.push(enriched);
+    if (convList.length > 150) convList.shift();
+    directMessagesByConv.set(convId, convList);
+  }
+  const targetId = message.recipientId;
+  if (targetId) {
+    sendToUser(targetId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
+  }
+  if (message.senderId) {
+    sendToUser(message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
+  }
+  broadcastToAll({ type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
+  broadcastToAll({ type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
+  res.json({ ok: true, message: enriched });
+});
+
+// 3. Friend Requests & Friends APIs
+app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {
+  const userId = req.params.userId;
+  const reqs = Array.from(friendRequestsStoreMap.values()).filter(
+    (r: any) => (r.toId === userId || r.receiverId === userId) && r.status === 'pending'
+  );
+  res.json({ ok: true, requests: reqs });
+});
+
+app.post('/api/friend-requests/send', (req: Request, res: Response) => {
+  const reqData = req.body?.request || req.body;
+  if (!reqData?.id) {
+    return res.status(400).json({ ok: false, error: 'Invalid request data' });
+  }
+  friendRequestsStoreMap.set(reqData.id, reqData);
+  persistFriendRequests();
+  broadcastToAll({ type: 'NEW_FRIEND_REQUEST', request: reqData });
+  res.json({ ok: true, request: reqData });
+});
+
+app.post('/api/friend-requests/respond', (req: Request, res: Response) => {
+  const { requestId, status, userId, friendData } = req.body || {};
+  const reqObj = friendRequestsStoreMap.get(requestId);
+  if (reqObj) {
+    reqObj.status = status;
+    friendRequestsStoreMap.set(requestId, reqObj);
+    persistFriendRequests();
+  }
+  if (status === 'accepted' && userId && friendData) {
+    const list = friendsMapStore.get(userId) || [];
+    if (!list.some((f: any) => (f.friendId || f.id) === friendData.id)) {
+      list.push(friendData);
+      friendsMapStore.set(userId, list);
+      persistFriendsMap();
+    }
+  }
+  broadcastToAll({ type: 'FRIEND_REQUEST_RESOLVED', requestId, status, userId });
+  res.json({ ok: true });
+});
+
+app.get('/api/friends/:userId', (req: Request, res: Response) => {
+  const userId = req.params.userId;
+  res.json({ ok: true, friends: friendsMapStore.get(userId) || [] });
+});
+
+app.post('/api/friends/remove', (req: Request, res: Response) => {
+  const { userId, friendId } = req.body || {};
+  if (userId && friendId) {
+    const list = friendsMapStore.get(userId) || [];
+    friendsMapStore.set(userId, list.filter((f: any) => (f.friendId || f.id) !== friendId));
+    persistFriendsMap();
+    broadcastToAll({ type: 'FRIEND_REMOVED', userId, friendId });
+  }
+  res.json({ ok: true });
+});
+
+// 4. Forum APIs
+app.get('/api/forum/posts', (_req: Request, res: Response) => {
+  const posts = Array.from(forumPostsStoreMap.values()).sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+  res.json({ ok: true, posts });
+});
+
+app.post('/api/forum/posts', (req: Request, res: Response) => {
+  const post = req.body?.post || req.body;
+  if (!post?.id) {
+    return res.status(400).json({ ok: false, error: 'Invalid post' });
+  }
+  forumPostsStoreMap.set(post.id, post);
+  persistForumPosts();
+  broadcastToAll({ type: 'FORUM_UPDATED', post });
+  res.json({ ok: true, post });
+});
+
+app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
+  const postId = req.params.postId;
+  const { userId, liked, likedUsers } = req.body || {};
+  const post = forumPostsStoreMap.get(postId);
+  if (post) {
+    if (likedUsers) post.likedUsers = likedUsers;
+    if (typeof post.likes === 'number') {
+      post.likes = Math.max(0, post.likes + (liked ? 1 : -1));
+    }
+    forumPostsStoreMap.set(postId, post);
+    persistForumPosts();
+    broadcastToAll({ type: 'FORUM_UPDATED', post });
+  }
+  res.json({ ok: true, post });
+});
+
+app.get('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
+  const postId = req.params.postId;
+  res.json({ ok: true, comments: forumCommentsMap.get(postId) || [] });
+});
+
+app.post('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
+  const postId = req.params.postId;
+  const comment = req.body?.comment || req.body;
+  if (!comment) return res.status(400).json({ ok: false });
+  const list = forumCommentsMap.get(postId) || [];
+  list.push(comment);
+  forumCommentsMap.set(postId, list);
+  broadcastToAll({ type: 'FORUM_COMMENT_ADDED', postId, comment });
+  res.json({ ok: true, comment });
+});
+
+// 5. Stories APIs
+app.get('/api/stories', (_req: Request, res: Response) => {
+  const now = Date.now();
+  const stories = Array.from(storiesStoreMap.values())
+    .filter((s: any) => (s.expiresAt || (s.createdAt + 24*3600*1000)) > now)
+    .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+  res.json({ ok: true, stories });
+});
+
+app.post('/api/stories', (req: Request, res: Response) => {
+  const story = req.body?.story || req.body;
+  if (!story?.id) return res.status(400).json({ ok: false });
+  storiesStoreMap.set(story.id, story);
+  persistStories();
+  broadcastToAll({ type: 'STORIES_UPDATED', story });
+  res.json({ ok: true, story });
+});
+
+app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
+  const storyId = req.params.storyId;
+  const { likedUsers } = req.body || {};
+  const story = storiesStoreMap.get(storyId);
+  if (story) {
+    if (likedUsers) story.likedUsers = likedUsers;
+    storiesStoreMap.set(storyId, story);
+    persistStories();
+    broadcastToAll({ type: 'STORIES_UPDATED', story });
+  }
+  res.json({ ok: true, story });
+});
+
+// 6. Notifications APIs
+app.get('/api/notifications/:userId', (req: Request, res: Response) => {
+  const userId = req.params.userId;
+  res.json({ ok: true, notifications: notificationsStoreMap.get(userId) || [] });
+});
+
+app.post('/api/notifications/send', (req: Request, res: Response) => {
+  const notif = req.body?.notification || req.body;
+  if (!notif?.targetUserId) return res.status(400).json({ ok: false });
+  const uid = notif.targetUserId;
+  const list = notificationsStoreMap.get(uid) || [];
+  list.unshift(notif);
+  if (list.length > 50) list.pop();
+  notificationsStoreMap.set(uid, list);
+  persistNotifications();
+  sendToUser(uid, { type: 'NEW_USER_NOTIFICATION', notification: notif });
+  res.json({ ok: true, notification: notif });
+});
+
 
 // Automated & Manual Daily Backups API
 const BACKUP_FILE_PATH = path.resolve(process.cwd(), '.daily-backups.json');

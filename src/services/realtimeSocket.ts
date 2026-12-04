@@ -83,6 +83,8 @@ class RealtimeSocketManager {
   private liveAudioSpeakingListeners: Map<string, Set<(data: { userId: string; speaking: boolean }) => void>> = new Map();
   private liveAudioSignalListeners: Map<string, Set<(signal: any) => void>> = new Map();
   private roomClosedListeners: Set<(data: { roomId: string; closedBy?: string }) => void> = new Set();
+  private forumUpdatedListeners: Set<(post: any) => void> = new Set();
+  private storiesUpdatedListeners: Set<(story: any) => void> = new Set();
   private isConnectedState = false;
   private connectionState: 'connected' | 'reconnecting' | 'disconnected' = 'disconnected';
   private reconnectAttempts = 0;
@@ -868,6 +870,20 @@ class RealtimeSocketManager {
         break;
       }
 
+      case 'FORUM_UPDATED': {
+        if (action.post) {
+          this.forumUpdatedListeners.forEach(cb => cb(action.post));
+        }
+        break;
+      }
+
+      case 'STORIES_UPDATED': {
+        if (action.story) {
+          this.storiesUpdatedListeners.forEach(cb => cb(action.story));
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -1599,6 +1615,20 @@ class RealtimeSocketManager {
     this.ticTacToeSignalListeners.add(callback);
     return () => {
       this.ticTacToeSignalListeners.delete(callback);
+    };
+  }
+
+  subscribeToForumUpdates(callback: (post: any) => void): () => void {
+    this.forumUpdatedListeners.add(callback);
+    return () => {
+      this.forumUpdatedListeners.delete(callback);
+    };
+  }
+
+  subscribeToStoriesUpdates(callback: (story: any) => void): () => void {
+    this.storiesUpdatedListeners.add(callback);
+    return () => {
+      this.storiesUpdatedListeners.delete(callback);
     };
   }
 }
