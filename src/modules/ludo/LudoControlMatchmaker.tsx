@@ -11,7 +11,7 @@ import {
   tryPairWithWaitingLudoPlayer,
 } from './ludoService';
 import { useLudoMatchmakingQueue } from './useLudoHooks';
-import { ActiveLudoRef, LudoMatchmakingQueueEntry } from './types';
+import { ActiveLudoRef, LudoMatchmakingQueueEntry, LudoPlayerCount } from './types';
 
 interface LudoControlMatchmakerProps {
   currentUser: User;
@@ -28,6 +28,10 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   const [isQueued, setIsQueued] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [isPairing, setIsPairing] = useState(false);
+  const [opponentCount, setOpponentCount] = useState<1 | 2 | 3>(1);
+  const desiredPlayerCount: LudoPlayerCount = (opponentCount + 1) as LudoPlayerCount;
+  const desiredPlayerCountRef = useRef<LudoPlayerCount>(desiredPlayerCount);
+  desiredPlayerCountRef.current = desiredPlayerCount;
   const consumedMatchIdsRef = useRef<Set<string>>(new Set());
   const mountedAtRef = useRef<number>(Date.now());
   const isQueuedRef = useRef(false);
@@ -74,7 +78,13 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
         const candidate = othersWaiting.find((o) => currentUser.id > o.userId);
         if (candidate) {
           setIsPairing(true);
-          tryPairWithWaitingLudoPlayer(currentUser, candidate)
+          const extraWaiting = othersWaiting.filter((o) => o.userId !== candidate.userId);
+          tryPairWithWaitingLudoPlayer(
+            currentUser,
+            candidate,
+            desiredPlayerCountRef.current,
+            extraWaiting
+          )
             .then((ref) => {
               if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
                 consumedMatchIdsRef.current.add(ref.matchId);
@@ -113,9 +123,9 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
     }
     setIsJoining(true);
     try {
-      await joinLudoMatchmakingQueue(currentUser, 0);
+      await joinLudoMatchmakingQueue(currentUser, 0, desiredPlayerCount);
       setIsQueued(true);
-      toast.success('⚡ دخلت قائمة الكنترول العشوائي — جارٍ انتظار منافس...');
+      toast.success(`⚡ دخلت قائمة الكنترول العشوائي (${opponentCount} ${opponentCount === 1 ? 'خصم' : 'خصوم'}) — جارٍ انتظار المنافسين...`);
     } finally {
       setIsJoining(false);
     }
@@ -125,12 +135,18 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
     if (isPairing) return;
     setIsPairing(true);
     try {
-      const ref = await tryPairWithWaitingLudoPlayer(currentUser, entry);
+      const extraWaiting = waitingList.filter((o) => o.userId !== entry.userId);
+      const ref = await tryPairWithWaitingLudoPlayer(
+        currentUser,
+        entry,
+        desiredPlayerCount,
+        extraWaiting
+      );
       if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
         consumedMatchIdsRef.current.add(ref.matchId);
         setIsQueued(false);
         sounds.playNotificationChime();
-        toast.success(`⚡ بدأت مواجهة عشوائية مباشرة ضد ${entry.name}!`);
+        toast.success(`⚡ بدأت مواجهة عشوائية (${desiredPlayerCount} لاعبين) ضد ${entry.name}!`);
         onMatchFound(ref);
       } else {
         toast.info('هذا اللاعب بدأ مباراة للتو — جرب لاعباً آخر أو انتظر في الكنترول');
@@ -162,7 +178,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
               </span>
             </h3>
             <p className="text-[10.5px] text-sky-100/85 leading-snug">
-              ادخل طابور الكنترول للعب مع منافس عشوائي فوري (مستقل عن الأصدقاء، ويمكنك فتح ملف المنافس وإضافته)
+              اختر عدد الخصوم ثم ادخل طابور الكنترول للعب مع منافسين عشوائيين فوراً
             </p>
           </div>
         </div>
@@ -184,15 +200,39 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
           ) : (
             <Sparkles className="w-3.5 h-3.5" />
           )}
-          <span>{isQueued ? 'إلغاء البحث العشوائي' : 'ابحث عن منافس عشوائي ⚡'}</span>
+          <span>{isQueued ? 'إلغاء البحث العشوائي' : `ابحث عن ${opponentCount} ${opponentCount === 1 ? 'خصم' : 'خصوم'} ⚡`}</span>
         </button>
+      </div>
+
+      {/* Choose Opponent Count (1, 2, or 3 Opponents) Before Random Match */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white/8 border border-white/15">
+        <span className="text-[11px] font-black text-cyan-100 shrink-0">
+          عدد الخصوم قبل اللعب:
+        </span>
+        <div className="grid grid-cols-3 gap-1.5 flex-1 max-w-[260px]">
+          {([1, 2, 3] as const).map((cnt) => (
+            <button
+              key={cnt}
+              type="button"
+              disabled={isQueued || isJoining || isPairing}
+              onClick={() => setOpponentCount(cnt)}
+              className={`py-1.5 px-2 rounded-lg text-[10.5px] font-black border transition cursor-pointer disabled:opacity-60 ${
+                opponentCount === cnt
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-xs'
+                  : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+              }`}
+            >
+              {cnt === 1 ? '1 خصم' : `${cnt} خصوم`}
+            </button>
+          ))}
+        </div>
       </div>
 
       {isQueued && (
         <div className="px-3 py-2 rounded-xl bg-cyan-500/15 border border-cyan-300/35 flex items-center justify-between gap-2 text-[11px] font-bold text-cyan-100">
           <div className="flex items-center gap-2">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300 shrink-0" />
-            <span>أنت الآن في طابور الكنترول — سيتم توصيلك فور انضمام لاعب آخر!</span>
+            <span>أنت الآن في طابور الكنترول ({desiredPlayerCount} لاعبين) — سيتم توصيلك فور انضمام المنافسين!</span>
           </div>
         </div>
       )}

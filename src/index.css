@@ -1153,12 +1153,63 @@ html.dark .featured-shimmer-bronze,
   animation: ludoStarBurstPop 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Smooth GPU-composited back-and-forth ("بتروح وتيجي") polish for Login / Entry Modal */
+@keyframes authModalFloatMotion {
+  0%, 100% {
+    transform: translate3d(-4px, 0px, 0);
+  }
+  50% {
+    transform: translate3d(4px, -3px, 0);
+  }
+}
+
+@keyframes authAmbientSweep {
+  0%, 100% {
+    transform: translate3d(-35%, 0, 0);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(35%, 0, 0);
+    opacity: 0.9;
+  }
+}
+
+.auth-modal-float-motion {
+  animation: authModalFloatMotion 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.auth-ambient-sweep {
+  animation: authAmbientSweep 4.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Fresh Rank Frame Subtle Aura & Sheen */
+@keyframes freshFramePulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.fresh-frame-aura {
+  animation: freshFramePulse 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vip-name-pill,
   .vip-msg-border::before,
   .radio-gentle-bob,
   .radio-vivid-bounce,
-  .featured-name-shimmer {
+  .featured-name-shimmer,
+  .auth-modal-float-motion,
+  .auth-ambient-sweep,
+  .fresh-frame-aura {
     animation: none !important;
   }
 }

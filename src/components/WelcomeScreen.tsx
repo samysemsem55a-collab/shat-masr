@@ -275,19 +275,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md rounded-3xl bg-white text-slate-900 border border-slate-200 shadow-2xl p-5 sm:p-6 text-right space-y-4"
+            className="auth-modal-float-motion relative w-full max-w-md rounded-3xl bg-gradient-to-b from-white via-[#FFFEFA] to-[#FFF9EE] text-slate-900 border border-amber-200/80 shadow-[0_24px_60px_-14px_rgba(15,23,42,0.55)] overflow-hidden p-5 sm:p-6 text-right space-y-4"
           >
+            <div className="absolute top-0 right-0 left-0 h-1.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 overflow-hidden">
+              <div className="auth-ambient-sweep h-full w-1/2 bg-gradient-to-r from-transparent via-white/85 to-transparent" />
+            </div>
             <button
               type="button"
               onClick={() => setIsGuestModalOpen(false)}
               aria-label="إغلاق"
-              className="absolute top-4 left-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition cursor-pointer"
+              className="absolute top-4 left-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition cursor-pointer z-10"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-3 pt-1">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0 shadow-xs">
                 <img src={officialBrandIcon} alt="شات مصر" className="w-9 h-9 object-contain" />
               </div>
               <div>

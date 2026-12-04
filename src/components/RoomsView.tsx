@@ -1190,6 +1190,31 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
       {/* 2. Top Compact Rooms Strip: Dual Create Buttons + Egypt 1 & 2 + Newly Created Member/Voice Rooms */}
       <div id="home-rooms-section" className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl mt-1 p-2 sm:p-2.5 shadow-sm">
+        {(() => {
+          const totalPublicUnread = visibleRooms.reduce(
+            (sum, r) => sum + Math.max(0, Number(roomUnreadCounts[r.id]) || 0),
+            0
+          );
+          return (
+            <div className="flex items-center justify-between gap-2 mb-2 px-1">
+              <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 dark:text-slate-100">
+                <MessageSquare className="w-3.5 h-3.5 text-[#1E96E8]" />
+                <span>غرف الدردشة العامة</span>
+              </div>
+              {totalPublicUnread > 0 ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-2xs tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  <span>{totalPublicUnread > 99 ? '99+' : totalPublicUnread} رسالة عام جديدة</span>
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                  مباشر الآن
+                </span>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Dual Equal Full-Width Create Room Action Buttons */}
         <div dir="rtl" className="grid grid-cols-2 gap-2 mb-2">
           <button

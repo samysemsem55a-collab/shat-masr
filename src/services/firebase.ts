@@ -9345,6 +9345,7 @@ export function subscribeToPublicRoomsUnreadCounts(
     return () => {};
   }
 
+  const sessionBaselineMs = getServerNowMs();
   const localKey = `shat_masr_room_read_cursors_${userId}`;
   const cursors: Record<string, number> = {};
   try {
@@ -9361,8 +9362,29 @@ export function subscribeToPublicRoomsUnreadCounts(
   } catch {}
 
   const roomMessagesMap = new Map<string, Message[]>();
+  const deletedIdsByRoom = new Map<string, Set<string>>();
+  roomIds.forEach((rId) => {
+    deletedIdsByRoom.set(rId, readDeletedIdsStorage(`shat_masr_deleted_room_msgs_${rId}`));
+  });
+  let cursorsReady = !db;
+
+  const finalizeMissingCursors = () => {
+    let updated = false;
+    roomIds.forEach((rId) => {
+      if (!cursors[rId] || cursors[rId] <= 0) {
+        cursors[rId] = sessionBaselineMs;
+        updated = true;
+      }
+    });
+    if (updated) {
+      try {
+        localStorage.setItem(localKey, JSON.stringify(cursors));
+      } catch {}
+    }
+  };
 
   const recomputeAndEmit = () => {
+    if (!cursorsReady) return;
     const now = getServerNowMs();
     const counts: Record<string, number> = {};
     roomIds.forEach((rId) => {
@@ -9370,12 +9392,15 @@ export function subscribeToPublicRoomsUnreadCounts(
         counts[rId] = 0;
         return;
       }
-      const cursorMs = cursors[rId] || 0;
+      const cursorMs = cursors[rId] || sessionBaselineMs;
       const msgs = roomMessagesMap.get(rId) || [];
+      const deletedSet = deletedIdsByRoom.get(rId);
       let unread = 0;
       for (const m of msgs) {
         if (!m) continue;
+        if (deletedSet && deletedSet.has(m.id)) continue;
         if (m.type === 'join' || m.type === 'system_welcome') continue;
+        if (m.isPrivate || m.type === 'private') continue;
         if (m.senderId === userId) continue;
         if (m.expiresAt && m.expiresAt <= now) continue;
         const ts = Number(m.createdAt || m.timestamp || 0);
@@ -9391,9 +9416,18 @@ export function subscribeToPublicRoomsUnreadCounts(
   };
 
   let unsubCursors: (() => void) | null = null;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   const unsubRooms: (() => void)[] = [];
 
   if (db) {
+    fallbackTimer = setTimeout(() => {
+      if (!cursorsReady) {
+        cursorsReady = true;
+        finalizeMissingCursors();
+        recomputeAndEmit();
+      }
+    }, 1200);
+
     try {
       unsubCursors = onSnapshot(
         collection(db, 'users', userId, 'room_read_cursors'),
@@ -9408,16 +9442,24 @@ export function subscribeToPublicRoomsUnreadCounts(
               cursors[rId] = bestMs;
             }
           });
+          cursorsReady = true;
+          finalizeMissingCursors();
           try {
             localStorage.setItem(localKey, JSON.stringify(cursors));
           } catch {}
           recomputeAndEmit();
         },
         (err) => {
+          cursorsReady = true;
+          finalizeMissingCursors();
+          recomputeAndEmit();
           handleFirestoreError(err, OperationType.LIST, `users/${userId}/room_read_cursors`);
         }
       );
-    } catch {}
+    } catch {
+      cursorsReady = true;
+      finalizeMissingCursors();
+    }
 
     roomIds.forEach((roomId) => {
       if (!db || !roomId) return;
@@ -9441,6 +9483,8 @@ export function subscribeToPublicRoomsUnreadCounts(
         unsubRooms.push(unsubRoom);
       } catch {}
     });
+  } else {
+    finalizeMissingCursors();
   }
 
   const handleCursorEvent = (detail: any) => {
@@ -9465,6 +9509,7 @@ export function subscribeToPublicRoomsUnreadCounts(
   recomputeAndEmit();
 
   return () => {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
     if (unsubCursors) unsubCursors();
     unsubRooms.forEach((u) => {
       try {

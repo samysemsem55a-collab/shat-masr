@@ -87,6 +87,7 @@ export interface LudoMatchmakingQueueEntry {
   country?: string;
   countryFlag?: string;
   wager: number;
+  desiredPlayerCount?: LudoPlayerCount;
   status: 'waiting' | 'matched' | 'cancelled';
   matchedMatchId?: string;
   matchedHostId?: string;

@@ -388,6 +388,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
       <div
         ref={(el) => onRegisterRef(msg.id, el)}
         onClick={(e) => {
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
           if (Date.now() - lastTouchHandledAtRef.current < 450) return;
           if (localLongPressTriggeredRef.current) {
             localLongPressTriggeredRef.current = false;
@@ -398,6 +399,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           onDoubleTap(msg, e);
         }}
         onMouseDown={(e) => {
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
           localLongPressTriggeredRef.current = false;
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
           localLongPressRef.current = setTimeout(() => {
@@ -412,6 +414,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
         }}
         onTouchStart={(e) => {
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
           const touch = e.touches[0];
           localTouchStartXRef.current = touch.clientX;
           localTouchStartYRef.current = touch.clientY;
@@ -444,6 +447,10 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
         }}
         onTouchEnd={(e) => {
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) {
+            lastTouchHandledAtRef.current = Date.now();
+            return;
+          }
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
           if (localTouchMovedRef.current || localLongPressTriggeredRef.current) {
             lastTouchHandledAtRef.current = Date.now();
@@ -492,9 +499,9 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           </div>
         )}
 
-        {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Button */}
-        <div className="min-h-[42px] flex items-center justify-between gap-1">
-          <div className="flex-1 min-w-0 text-right leading-[1.45]">
+        {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Anchored Directly at Far-Left End */}
+        <div className="min-h-[42px] flex items-end justify-between gap-1.5">
+          <div className="flex-1 min-w-0 text-right leading-[1.45] self-center">
             <button
               type="button"
               onClick={(e) => {
@@ -558,22 +565,51 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
             )}
           </div>
 
-          {/* Compact Report/Options Flag at Far End */}
-          <div className="shrink-0 flex items-center self-center">
+          {/* Compact Report/Options Flag Anchored Directly at Far-Left End (Never Triggers Like) */}
+          <div className="shrink-0 flex items-end self-end pb-0.5">
             <button
               type="button"
-              onClick={(e) => {
+              data-flag-action="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onMouseUp={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => {
+                e.preventDefault();
                 e.stopPropagation();
-                onOpenContextMenu(msg, e.clientX, e.clientY);
+                if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
+                lastTouchHandledAtRef.current = Date.now();
+                const touch = e.changedTouches[0];
+                const rect = e.currentTarget.getBoundingClientRect();
+                onOpenContextMenu(
+                  msg,
+                  touch ? touch.clientX : rect.left + rect.width / 2,
+                  touch ? touch.clientY : rect.top + rect.height / 2
+                );
               }}
-              className={`p-1 rounded-lg transition-colors shrink-0 cursor-pointer ${
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
+                const rect = e.currentTarget.getBoundingClientRect();
+                onOpenContextMenu(
+                  msg,
+                  e.clientX || rect.left + rect.width / 2,
+                  e.clientY || rect.top + rect.height / 2
+                );
+              }}
+              className={`p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer ${
                 isDarkRoomBg
-                  ? 'text-slate-200/80 hover:text-rose-400 hover:bg-white/10'
-                  : 'text-slate-500 hover:text-rose-600 hover:bg-slate-200/60'
+                  ? 'text-slate-200/85 hover:text-rose-400 hover:bg-white/10'
+                  : 'text-slate-500 hover:text-rose-600 hover:bg-slate-200/70'
               }`}
               title="خيارات الرسالة / إبلاغ / تثبيت"
             >
-              <Flag className="w-3 h-3 fill-current" />
+              <Flag className="w-3 h-3 fill-current pointer-events-none" />
             </button>
           </div>
         </div>
@@ -2535,8 +2571,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   return (
     <div style={getRoomContainerStyle(room.id, currentUser.chatWallpaper, effectiveRoomBackground, effectiveDarkMode)} className={`relative flex flex-col h-full w-full bg-[#f6f8fc] dark:bg-slate-950 overflow-hidden overscroll-none select-none transition-all duration-500 ${isDarkRoomBg ? 'text-white' : 'text-slate-900'}`}>
       
-      {/* 1. COMPACT CALM LIGHT SKY-BLUE PINNED ROOM HEADER */}
-      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-0.5 pt-[calc(env(safe-area-inset-top,0px)+0.15rem)] flex items-center justify-between gap-1 shrink-0 shadow-xs z-30 bg-[#EAF5FD]/95 dark:bg-slate-900/95 border-sky-200/80 dark:border-slate-800">
+      {/* 1. COMPACT SOFT MINT-PEARL PINNED PUBLIC ROOM HEADER */}
+      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-0.5 pt-[calc(env(safe-area-inset-top,0px)+0.15rem)] flex items-center justify-between gap-1 shrink-0 shadow-xs z-30 bg-gradient-to-l from-[#EFFBF6]/95 via-[#F4FCFA]/95 to-[#EBF7F4]/95 dark:from-slate-900/95 dark:via-slate-900/95 dark:to-slate-900/95 border-emerald-200/75 dark:border-slate-800">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
         <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
           <button
@@ -4054,8 +4090,13 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           )}
         </button>
 
-        {/* Text Composer (Comfortable & balanced width without extra AI/stars icon) */}
-        <div className="flex-1 min-w-0 flex items-center">
+        {/* Text Composer Pill with Integrated Emoji Picker Button Inside the Message Box */}
+        <div
+          ref={emojiPickerRef}
+          className={`flex-1 min-w-0 relative flex items-end bg-slate-100 hover:bg-slate-100 focus-within:bg-white border border-slate-200 focus-within:border-[#1E96E8] rounded-2xl transition-colors shadow-inner ${
+            isUserBannedNow || currentUser.isMuted ? 'opacity-50 bg-slate-200' : ''
+          }`}
+        >
           <textarea
             ref={inputRef}
             rows={1}
@@ -4095,27 +4136,25 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 ? "أنت مكتوم حالياً بواسطة الإدارة 🔇"
                 : "اكتب رسالتك في المجلس..."
             }
-            className={`w-full min-w-0 bg-slate-100 hover:bg-slate-100 focus:bg-white border border-slate-200 focus:border-[#1E96E8] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none min-h-[42px] max-h-24 leading-[1.45] resize-none overflow-y-auto transition-colors shadow-inner ${
-              isUserBannedNow || currentUser.isMuted ? 'opacity-50 cursor-not-allowed bg-slate-200' : ''
+            className={`w-full min-w-0 bg-transparent pr-3.5 pl-1.5 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none min-h-[42px] max-h-24 leading-[1.45] resize-none overflow-y-auto ${
+              isUserBannedNow || currentUser.isMuted ? 'cursor-not-allowed' : ''
             }`}
           />
-        </div>
 
-        {/* Inline Emoji Picker Button */}
-        <div className="relative" ref={emojiPickerRef}>
+          {/* Emoji Trigger Cleanly Inside Input Pill */}
           <button
             type="button"
             onClick={() => setIsEmojiPickerOpen(!isEmojiPickerOpen)}
             disabled={isUserBannedNow || currentUser.isMuted}
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-amber-600 active:scale-95 transition-all shrink-0 min-h-[42px] min-w-[40px] flex items-center justify-center"
+            className="p-2 ml-1 mb-0.5 rounded-xl hover:bg-slate-200/80 text-amber-600 active:scale-95 transition-all shrink-0 h-[36px] w-[36px] flex items-center justify-center cursor-pointer"
             title="إيموجيات وتعبيرات"
           >
-            <span className="text-sm sm:text-base">😊</span>
+            <span className="text-base leading-none">😊</span>
           </button>
 
-          {/* Compact WhatsApp-Style Emotes Picker Modal */}
+          {/* Compact WhatsApp-Style Emotes Picker Modal Anchored Directly Over Input Pill */}
           {isEmojiPickerOpen && (
-            <div className="absolute bottom-12 left-0 sm:left-auto sm:right-0 z-[100] w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 space-y-2 animate-in slide-in-from-bottom-2">
+            <div className="absolute bottom-12 left-0 z-[100] w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2.5 space-y-2 animate-in slide-in-from-bottom-2">
               <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-[10.5px] font-bold">
                 <button
                   type="button"

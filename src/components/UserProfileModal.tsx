@@ -166,18 +166,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   if (!user) return null;
 
   const isMe = user.id === currentUser.id;
-  const rankMeta = getRankDisplayMeta(user.role, user.vipBadge);
-  const isPrivileged = hasPrivilegedRank(user.role);
-  const effectiveCover =
-    user.profileBanner &&
-    (user.profileBanner.startsWith('data:image/') ||
-      user.profileBanner.startsWith('http') ||
-      user.profileBanner.startsWith('/') ||
-      isPrivileged)
-      ? user.profileBanner
-      : user.profileWallpaper;
-  const bannerStyle = resolveBannerStyle(effectiveCover);
-
   const liveOnlineRecord = onlineUsers.find((u) => u.id === user.id);
   const regRecord = allRegisteredUsers.find((u) => u.id === user.id);
   const mergedUser: User = {
@@ -186,7 +174,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     ...liveOnlineRecord,
     ...modOverrides,
   };
-  const mergedRankMeta = getRankDisplayMeta(mergedUser.role, mergedUser.vipBadge);
+  const rankMeta = getRankDisplayMeta(mergedUser.role, mergedUser.vipBadge);
+  const mergedRankMeta = rankMeta;
+  const isPrivileged = hasPrivilegedRank(mergedUser.role);
+  const effectiveCover =
+    mergedUser.profileBanner &&
+    (mergedUser.profileBanner.startsWith('data:image/') ||
+      mergedUser.profileBanner.startsWith('http') ||
+      mergedUser.profileBanner.startsWith('/') ||
+      mergedUser.profileBanner.startsWith('linear-gradient') ||
+      mergedUser.profileBanner.startsWith('radial-gradient') ||
+      isPrivileged ||
+      mergedUser.profileBanner.length > 0)
+      ? mergedUser.profileBanner
+      : mergedUser.profileWallpaper;
+  const bannerStyle = resolveBannerStyle(effectiveCover);
+  const customWallpaperStyle = mergedUser.profileWallpaper
+    ? resolveBannerStyle(mergedUser.profileWallpaper)
+    : undefined;
   const canUseOwnerControls = !isMe && isVerifiedPrimaryOwner(currentUser, auth?.currentUser);
 
   const runOwnerModeration = async (
@@ -350,7 +355,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-[220] w-full h-[100dvh] bg-[#F2F8FD] dark:bg-slate-950 flex flex-col overflow-hidden animate-in fade-in"
+      style={customWallpaperStyle}
+      className={`fixed inset-0 z-[220] w-full h-[100dvh] ${
+        customWallpaperStyle ? 'bg-slate-900' : 'bg-slate-50 dark:bg-slate-950'
+      } flex flex-col overflow-hidden animate-in fade-in`}
     >
       {/* Hidden Avatar Uploader */}
       <input
@@ -361,12 +369,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         onChange={handleFileChange}
       />
 
-      {/* Pinned Top Sky-Blue Header */}
-      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-[#EAF5FD]/95 dark:bg-slate-900/95 border-b border-sky-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+      {/* Pinned Top Light Profile Header */}
+      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-[#F7FAFC]/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="h-9 px-3 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-sky-200 dark:border-slate-700 text-slate-700 dark:text-slate-100 text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
+          className="h-9 px-3 rounded-xl bg-white/85 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-100 text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
         >
           <ArrowRight className="w-4 h-4 text-[#1E96E8]" />
           <span>رجوع</span>
@@ -380,26 +388,26 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="w-9 h-9 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-sky-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center active:scale-95 transition cursor-pointer"
+          className="w-9 h-9 rounded-xl bg-white/85 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center active:scale-95 transition cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </header>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto overscroll-contain">
+      <div className={`flex-1 overflow-y-auto overscroll-contain ${customWallpaperStyle ? 'bg-white/82 dark:bg-slate-950/82' : ''}`}>
         <div className="max-w-xl mx-auto pb-8">
-          {/* Top Banner (crisp banner image when configured, smooth sky gradient fallback otherwise) */}
+          {/* Top Banner (crisp banner image when configured, clean subtle slate-sky gradient fallback without blur) */}
           <div
-            className={`h-28 sm:h-36 relative ${
-              bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-[#1E96E8] via-[#38BDF8] to-[#0284C7]'
+            className={`h-32 sm:h-40 relative overflow-hidden ${
+              bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-slate-200 via-sky-100 to-indigo-100 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900'
             }`}
             style={bannerStyle}
           />
 
-          {/* Main Profile Card Content */}
-          <div className="px-4 -mt-12 space-y-4 text-center">
-            {/* Centered Circular Avatar */}
+          {/* Main Profile Card Content: Centered Avatar & Name Directly Beneath Banner */}
+          <div className="px-4 pt-4 space-y-3.5 text-center">
+            {/* Centered Circular Avatar Directly Below Banner */}
             <div className="flex justify-center">
               <div className="relative inline-block">
                 <div

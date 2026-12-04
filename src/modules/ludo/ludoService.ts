@@ -486,9 +486,14 @@ export async function createAndSendPendingLudoInvite(params: {
 // Live Random Player Matchmaking Control ("الكنترول") — Separate from Friends
 // ============================================================================
 
-export async function joinLudoMatchmakingQueue(user: User, wager: number = 0): Promise<void> {
+export async function joinLudoMatchmakingQueue(
+  user: User,
+  wager: number = 0,
+  desiredPlayerCount: LudoPlayerCount = 2
+): Promise<void> {
   if (!db || !user?.id) return;
   const now = getServerNowMs();
+  const normalizedCount = normalizePlayerCount(desiredPlayerCount);
   try {
     await setDoc(doc(db, 'ludo_matchmaking_queue', user.id), {
       id: user.id,
@@ -500,6 +505,7 @@ export async function joinLudoMatchmakingQueue(user: User, wager: number = 0): P
       country: user.country || 'مصر',
       countryFlag: user.countryFlag || '🇪🇬',
       wager: Number(wager) || 0,
+      desiredPlayerCount: normalizedCount,
       status: 'waiting',
       matchedMatchId: '',
       matchedHostId: '',
@@ -552,6 +558,7 @@ export function subscribeToLudoMatchmakingQueue(
               country: data.country || 'مصر',
               countryFlag: data.countryFlag || '🇪🇬',
               wager: Number(data.wager) || 0,
+              desiredPlayerCount: normalizePlayerCount(data.desiredPlayerCount),
               status: (data.status || 'cancelled') as LudoMatchmakingQueueEntry['status'],
               matchedMatchId: data.matchedMatchId || '',
               matchedHostId: data.matchedHostId || '',
@@ -582,7 +589,9 @@ export function subscribeToLudoMatchmakingQueue(
 
 export async function tryPairWithWaitingLudoPlayer(
   currentUser: User,
-  opponentEntry: LudoMatchmakingQueueEntry
+  opponentEntry: LudoMatchmakingQueueEntry,
+  desiredPlayerCount?: LudoPlayerCount,
+  extraWaitingOpponents: LudoMatchmakingQueueEntry[] = []
 ): Promise<{ hostId: string; matchId: string } | null> {
   if (!db || !currentUser?.id || !opponentEntry?.userId || currentUser.id === opponentEntry.userId) {
     return null;
@@ -593,6 +602,14 @@ export async function tryPairWithWaitingLudoPlayer(
   const selfRef = doc(db, 'ludo_matchmaking_queue', currentUser.id);
   const oppRef = doc(db, 'ludo_matchmaking_queue', opponentEntry.userId);
   const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
+  const targetCount = normalizePlayerCount(
+    desiredPlayerCount || opponentEntry.desiredPlayerCount || 2
+  );
+  const seatColors = getSeatColorsForCount(targetCount);
+  const extraNeeded = Math.max(0, seatColors.length - 2);
+  const extraCandidates = extraWaitingOpponents
+    .filter((e) => e?.userId && e.userId !== currentUser.id && e.userId !== opponentEntry.userId && e.status === 'waiting')
+    .slice(0, extraNeeded);
 
   try {
     const paired = await runTransaction(db, async (tx) => {
@@ -602,9 +619,21 @@ export async function tryPairWithWaitingLudoPlayer(
       if (oppData.status !== 'waiting') return false;
       if (now - (resolveTimestampMs(oppData.updatedAt) ?? now) > 180000) return false;
 
+      const verifiedExtras: Array<{ ref: ReturnType<typeof doc>; entry: LudoMatchmakingQueueEntry; data: any }> = [];
+      for (const extra of extraCandidates) {
+        const extraRef = doc(db!, 'ludo_matchmaking_queue', extra.userId);
+        const extraSnap = await tx.get(extraRef);
+        if (extraSnap.exists()) {
+          const extraData = extraSnap.data() as any;
+          if (extraData.status === 'waiting' && now - (resolveTimestampMs(extraData.updatedAt) ?? now) <= 180000) {
+            verifiedExtras.push({ ref: extraRef, entry: extra, data: extraData });
+          }
+        }
+      }
+
       const seats: LudoSeat[] = [
         {
-          color: 'red',
+          color: seatColors[0],
           playerType: 'human',
           userId: currentUser.id,
           name: currentUser.name || 'لاعب 1',
@@ -616,7 +645,7 @@ export async function tryPairWithWaitingLudoPlayer(
           joined: true,
         },
         {
-          color: 'yellow',
+          color: seatColors[1],
           playerType: 'human',
           userId: opponentEntry.userId,
           name: String(oppData.name || opponentEntry.name || 'منافس'),
@@ -629,11 +658,38 @@ export async function tryPairWithWaitingLudoPlayer(
         },
       ];
 
+      for (let i = 2; i < seatColors.length; i++) {
+        const color = seatColors[i];
+        const extraHuman = verifiedExtras[i - 2];
+        if (extraHuman) {
+          seats.push({
+            color,
+            playerType: 'human',
+            userId: extraHuman.entry.userId,
+            name: String(extraHuman.data.name || extraHuman.entry.name || `منافس ${i}`),
+            avatar: String(extraHuman.data.avatar || extraHuman.entry.avatar || ''),
+            role: extraHuman.data.role || extraHuman.entry.role || 'member',
+            vipBadge: extraHuman.data.vipBadge || extraHuman.entry.vipBadge || '',
+            country: extraHuman.data.country || extraHuman.entry.country || 'مصر',
+            countryFlag: extraHuman.data.countryFlag || extraHuman.entry.countryFlag || '🇪🇬',
+            joined: true,
+          });
+        } else {
+          seats.push({
+            color,
+            playerType: 'bot',
+            userId: `bot_${color}_${i}`,
+            name: `بوت ذكي ${i}`,
+            joined: true,
+          });
+        }
+      }
+
       const matchDoc: LudoMatchState = {
         id: matchId,
         hostId,
         hostName: currentUser.name || 'لاعب',
-        playerCount: 2,
+        playerCount: targetCount,
         wager: 0,
         status: 'playing',
         matchSource: 'random_control',
@@ -644,7 +700,10 @@ export async function tryPairWithWaitingLudoPlayer(
         phase: 'roll',
         consecutiveSixes: 0,
         golden7Used: false,
-        lastActionText: `⚡ مواجهة عشوائية مباشرة: ${currentUser.name} ضد ${seats[1].name}!`,
+        lastActionText:
+          targetCount > 2
+            ? `⚡ مواجهة عشوائية (${targetCount} لاعبين): ${currentUser.name} والمنافسون!`
+            : `⚡ مواجهة عشوائية مباشرة: ${currentUser.name} ضد ${seats[1].name}!`,
         winnerColor: null,
         finishOrder: [],
         coinsAwarded: false,
@@ -665,6 +724,20 @@ export async function tryPairWithWaitingLudoPlayer(
         },
         { merge: true }
       );
+      for (const extraHuman of verifiedExtras) {
+        tx.set(
+          extraHuman.ref,
+          {
+            status: 'matched',
+            matchedMatchId: matchId,
+            matchedHostId: hostId,
+            pairedWithId: currentUser.id,
+            pairedWithName: currentUser.name || 'لاعب',
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
       tx.set(
         selfRef,
         {

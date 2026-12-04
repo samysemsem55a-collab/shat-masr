@@ -509,37 +509,47 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5 overflow-x-auto scrollbar-none pt-2.5 pb-0.5 px-0.5">
-          {/* Add Story Circular Button */}
+        <div className="flex items-stretch gap-2.5 overflow-x-auto scrollbar-none pt-2 pb-1 px-0.5">
+          {/* Add Story Facebook-Style Card */}
           <button
             type="button"
             onClick={() => setIsCreatorOpen(true)}
-            className="flex flex-col items-center gap-1 shrink-0 w-12 sm:w-13 group cursor-pointer"
+            className="relative flex flex-col w-[90px] sm:w-[98px] h-[126px] sm:h-[134px] rounded-2xl overflow-hidden shrink-0 border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xs hover:shadow-md transition-all group cursor-pointer"
           >
-            <div className="relative group-hover:scale-105 transition-transform">
-              <AvatarWithFrame
-                user={currentUser}
-                size="md"
-              />
-              <span className="absolute -bottom-0.5 -left-0.5 z-20 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center border-2 border-white dark:border-slate-900 shadow">
-                <Plus className="w-2.5 h-2.5" />
+            <div className="relative h-[68%] w-full bg-gradient-to-br from-sky-100 via-indigo-50 to-emerald-50 dark:from-slate-700 dark:to-slate-800 overflow-hidden flex items-center justify-center">
+              {currentUser.avatar ? (
+                <img
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <span className="text-2xl font-black text-indigo-600 dark:text-indigo-300">
+                  {(currentUser.name || 'أ').charAt(0)}
+                </span>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent" />
+            </div>
+            <div className="relative flex-1 w-full bg-white dark:bg-slate-800 flex items-end justify-center pb-2 px-1.5">
+              <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-[#1E96E8] text-white flex items-center justify-center border-[2.5px] border-white dark:border-slate-800 shadow-sm group-hover:scale-110 transition-transform">
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              </span>
+              <span className="text-[10.5px] font-black text-slate-800 dark:text-slate-100 truncate">
+                قصتك
               </span>
             </div>
-            <span className="text-[9.5px] font-black text-slate-700 dark:text-slate-200 truncate w-full text-center">
-              قصتك
-            </span>
           </button>
 
-          {/* Individual Separated Circular User Story Circles */}
+          {/* Facebook-Style Vertical Story Cards with Author Name Inside Bottom Scrim */}
           {storyGroups.map((group) => {
             const allViewed = group.stories.every(
               (s) => s.userId === currentUser.id || Boolean(s.viewers && s.viewers[currentUser.id])
             );
             const coverStory = group.stories[group.stories.length - 1];
-            const circlePhoto =
-              group.userAvatar ||
-              (coverStory?.mediaType === 'image' ? coverStory.imageUrl : '') ||
-              '';
+            const storyPhotoCover =
+              coverStory?.mediaType === 'image' && coverStory?.imageUrl ? coverStory.imageUrl : '';
+            const circlePhoto = group.userAvatar || storyPhotoCover || '';
             const livePeer = onlineUsers.find((u) => u.id === group.userId);
             const resolvedRole = livePeer?.role || group.userRole || 'member';
             const resolvedVipBadge = livePeer?.vipBadge || group.userVipBadge || '';
@@ -556,9 +566,50 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   setSelectedUserId(group.userId);
                   setActiveItemIndex(0);
                 }}
-                className="flex flex-col items-center gap-1 shrink-0 w-12 sm:w-13 group cursor-pointer"
+                className={`relative w-[90px] sm:w-[98px] h-[126px] sm:h-[134px] rounded-2xl overflow-hidden shrink-0 shadow-xs hover:shadow-md transition-all group cursor-pointer text-right border-2 ${
+                  allViewed
+                    ? 'border-slate-200/90 dark:border-slate-700'
+                    : 'border-[#1E96E8] dark:border-sky-400'
+                }`}
               >
-                <div className="relative group-hover:scale-105 transition-transform">
+                {/* Story Card Background Cover */}
+                {storyPhotoCover ? (
+                  <img
+                    src={storyPhotoCover}
+                    alt={group.userName}
+                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div
+                    className={`absolute inset-0 bg-gradient-to-br ${
+                      coverStory?.bgGradient || 'from-indigo-600 via-sky-600 to-teal-500'
+                    } flex items-center justify-center p-2`}
+                  >
+                    {coverStory?.caption ? (
+                      <p className="text-[10px] leading-snug font-black text-white/95 text-center line-clamp-3 drop-shadow">
+                        {coverStory.caption}
+                      </p>
+                    ) : circlePhoto ? (
+                      <img
+                        src={circlePhoto}
+                        alt={group.userName}
+                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : null}
+                  </div>
+                )}
+
+                {/* Dark Scrim for High-Contrast Inside Name Readability */}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15 pointer-events-none" />
+
+                {/* Top-Right Compact Framed Avatar Badge */}
+                <div
+                  className={`absolute top-2 right-2 z-10 rounded-full p-0.5 ${
+                    allViewed ? 'bg-white/75' : 'bg-[#1E96E8] shadow-sm'
+                  }`}
+                >
                   <AvatarWithFrame
                     user={{
                       id: group.userId,
@@ -567,30 +618,40 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                       role: resolvedRole,
                       vipBadge: resolvedVipBadge,
                     }}
-                    size="md"
+                    size="xs"
                   />
-                  {!allViewed && (
-                    <span
-                      title="قصة جديدة"
-                      className="absolute -bottom-0.5 -left-0.5 z-20 w-3 h-3 rounded-full bg-rose-500 border-2 border-white dark:border-slate-900 shadow-xs"
-                    />
-                  )}
+                </div>
+
+                {/* Top-Left Story Count or New Dot */}
+                <div className="absolute top-2 left-2 z-10 flex items-center gap-1">
                   {group.stories.length > 1 && (
-                    <span className="absolute -top-0.5 -right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-black flex items-center justify-center border border-white dark:border-slate-900 shadow-xs">
+                    <span className="min-w-[18px] h-4.5 px-1 rounded-full bg-black/55 backdrop-blur-xs text-white text-[9px] font-black flex items-center justify-center border border-white/30">
                       {group.stories.length}
                     </span>
                   )}
+                  {!allViewed && group.stories.length <= 1 && (
+                    <span
+                      title="قصة جديدة"
+                      className="w-2.5 h-2.5 rounded-full bg-rose-500 border border-white shadow-xs"
+                    />
+                  )}
                 </div>
-                <span className="text-[9.5px] leading-[1.2] w-full text-center flex items-start justify-center gap-0.5 min-h-[22px]">
-                  <span className={`line-clamp-2 break-words py-[1px] ${groupRankMeta.isPrivileged ? groupRankMeta.nameColorClass : 'font-bold text-slate-800 dark:text-slate-200'}`}>
+
+                {/* Author Name + Verified Badge Cleanly Inside Bottom of Card */}
+                <div className="absolute inset-x-0 bottom-0 z-10 px-2 pb-2 pt-4 flex items-center gap-1 min-w-0">
+                  <span
+                    className={`text-[10.5px] leading-tight font-black line-clamp-2 break-words drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+                      groupRankMeta.isPrivileged ? 'text-amber-200' : 'text-white'
+                    }`}
+                  >
                     {group.userName}
                   </span>
                   {resolvedVerified && (
-                    <span className="shrink-0 mt-[2px]">
+                    <span className="shrink-0">
                       <VerifiedBadge verified={resolvedVerified} role={resolvedRole} size="xs" />
                     </span>
                   )}
-                </span>
+                </div>
               </button>
             );
           })}

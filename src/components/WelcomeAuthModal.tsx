@@ -151,10 +151,14 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden text-right p-6 sm:p-7 text-[#1E293B]"
+        className="auth-modal-float-motion relative w-full max-w-md bg-gradient-to-b from-white via-[#FCFEFF] to-[#F3F8FF] rounded-3xl shadow-[0_24px_60px_-14px_rgba(15,23,42,0.45)] border border-sky-200/80 overflow-hidden text-right p-6 sm:p-7 text-[#1E293B]"
       >
-        {/* Top Accent Strip */}
-        <div className="absolute top-0 right-0 left-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-purple-600" />
+        {/* Top Accent Strip with smooth back-and-forth shimmer sweep */}
+        <div className="absolute top-0 right-0 left-0 h-1.5 bg-gradient-to-r from-emerald-500 via-sky-500 to-indigo-600 overflow-hidden">
+          <div className="auth-ambient-sweep h-full w-1/2 bg-gradient-to-r from-transparent via-white/80 to-transparent" />
+        </div>
+        <div className="pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full bg-emerald-200/25 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-12 -left-12 w-32 h-32 rounded-full bg-sky-200/30 blur-2xl" />
 
         {/* Mandatory Top-Corner Circular Close Button (X) when opened for Exclusive Features */}
         {allowClose && (
@@ -170,8 +174,8 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
         )}
 
         {/* Branding Header */}
-        <div className="text-center mb-5">
-          <div className="w-20 h-20 mx-auto mb-3 flex items-center justify-center">
+        <div className="relative text-center mb-5">
+          <div className="w-20 h-20 mx-auto mb-3 flex items-center justify-center rounded-2xl bg-white/85 border border-sky-100 shadow-sm p-2">
             <img
               src={appBrandIcon}
               alt="أيقونة شات مصر"

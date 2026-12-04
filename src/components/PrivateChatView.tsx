@@ -1259,7 +1259,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           
           {/* Header */}
           {isDrawer ? (
-            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-[#EAF5FD]/95 text-slate-900 border-b border-sky-200/80 flex items-center justify-between gap-2 shrink-0">
+            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 text-slate-900 border-b border-indigo-200/75 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-sky-100 border border-sky-200 text-[#1E96E8] flex items-center justify-center shrink-0">
                   <MessageCircle className="w-4 h-4" />
@@ -1284,7 +1284,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-2.5 py-2 rounded-2xl bg-[#EAF5FD]/90 border border-sky-200/70">
+            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-2.5 py-2 rounded-2xl bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 border border-indigo-200/70">
               <h1 className="text-base sm:text-xl font-black text-slate-900 flex items-center gap-2 min-w-0 truncate">
                 <MessageCircle className="w-5 h-5 text-[#1E96E8] shrink-0" />
                 <span className="truncate">الرسائل الخاصة والأصدقاء</span>
@@ -1720,7 +1720,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             const peerRankMeta = getRankDisplayMeta(resolvedPeerUser.role, resolvedPeerUser.vipBadge);
 
             return (
-              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-[#EAF5FD]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-sky-200/80 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-indigo-200/75 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
                 {/* Zone 1: Back + Peer Avatar & Status */}
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button

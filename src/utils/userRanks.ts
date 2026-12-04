@@ -25,55 +25,71 @@ export type RankTierKey =
   | 'vip_bronze'
   | 'member';
 
-export interface RankFrameAsset {
-  src: string;
-  cxPct: number;
-  cyPct: number;
-  diameterPct: number;
+export interface RankFrameTheme {
+  primary: string;
+  secondary: string;
+  highlight: string;
+  gemColor: string;
+  auraRgba: string;
+  crestKind: 'crown' | 'star' | 'shield' | 'diamond' | 'laurel' | 'moon' | 'flame';
 }
 
-export const RANK_FRAME_ASSETS: Record<Exclude<RankTierKey, 'member'>, RankFrameAsset> = {
+export const RANK_FRAME_THEMES: Record<Exclude<RankTierKey, 'member'>, RankFrameTheme> = {
   vip_bronze: {
-    src: '/assets/frames/frame_vip_bronze.png',
-    cxPct: 50,
-    cyPct: 63.39,
-    diameterPct: 42.5,
+    primary: '#9a3412',
+    secondary: '#ea580c',
+    highlight: '#fed7aa',
+    gemColor: '#fb923c',
+    auraRgba: 'rgba(234, 88, 12, 0.36)',
+    crestKind: 'flame',
   },
   vip_silver: {
-    src: '/assets/frames/frame_vip_silver.png',
-    cxPct: 49.91,
-    cyPct: 62.83,
-    diameterPct: 41.77,
+    primary: '#475569',
+    secondary: '#cbd5e1',
+    highlight: '#ffffff',
+    gemColor: '#e2e8f0',
+    auraRgba: 'rgba(148, 163, 184, 0.42)',
+    crestKind: 'moon',
   },
   vip_gold: {
-    src: '/assets/frames/frame_vip_gold.png',
-    cxPct: 49.91,
-    cyPct: 64.6,
-    diameterPct: 39.65,
+    primary: '#b45309',
+    secondary: '#facc15',
+    highlight: '#fef9c3',
+    gemColor: '#10b981',
+    auraRgba: 'rgba(245, 158, 11, 0.42)',
+    crestKind: 'laurel',
   },
   vip_diamond: {
-    src: '/assets/frames/frame_vip_diamond.png',
-    cxPct: 49.91,
-    cyPct: 64.6,
-    diameterPct: 40,
+    primary: '#0369a1',
+    secondary: '#38bdf8',
+    highlight: '#e0f2fe',
+    gemColor: '#67e8f9',
+    auraRgba: 'rgba(14, 165, 233, 0.45)',
+    crestKind: 'diamond',
   },
   admin: {
-    src: '/assets/frames/frame_admin.png',
-    cxPct: 49.91,
-    cyPct: 64.22,
-    diameterPct: 39.63,
+    primary: '#1e3a8a',
+    secondary: '#3b82f6',
+    highlight: '#fde68a',
+    gemColor: '#f59e0b',
+    auraRgba: 'rgba(37, 99, 235, 0.44)',
+    crestKind: 'shield',
   },
   super_admin: {
-    src: '/assets/frames/frame_super_admin.png',
-    cxPct: 49.91,
-    cyPct: 64.6,
-    diameterPct: 39.29,
+    primary: '#881337',
+    secondary: '#f43f5e',
+    highlight: '#fde047',
+    gemColor: '#fb7185',
+    auraRgba: 'rgba(225, 29, 72, 0.46)',
+    crestKind: 'star',
   },
   owner: {
-    src: '/assets/frames/frame_owner.png',
-    cxPct: 50,
-    cyPct: 57.99,
-    diameterPct: 48.61,
+    primary: '#991b1b',
+    secondary: '#f59e0b',
+    highlight: '#fef08a',
+    gemColor: '#ef4444',
+    auraRgba: 'rgba(245, 158, 11, 0.52)',
+    crestKind: 'crown',
   },
 };
 

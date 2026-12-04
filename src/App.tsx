@@ -57,7 +57,7 @@ import {
   subscribeToIncomingConsentRequests,
 } from './services/consentService';
 
-import { User, Room, Message, GiftItem, VipTier, SpeakerSeat, FriendRequest, DailyMission, UnreadSenderSummary, ForumPost } from './types/chat';
+import { User, Room, Message, GiftItem, VipTier, SpeakerSeat, FriendRequest, DailyMission, UnreadSenderSummary, ForumPost, StoryItem, Friend } from './types/chat';
 import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL } from './data/seedData';
 import {
   readSavedNotificationBgPresetId,
@@ -135,6 +135,9 @@ import {
   subscribeToOwnerPendingItems,
   markRoomAsReadInDB,
   subscribeToPublicRoomsUnreadCounts,
+  subscribeToForumPosts,
+  subscribeToActiveStories,
+  subscribeToFriendsList,
   recoverFirebaseNetwork,
   OwnerPendingSummary,
   RealtimeUserNotification,
@@ -581,6 +584,44 @@ export default function App() {
   const [bellNotifBanner, setBellNotifBanner] = useState<RealtimeUserNotification | null>(null);
   const bellNotifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  type LiveAlertBannerItem = {
+    id: string;
+    senderId: string;
+    senderName: string;
+    senderAvatar: string;
+    preview: string;
+    typeBadge: string;
+    primaryLabel: string;
+    onPrimary: () => void;
+    createdAt: number;
+  };
+  const [liveAlertBanners, setLiveAlertBanners] = useState<LiveAlertBannerItem[]>([]);
+  const liveAlertTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const dismissLiveAlertBanner = useCallback((bannerId: string) => {
+    const t = liveAlertTimersRef.current.get(bannerId);
+    if (t) {
+      clearTimeout(t);
+      liveAlertTimersRef.current.delete(bannerId);
+    }
+    setLiveAlertBanners((prev) => prev.filter((item) => item.id !== bannerId));
+  }, []);
+
+  const pushLiveAlertBanner = useCallback((item: Omit<LiveAlertBannerItem, 'createdAt'>) => {
+    const entry: LiveAlertBannerItem = { ...item, createdAt: Date.now() };
+    setLiveAlertBanners((prev) => {
+      const withoutDup = prev.filter((x) => x.id !== entry.id);
+      return [entry, ...withoutDup].slice(0, 4);
+    });
+    const oldTimer = liveAlertTimersRef.current.get(entry.id);
+    if (oldTimer) clearTimeout(oldTimer);
+    const timer = setTimeout(() => {
+      liveAlertTimersRef.current.delete(entry.id);
+      setLiveAlertBanners((prev) => prev.filter((x) => x.id !== entry.id));
+    }, 8500);
+    liveAlertTimersRef.current.set(entry.id, timer);
+  }, []);
+
   const [incomingRoomInvite, setIncomingRoomInvite] = useState<RoomInvitation | null>(null);
   const dismissedRoomInviteIdsRef = useRef<Set<string>>(new Set());
 
@@ -612,6 +653,8 @@ export default function App() {
       if (bellNotifTimerRef.current) clearTimeout(bellNotifTimerRef.current);
       dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
       dmBannerTimersRef.current.clear();
+      liveAlertTimersRef.current.forEach((t) => clearTimeout(t));
+      liveAlertTimersRef.current.clear();
     };
   }, []);
 
@@ -2122,15 +2165,49 @@ export default function App() {
           seenNotifIdsRef.current.add(item.id);
           if (!item.isRead && (item.createdAt || 0) >= mountThresholdMs && item.message) {
             sounds.playNotificationChime();
+            const isForumKind = item.kind === 'forum_like' || item.kind === 'forum_comment';
+            const isStoryKind = item.kind === 'story_like' || item.kind === 'story_comment';
+
+            if (isForumKind || isStoryKind) {
+              pushLiveAlertBanner({
+                id: `notif-${item.id}`,
+                senderId: item.actorId || currentUser.id,
+                senderName: item.actorName || (isStoryKind ? 'إشعار قصة' : 'إشعار منتدى'),
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: isStoryKind ? 'الآن • تفاعل مع قصتك' : 'الآن • تفاعل في المنتدى',
+                primaryLabel: 'عرض',
+                onPrimary: () => {
+                  closeAllModals();
+                  setIsLudoFullWindowOpen(false);
+                  setActiveRoom(null);
+                  setCurrentTab('home');
+                  if (isStoryKind && item.refId) {
+                    setPendingStoryJump({
+                      storyId: item.refId,
+                      openSection: item.kind === 'story_like' ? 'likes' : 'comments',
+                      seq: Date.now(),
+                    });
+                  } else if (isForumKind && item.refId) {
+                    setPendingForumJump({
+                      postId: item.refId,
+                      openSection: item.kind === 'forum_like' ? 'likes' : 'comments',
+                      seq: Date.now(),
+                    });
+                  }
+                },
+              });
+            }
+
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 item.kind === 'friend_request'
                   ? 'طلب صداقة جديد'
-                  : item.kind === 'story_like' || item.kind === 'story_comment'
+                  : isStoryKind
                   ? 'إشعار جديد على قصتك'
                   : 'إشعار جديد في المنتدى',
                 item.message,
-                { openForum: item.kind === 'forum_like' || item.kind === 'forum_comment' }
+                { openForum: isForumKind }
               );
             }
           }
@@ -2155,7 +2232,188 @@ export default function App() {
       unsubForum();
       unsubStory();
     };
+  }, [currentUser.id, isProfileReady, pushLiveAlertBanner]);
+
+  // Live in-app notifications for newly published Forum posts & Stories anywhere while online
+  const seenLiveForumPostIdsRef = useRef<Set<string>>(new Set());
+  const forumPostsFeedInitializedRef = useRef(false);
+  const seenLiveStoryIdsRef = useRef<Set<string>>(new Set());
+  const storiesFeedInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id) return;
+    seenLiveForumPostIdsRef.current.clear();
+    forumPostsFeedInitializedRef.current = false;
+    seenLiveStoryIdsRef.current.clear();
+    storiesFeedInitializedRef.current = false;
+    const onlineSinceMs = getServerNowMs() - 6000;
+
+    const unsubLivePosts = subscribeToForumPosts((posts: ForumPost[]) => {
+      if (!forumPostsFeedInitializedRef.current) {
+        posts.forEach((p) => {
+          if (p?.id) seenLiveForumPostIdsRef.current.add(p.id);
+        });
+        forumPostsFeedInitializedRef.current = true;
+        return;
+      }
+      for (const post of posts) {
+        if (!post?.id || seenLiveForumPostIdsRef.current.has(post.id)) continue;
+        seenLiveForumPostIdsRef.current.add(post.id);
+        if (post.authorId === currentUser.id) continue;
+        if ((post.createdAt || 0) < onlineSinceMs) continue;
+        const snippet = (post.text || '').trim() || (post.imageUrl ? 'أضاف صورة جديدة في المنتدى 📸' : 'منشور جديد في المنتدى');
+        sounds.playNotificationChime();
+        pushLiveAlertBanner({
+          id: `forum-post-${post.id}`,
+          senderId: post.authorId,
+          senderName: post.authorName || 'عضو شات مصر',
+          senderAvatar: post.authorAvatar || '',
+          preview: snippet.slice(0, 90),
+          typeBadge: 'الآن • منشور جديد بالمنتدى',
+          primaryLabel: 'مشاهدة',
+          onPrimary: () => {
+            closeAllModals();
+            setIsLudoFullWindowOpen(false);
+            setActiveRoom(null);
+            setCurrentTab('home');
+            setPendingForumJump({
+              postId: post.id,
+              openSection: 'comments',
+              seq: Date.now(),
+            });
+          },
+        });
+      }
+    });
+
+    const unsubLiveStories = subscribeToActiveStories((stories: StoryItem[]) => {
+      if (!storiesFeedInitializedRef.current) {
+        stories.forEach((s) => {
+          if (s?.id) seenLiveStoryIdsRef.current.add(s.id);
+        });
+        storiesFeedInitializedRef.current = true;
+        return;
+      }
+      for (const story of stories) {
+        if (!story?.id || seenLiveStoryIdsRef.current.has(story.id)) continue;
+        seenLiveStoryIdsRef.current.add(story.id);
+        if (story.userId === currentUser.id) continue;
+        if ((story.createdAt || 0) < onlineSinceMs) continue;
+        const previewText =
+          story.mediaType === 'image'
+            ? 'نشر قصة مصورة جديدة 📸'
+            : (story.caption || '').trim().slice(0, 80) || 'نشر قصة جديدة ✨';
+        sounds.playNotificationChime();
+        pushLiveAlertBanner({
+          id: `story-${story.id}`,
+          senderId: story.userId,
+          senderName: story.userName || 'عضو شات مصر',
+          senderAvatar: story.userAvatar || '',
+          preview: previewText,
+          typeBadge: 'الآن • قصة جديدة',
+          primaryLabel: 'مشاهدة',
+          onPrimary: () => {
+            closeAllModals();
+            setIsLudoFullWindowOpen(false);
+            setActiveRoom(null);
+            setCurrentTab('home');
+            setPendingStoryJump({
+              storyId: story.id,
+              openSection: 'comments',
+              seq: Date.now(),
+            });
+          },
+        });
+      }
+    });
+
+    return () => {
+      unsubLivePosts();
+      unsubLiveStories();
+    };
+  }, [currentUser.id, isProfileReady, pushLiveAlertBanner]);
+
+  // Friend Online / Available live in-app notification ("انضم صديقك" / "متاح الآن")
+  const [liveFriendsList, setLiveFriendsList] = useState<Friend[]>([]);
+  const friendsListLoadedRef = useRef(false);
+  const friendOnlineHydratedRef = useRef(false);
+  const prevOnlineFriendIdsRef = useRef<Set<string>>(new Set());
+  const friendOnlineCooldownRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    friendsListLoadedRef.current = false;
+    friendOnlineHydratedRef.current = false;
+    prevOnlineFriendIdsRef.current.clear();
+    if (!isProfileReady || !currentUser.id) {
+      setLiveFriendsList([]);
+      return;
+    }
+    const unsubFriends = subscribeToFriendsList(currentUser.id, (loaded) => {
+      friendsListLoadedRef.current = true;
+      setLiveFriendsList(Array.isArray(loaded) ? loaded : []);
+    });
+    return () => {
+      unsubFriends();
+    };
   }, [currentUser.id, isProfileReady]);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id || !friendsListLoadedRef.current) return;
+    if (trulyOnlineUsers.length === 0) return;
+
+    const friendMap = new Map<string, Friend>();
+    liveFriendsList.forEach((f) => {
+      const fid = f?.friendId || f?.id;
+      if (fid && fid !== currentUser.id) friendMap.set(fid, f);
+    });
+
+    const onlineFriendsNow = new Set<string>();
+    const onlineUserLookup = new Map<string, User>();
+    trulyOnlineUsers.forEach((u) => {
+      if (u?.id && friendMap.has(u.id) && isUserTrulyOnline(u)) {
+        onlineFriendsNow.add(u.id);
+        onlineUserLookup.set(u.id, u);
+      }
+    });
+
+    if (!friendOnlineHydratedRef.current) {
+      prevOnlineFriendIdsRef.current = onlineFriendsNow;
+      friendOnlineHydratedRef.current = true;
+      return;
+    }
+
+    const now = Date.now();
+    onlineFriendsNow.forEach((fid) => {
+      if (prevOnlineFriendIdsRef.current.has(fid)) return;
+      const lastAlerted = friendOnlineCooldownRef.current.get(fid) || 0;
+      if (now - lastAlerted < 120000) return;
+      friendOnlineCooldownRef.current.set(fid, now);
+
+      const friendRec = friendMap.get(fid);
+      const onlineUser = onlineUserLookup.get(fid);
+      const friendName = onlineUser?.name || friendRec?.name || 'صديقك';
+      const friendAvatar = onlineUser?.avatar || friendRec?.avatar || '';
+
+      sounds.playNotificationChime();
+      pushLiveAlertBanner({
+        id: `friend-online-${fid}`,
+        senderId: fid,
+        senderName: friendName,
+        senderAvatar: friendAvatar,
+        preview: `انضم صديقك ${friendName} — متاح الآن للدردشة 👋`,
+        typeBadge: 'الآن • صديق متصل',
+        primaryLabel: 'مراسلة',
+        onPrimary: () =>
+          handleOpenIncomingChat({
+            senderId: fid,
+            senderName: friendName,
+            senderAvatar: friendAvatar,
+          }),
+      });
+    });
+
+    prevOnlineFriendIdsRef.current = onlineFriendsNow;
+  }, [isProfileReady, currentUser.id, liveFriendsList, trulyOnlineUsers, pushLiveAlertBanner, handleOpenIncomingChat]);
 
   const bellNotifications = React.useMemo<RealtimeUserNotification[]>(() => {
     const allowedForumStoryKinds = new Set([
@@ -3004,6 +3262,9 @@ export default function App() {
   const handleLeaveRoom = (roomToLeave?: Room | null) => {
     const target = roomToLeave || activeRoom;
     if (target) {
+      if (!target.isPrivate && currentUser?.id) {
+        void markRoomAsReadInDB(currentUser.id, target.id, getServerNowMs());
+      }
       if (target.isPrivate && (target.ownerId === currentUser.id || target.hostId === currentUser.id)) {
         setRooms(prev => {
           const filtered = prev.filter(r => r.id !== target.id);
@@ -3687,6 +3948,23 @@ export default function App() {
                     senderAvatar: dm.senderAvatar,
                   }),
                 onDismiss: () => dismissDmBanner(dm.id),
+              });
+            });
+
+            liveAlertBanners.forEach((alert) => {
+              stackItems.push({
+                key: `alert-${alert.id}`,
+                senderId: alert.senderId,
+                senderName: alert.senderName,
+                senderAvatar: alert.senderAvatar,
+                preview: alert.preview,
+                typeBadge: alert.typeBadge,
+                primaryLabel: alert.primaryLabel,
+                onPrimary: () => {
+                  dismissLiveAlertBanner(alert.id);
+                  alert.onPrimary();
+                },
+                onDismiss: () => dismissLiveAlertBanner(alert.id),
               });
             });
 
