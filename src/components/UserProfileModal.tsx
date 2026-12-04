@@ -16,21 +16,30 @@ import {
   Users,
   Calendar,
   MapPin,
-  Info,
   ArrowRight,
+  Shield,
+  Ban,
+  VolumeX,
+  Volume2,
+  Coins,
+  BadgeCheck,
+  Crown,
 } from 'lucide-react';
 import { User, Friend } from '../types/chat';
 import { getRankDisplayMeta, hasPrivilegedRank, resolveBannerStyle } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import {
+  auth,
   sendFriendRequest,
   submitUserRating,
   submitUserReport,
   recordProfileVisit,
   subscribeToFriendsList,
   subscribeToOutgoingFriendRequests,
+  callOwnerModerationApi,
+  OwnerModerationActionType,
 } from '../services/firebase';
-import { realtimeSocket } from '../services/realtimeSocket';
+import { isVerifiedPrimaryOwner } from '../data/seedData';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { formatLastSeenArabic, isUserTrulyOnline } from '../utils/presenceStatus';
 import { formatArabicDate, getVipDurationInfo } from '../utils/dateFormat';
@@ -84,6 +93,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
 
+  // Exclusive Verified Owner Moderation Controls State
+  const [isOwnerPanelOpen, setIsOwnerPanelOpen] = useState(false);
+  const [isOwnerActionPending, setIsOwnerActionPending] = useState(false);
+  const [customCoinsDelta, setCustomCoinsDelta] = useState('500');
+  const [modOverrides, setModOverrides] = useState<Partial<User>>({});
+
   useEffect(() => {
     if (!user) return;
     setFriendRequestSent(false);
@@ -92,6 +107,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setShowFriendsSection(false);
     setIsReportOpen(false);
     setReportSentSuccess(false);
+    setIsOwnerPanelOpen(false);
+    setModOverrides({});
 
     const targetUid = user.id;
     const unsubFriends = subscribeToFriendsList(targetUid, (loaded) => {
@@ -167,6 +184,42 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     ...regRecord,
     ...user,
     ...liveOnlineRecord,
+    ...modOverrides,
+  };
+  const mergedRankMeta = getRankDisplayMeta(mergedUser.role, mergedUser.vipBadge);
+  const canUseOwnerControls = !isMe && isVerifiedPrimaryOwner(currentUser, auth?.currentUser);
+
+  const runOwnerModeration = async (
+    action: OwnerModerationActionType,
+    payload: Record<string, unknown>,
+    successMsg: string,
+    optimisticPatch: Partial<User>
+  ) => {
+    if (!canUseOwnerControls || isOwnerActionPending) return;
+    setIsOwnerActionPending(true);
+    try {
+      const res = await callOwnerModerationApi({
+        targetUserId: mergedUser.id,
+        action,
+        payload,
+      });
+      if (!res.success) {
+        toast.error(res.error || 'تعذر تنفيذ إجراء المالك، تحقق من صلاحية الجلسة والاتصال');
+        return;
+      }
+      const serverCoins =
+        res.updates && typeof res.updates.coins === 'number' ? res.updates.coins : undefined;
+      setModOverrides((prev) => ({
+        ...prev,
+        ...optimisticPatch,
+        ...(typeof serverCoins === 'number' ? { coins: serverCoins } : {}),
+      }));
+      toast.success(successMsg);
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر تنفيذ إجراء المالك، تحقق من صلاحية الجلسة والاتصال');
+    } finally {
+      setIsOwnerActionPending(false);
+    }
   };
 
   const isAvailable = isMe
@@ -336,46 +389,50 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
         <div className="max-w-xl mx-auto pb-8">
-          {/* Top Banner */}
+          {/* Top Banner (crisp banner image when configured, smooth sky gradient fallback otherwise) */}
           <div
-            className="h-28 sm:h-36 bg-gradient-to-l from-[#1E96E8] via-[#38BDF8] to-[#0284C7] relative"
+            className={`h-28 sm:h-36 relative ${
+              bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-[#1E96E8] via-[#38BDF8] to-[#0284C7]'
+            }`}
             style={bannerStyle}
           />
 
           {/* Main Profile Card Content */}
           <div className="px-4 -mt-12 space-y-4 text-center">
-            {/* Circular Avatar */}
-            <div className="relative inline-block">
-              <div
-                className={
-                  isPrivileged || hasPrivilegedRank(mergedUser.role)
-                    ? ''
-                    : 'rounded-full p-1 bg-white dark:bg-slate-900 shadow-md'
-                }
-              >
-                <AvatarWithFrame
-                  user={{ ...mergedUser, isOnline: isAvailable, status: effectiveStatus }}
-                  size="lg"
-                  showOnlineDot={isAvailable}
-                />
-              </div>
-              {isMe && onAvatarChanged && (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="تغيير الصورة الشخصية"
-                  className="absolute top-0 right-0 p-1.5 rounded-full bg-[#1E96E8] hover:bg-[#1982CC] text-white shadow border-2 border-white active:scale-90 transition cursor-pointer z-20"
+            {/* Centered Circular Avatar */}
+            <div className="flex justify-center">
+              <div className="relative inline-block">
+                <div
+                  className={
+                    hasPrivilegedRank(mergedUser.role)
+                      ? ''
+                      : 'rounded-full p-1 bg-white dark:bg-slate-900 shadow-md'
+                  }
                 >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              )}
+                  <AvatarWithFrame
+                    user={{ ...mergedUser, isOnline: isAvailable, status: effectiveStatus }}
+                    size="lg"
+                    showOnlineDot={isAvailable}
+                  />
+                </div>
+                {isMe && onAvatarChanged && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="تغيير الصورة الشخصية"
+                    className="absolute top-0 right-0 p-1.5 rounded-full bg-[#1E96E8] hover:bg-[#1982CC] text-white shadow border-2 border-white active:scale-90 transition cursor-pointer z-20"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Name + Privileged-only shimmer/badge + Status */}
-            <div className="space-y-1.5">
+            {/* Centered Name + Rank Badge + Status + Bio Directly Underneath */}
+            <div className="space-y-2 text-center">
               <div className="flex items-center justify-center gap-1.5 flex-wrap">
                 <h3 className="text-lg font-black inline-flex items-center gap-1">
-                  <span className={rankMeta.isPrivileged ? rankMeta.nameColorClass : 'text-slate-900 dark:text-white'}>
+                  <span className={mergedRankMeta.isPrivileged ? mergedRankMeta.nameColorClass : 'text-slate-900 dark:text-white'}>
                     {mergedUser.name}
                   </span>
                 </h3>
@@ -384,13 +441,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               <div className="flex items-center justify-center gap-2 flex-wrap">
-                {rankMeta.isPrivileged ? (
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${rankMeta.badgeClass}`}>
-                    {rankMeta.label}
+                {mergedRankMeta.isPrivileged ? (
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${mergedRankMeta.badgeClass}`}>
+                    {mergedRankMeta.label}
                   </span>
                 ) : (
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200">
-                    {rankMeta.label}
+                    {mergedRankMeta.label || rankMeta.label}
                   </span>
                 )}
 
@@ -405,6 +462,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <span>{statusLabel}</span>
                 </span>
               </div>
+
+              <p className="text-xs text-slate-600 dark:text-slate-300 font-semibold leading-relaxed max-w-md mx-auto px-2 pt-0.5">
+                {mergedUser.bio?.trim() || 'عضو في مجتمع شات مصر'}
+              </p>
             </div>
 
             {/* Favorite Profile Music Mini-Player (Privileged users with song) */}
@@ -478,6 +539,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </button>
               )}
 
+              {canUseOwnerControls && (
+                <button
+                  type="button"
+                  onClick={() => setIsOwnerPanelOpen((prev) => !prev)}
+                  className={`py-3 px-4 rounded-2xl font-black text-xs flex items-center justify-center gap-1.5 border transition active:scale-95 cursor-pointer ${
+                    isOwnerPanelOpen
+                      ? 'bg-amber-600 text-white border-amber-700 shadow-sm'
+                      : 'bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  <Crown className="w-4 h-4" />
+                  <span>إدارة المالك</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onClose}
@@ -486,6 +562,181 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 إغلاق
               </button>
             </div>
+
+            {/* Exclusive Server-Verified Primary Owner Control Panel */}
+            {canUseOwnerControls && isOwnerPanelOpen && (
+              <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-slate-900 border-2 border-amber-300/90 dark:border-amber-700/70 text-right space-y-3 shadow-sm">
+                <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 dark:border-slate-800 pb-2">
+                  <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-200 font-black text-xs">
+                    <Shield className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>تحكم المالك المباشر (موثق بالسيرفر)</span>
+                  </div>
+                  {isOwnerActionPending && <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />}
+                </div>
+
+                {/* Role / VIP Promotion */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-black text-slate-700 dark:text-slate-300">
+                    تغيير الرتبة / VIP:
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'member', label: 'عضو عادي' },
+                        { id: 'vip_bronze', label: 'برونزي VIP' },
+                        { id: 'vip_silver', label: 'فضي VIP' },
+                        { id: 'vip_gold', label: 'ذهبي VIP' },
+                        { id: 'vip_diamond', label: 'ماسي VIP' },
+                        { id: 'admin', label: 'مشرف عام' },
+                        { id: 'super_admin', label: 'مراقب سوبر' },
+                      ] as const
+                    ).map((r) => {
+                      const active = mergedUser.role === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          disabled={isOwnerActionPending}
+                          onClick={() =>
+                            runOwnerModeration(
+                              'set_role',
+                              { role: r.id },
+                              `تم تحديث رتبة ${mergedUser.name} إلى ${r.label} ✅`,
+                              { role: r.id }
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-xl text-[10.5px] font-black border transition cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                          }`}
+                        >
+                          {r.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Ban / Mute / Verified Quick Toggles */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isOwnerActionPending}
+                    onClick={() => {
+                      const nextBanned = !mergedUser.isBanned;
+                      runOwnerModeration(
+                        'set_ban',
+                        { isBanned: nextBanned, durationHours: nextBanned ? 24 : 0 },
+                        nextBanned ? `تم حظر ${mergedUser.name} لمدة 24 ساعة 🚫` : `تم فك الحظر عن ${mergedUser.name} ✅`,
+                        { isBanned: nextBanned }
+                      );
+                    }}
+                    className={`py-2 px-2 rounded-xl text-[10.5px] font-black border flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      mergedUser.isBanned
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-rose-600 text-white border-rose-700'
+                    }`}
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>{mergedUser.isBanned ? 'فك الحظر' : 'حظر 24 س'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isOwnerActionPending}
+                    onClick={() => {
+                      const nextMuted = !mergedUser.isMuted;
+                      runOwnerModeration(
+                        'set_mute',
+                        { isMuted: nextMuted },
+                        nextMuted ? `تم كتم ${mergedUser.name} 🔇` : `تم فك كتم ${mergedUser.name} 🔊`,
+                        { isMuted: nextMuted }
+                      );
+                    }}
+                    className={`py-2 px-2 rounded-xl text-[10.5px] font-black border flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      mergedUser.isMuted
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-amber-600 text-white border-amber-700'
+                    }`}
+                  >
+                    {mergedUser.isMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                    <span>{mergedUser.isMuted ? 'فك الكتم' : 'كتم'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isOwnerActionPending}
+                    onClick={() => {
+                      const nextVerified = !mergedUser.verified;
+                      runOwnerModeration(
+                        'set_verified',
+                        { verified: nextVerified },
+                        nextVerified ? `تم توثيق حساب ${mergedUser.name} ✓` : `تم إزالة التوثيق عن ${mergedUser.name}`,
+                        { verified: nextVerified }
+                      );
+                    }}
+                    className={`py-2 px-2 rounded-xl text-[10.5px] font-black border flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      mergedUser.verified
+                        ? 'bg-sky-600 text-white border-sky-700'
+                        : 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-700'
+                    }`}
+                  >
+                    <BadgeCheck className="w-3.5 h-3.5" />
+                    <span>{mergedUser.verified ? 'موثق ✓' : 'توثيق'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isOwnerActionPending}
+                    onClick={() => {
+                      const amt = Math.max(1, parseInt(customCoinsDelta || '500', 10) || 500);
+                      runOwnerModeration(
+                        'adjust_coins',
+                        { delta: amt },
+                        `تم شحن +${amt} كوينز لحساب ${mergedUser.name} 🪙`,
+                        { coins: (mergedUser.coins || 0) + amt }
+                      );
+                    }}
+                    className="py-2 px-2 rounded-xl text-[10.5px] font-black bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-700 flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Coins className="w-3.5 h-3.5" />
+                    <span>+{customCoinsDelta || '500'} 🪙</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000000}
+                    value={customCoinsDelta}
+                    onChange={(e) => setCustomCoinsDelta(e.target.value)}
+                    placeholder="عدد الكوينز..."
+                    className="w-28 bg-white dark:bg-slate-800 border border-amber-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-900 dark:text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isOwnerActionPending}
+                    onClick={() => {
+                      const amt = Math.max(1, parseInt(customCoinsDelta || '500', 10) || 500);
+                      runOwnerModeration(
+                        'adjust_coins',
+                        { delta: -amt },
+                        `تم خصم ${amt} كوينز من حساب ${mergedUser.name}`,
+                        { coins: Math.max(0, (mergedUser.coins || 0) - amt) }
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[10.5px] font-black cursor-pointer disabled:opacity-50"
+                  >
+                    خصم {customCoinsDelta || '500'}
+                  </button>
+                  <span className="text-[10.5px] font-bold text-slate-500 mr-auto tabular-nums">
+                    الرصيد: {(mergedUser.coins || 0).toLocaleString()} 🪙
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Structured Organized Info Rows */}
             <div className="bg-white dark:bg-slate-900 border border-sky-100 dark:border-slate-800 rounded-2xl divide-y divide-sky-100/80 dark:divide-slate-800 text-right shadow-2xs overflow-hidden">
@@ -530,16 +781,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <span className="font-black text-slate-900 dark:text-white truncate max-w-[60%]">
                   {statusLabel} • {currentRoomLabel}
                 </span>
-              </div>
-
-              <div className="px-4 py-3 space-y-1 text-xs">
-                <span className="text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1.5">
-                  <Info className="w-3.5 h-3.5 text-[#1E96E8]" />
-                  <span>معلوماتي</span>
-                </span>
-                <p className="text-slate-800 dark:text-slate-200 font-semibold leading-relaxed">
-                  {mergedUser.bio?.trim() || 'عضو في مجتمع شات مصر'}
-                </p>
               </div>
             </div>
 

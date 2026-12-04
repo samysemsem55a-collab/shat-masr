@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../../types/chat';
-import { syncUserProfileToFirebase } from '../../services/firebase';
+import { claimVerifiedLudoWinCoinsApi } from '../../services/firebase';
 import { AvatarWithFrame } from '../../components/AvatarWithFrame';
 import { VerifiedBadge } from '../../utils/verifiedBadge';
 import { sounds } from '../../utils/soundEffects';
@@ -608,6 +608,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const golden7BotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draftShareMatchIdRef = useRef<string>(`ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const [exitConfirmMode, setExitConfirmMode] = useState<'close_window' | 'leave_match' | null>(null);
+  const [verifiedWinCoins, setVerifiedWinCoins] = useState<number>(0);
   const [boardBurst, setBoardBurst] = useState<{
     id: number;
     row: number;
@@ -667,6 +668,8 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const botTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noMoveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stepTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const stepRafRef = useRef<number | null>(null);
+  const pendingMatchWriteRef = useRef<Promise<void>>(Promise.resolve());
   const prevCommittedTokensRef = useRef<Record<LudoColor, number[]> | null>(null);
   const localSteppingKeyRef = useRef<string | null>(null);
 
@@ -680,6 +683,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const clearStepTimers = () => {
+    if (stepRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(stepRafRef.current);
+      stepRafRef.current = null;
+    }
     stepTimersRef.current.forEach((t) => clearTimeout(t));
     stepTimersRef.current = [];
   };
@@ -729,46 +736,99 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const key = `${color}_${tokenIdx}`;
     localSteppingKeyRef.current = key;
     clearStepTimers();
-    const STEP_MS = adaptiveStepMsRef.current || 175;
+    const STEP_MS = Math.max(85, adaptiveStepMsRef.current || 175);
 
+    const finishSteps = () => {
+      stepRafRef.current = null;
+      onDone?.();
+      setSteppingTokens({});
+      setIsStepping(false);
+      localSteppingKeyRef.current = null;
+    };
+
+    // Single-hop (leaving home yard -1 -> 0) or fallback
     if (fromProg < 0 || toProg <= fromProg) {
       setSteppingTokens({ [key]: toProg });
       setIsStepping(true);
       if (!isLudoSoundMutedRef.current) {
         sounds.playLudoStep(1);
       }
-      const t = setTimeout(() => {
-        onDone?.();
-        setSteppingTokens({});
-        setIsStepping(false);
-        localSteppingKeyRef.current = null;
-      }, STEP_MS);
-      stepTimersRef.current.push(t);
+      if (typeof requestAnimationFrame === 'function') {
+        let prevTs = performance.now();
+        let elapsed = 0;
+        const tickSingle = (now: number) => {
+          const dt = Math.min(48, Math.max(0, now - prevTs));
+          prevTs = now;
+          elapsed += dt;
+          if (elapsed >= STEP_MS) {
+            finishSteps();
+            return;
+          }
+          stepRafRef.current = requestAnimationFrame(tickSingle);
+        };
+        stepRafRef.current = requestAnimationFrame(tickSingle);
+      } else {
+        const t = setTimeout(finishSteps, STEP_MS);
+        stepTimersRef.current.push(t);
+      }
       return;
     }
 
     const totalSteps = toProg - fromProg;
     setIsStepping(true);
 
-    for (let s = 1; s <= totalSteps; s++) {
-      const targetStep = fromProg + s;
-      const delayMs = s === 1 ? 16 : (s - 1) * STEP_MS + 16;
-      const t = setTimeout(() => {
-        setSteppingTokens({ [key]: targetStep });
-        if (!isLudoSoundMutedRef.current) {
-          sounds.playLudoStep(s);
-        }
-      }, delayMs);
-      stepTimersRef.current.push(t);
+    if (typeof requestAnimationFrame !== 'function') {
+      for (let s = 1; s <= totalSteps; s++) {
+        const targetStep = fromProg + s;
+        const delayMs = s === 1 ? 16 : (s - 1) * STEP_MS + 16;
+        const t = setTimeout(() => {
+          setSteppingTokens({ [key]: targetStep });
+          if (!isLudoSoundMutedRef.current) {
+            sounds.playLudoStep(s);
+          }
+        }, delayMs);
+        stepTimersRef.current.push(t);
+      }
+      const endT = setTimeout(finishSteps, totalSteps * STEP_MS + 36);
+      stepTimersRef.current.push(endT);
+      return;
     }
 
-    const endT = setTimeout(() => {
-      onDone?.();
-      setSteppingTokens({});
-      setIsStepping(false);
-      localSteppingKeyRef.current = null;
-    }, totalSteps * STEP_MS + 36);
-    stepTimersRef.current.push(endT);
+    let currentStep = 1;
+    setSteppingTokens({ [key]: fromProg + 1 });
+    if (!isLudoSoundMutedRef.current) {
+      sounds.playLudoStep(1);
+    }
+
+    let prevTs = performance.now();
+    let accumMs = 0;
+    const tick = (now: number) => {
+      const dt = Math.min(48, Math.max(0, now - prevTs));
+      prevTs = now;
+      accumMs += dt;
+
+      if (currentStep < totalSteps) {
+        if (accumMs >= STEP_MS) {
+          accumMs -= STEP_MS;
+          currentStep += 1;
+          setSteppingTokens({ [key]: fromProg + currentStep });
+          if (!isLudoSoundMutedRef.current) {
+            sounds.playLudoStep(currentStep);
+          }
+        }
+        stepRafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      // Allow final tile transform to settle smoothly before committing turn
+      if (accumMs >= STEP_MS * 0.85) {
+        finishSteps();
+        return;
+      }
+      stepRafRef.current = requestAnimationFrame(tick);
+    };
+
+    stepRafRef.current = requestAnimationFrame(tick);
   };
 
   useEffect(() => {
@@ -844,21 +904,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (settledMatchIdRef.current === settleKey) return;
     settledMatchIdRef.current = settleKey;
 
-    const storageKey = `shat_masr_ludo_awarded_${currentUser.id}`;
-    let alreadyPersistedAward = false;
-    try {
-      const raw = localStorage.getItem(storageKey);
-      const parsed: string[] = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed) && parsed.includes(settleKey)) {
-        alreadyPersistedAward = true;
-      } else {
-        const nextList = [...(Array.isArray(parsed) ? parsed : []), settleKey].slice(-60);
-        localStorage.setItem(storageKey, JSON.stringify(nextList));
-      }
-    } catch {}
-
     const winningSeat = activeMatch.seats.find((s) => s.color === activeMatch.winnerColor);
-    const didCurrentUserWin = winningSeat?.userId === currentUser.id;
+    const didCurrentUserWin = Boolean(
+      winningSeat && winningSeat.playerType === 'human' && winningSeat.userId === currentUser.id
+    );
     if (!isLudoSoundMutedRef.current) sounds.playLudoWinFanfare();
     try {
       confetti({ particleCount: didCurrentUserWin ? 130 : 85, spread: 85, origin: { y: 0.58 } });
@@ -870,21 +919,73 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       }, 260);
     } catch {}
 
+    const distinctHumanIds = new Set(
+      activeMatch.seats.filter((s) => s.playerType === 'human' && s.userId).map((s) => s.userId)
+    );
+    const isEligibleOnlineHumanMatch =
+      matchMode === 'online' &&
+      activeMatch.matchSource !== 'local' &&
+      distinctHumanIds.size >= 2;
+
     if (didCurrentUserWin) {
-      if (!alreadyPersistedAward) {
-        const prize = activeMatch.wager > 0 ? activeMatch.wager * activeMatch.seats.length + 50 : 50;
-        const nextBalance = coinsRef.current + prize;
-        coinsRef.current = nextBalance;
-        onUpdateCoins(nextBalance);
-        syncUserProfileToFirebase({ ...currentUser, coins: nextBalance }).catch(() => {});
-        toast.success(`🏆 مبروك الفوز باللودو! تم إضافة +${prize.toLocaleString()} كوينز لرصيدك 🎉`);
+      if (isEligibleOnlineHumanMatch && !activeMatch.coinsAwarded) {
+        let cancelled = false;
+        const claimServerReward = async () => {
+          try {
+            await pendingMatchWriteRef.current.catch(() => {});
+            await new Promise((r) => setTimeout(r, 320));
+            if (cancelled) return;
+            const res = await claimVerifiedLudoWinCoinsApi({
+              hostId: activeMatch.hostId,
+              matchId: activeMatch.id,
+            });
+            if (cancelled) return;
+            if (res.success) {
+              const awarded = Number(res.awardedCoins) || 0;
+              if (awarded > 0) setVerifiedWinCoins(awarded);
+              if (typeof res.nextCoins === 'number') {
+                coinsRef.current = res.nextCoins;
+                onUpdateCoins(res.nextCoins);
+              }
+              if (awarded > 0 && !res.alreadyAwarded) {
+                toast.success(`🏆 مبروك الفوز باللودو! تم اعتماد +${awarded.toLocaleString()} كوينز من السيرفر 🎉`);
+              } else {
+                toast.success('🏆 مبروك الفوز بمباراة اللودو!');
+              }
+            } else {
+              toast.success('🏆 مبروك الفوز بمباراة اللودو!');
+            }
+          } catch {
+            if (!cancelled) {
+              toast.success('🏆 مبروك الفوز بمباراة اللودو!');
+            }
+          }
+        };
+        claimServerReward();
+        return () => {
+          cancelled = true;
+        };
       } else {
+        if (typeof activeMatch.coinsAwardedAmount === 'number' && activeMatch.coinsAwardedAmount > 0) {
+          setVerifiedWinCoins(activeMatch.coinsAwardedAmount);
+        }
         toast.success('🏆 مبروك الفوز بمباراة اللودو!');
       }
     } else {
       toast.info(`🏆 فاز ${winningSeat?.name || activeMatch.winnerName || 'اللاعب'} في لعبة اللودو!`);
     }
-  }, [activeMatch?.status, activeMatch?.winnerColor, activeMatch?.id, currentUser.id, onUpdateCoins]);
+  }, [
+    activeMatch?.status,
+    activeMatch?.winnerColor,
+    activeMatch?.id,
+    activeMatch?.hostId,
+    activeMatch?.matchSource,
+    activeMatch?.coinsAwarded,
+    activeMatch?.coinsAwardedAmount,
+    matchMode,
+    currentUser.id,
+    onUpdateCoins,
+  ]);
 
   const startLocalBotGame = (count: LudoPlayerCount, wagerOverride?: number) => {
     const activeWager = typeof wagerOverride === 'number' ? wagerOverride : wager;
@@ -938,11 +1039,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       golden7Used: false,
       lastActionText: 'بدأت المباراة! دورك لرمي النرد 🎲',
       winnerColor: null,
+      finishOrder: [],
+      coinsAwarded: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
     settledMatchIdRef.current = '';
     autoMovedTurnKeyRef.current = '';
+    setVerifiedWinCoins(0);
     setMatchMode('local');
     setOnlineHostRef(null);
     setActiveMatch(match);
@@ -1001,11 +1105,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       golden7Used: false,
       lastActionText: 'طاولة اللودو جاهزة • قم بدعوة اللاعبين المتصلين 🎲',
       winnerColor: null,
+      finishOrder: [],
+      coinsAwarded: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
     if (activateImmediately) {
       settledMatchIdRef.current = '';
+      setVerifiedWinCoins(0);
       setInvitedTargetIds(new Set());
       setMatchMode('online');
       setActiveMatch(match);
@@ -1185,19 +1292,40 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (!isLudoSoundMutedRef.current) sounds.playCoinsReward();
   };
 
+  const getNextActiveTurnIndex = (
+    seats: LudoSeat[],
+    currentIndex: number,
+    finishOrder: LudoColor[] = []
+  ): number => {
+    if (!seats.length) return 0;
+    for (let offset = 1; offset <= seats.length; offset++) {
+      const idx = (currentIndex + offset) % seats.length;
+      if (!finishOrder.includes(seats[idx].color)) {
+        return idx;
+      }
+    }
+    return currentIndex;
+  };
+
   const persistMatchPatch = (nextState: LudoMatchState, patch: Partial<LudoMatchState>) => {
     prevCommittedTokensRef.current = nextState.tokens;
     setActiveMatch(nextState);
     if (matchMode === 'online' && onlineHostRef) {
-      updateLudoMatch(onlineHostRef.hostId, onlineHostRef.matchId, patch).catch(() => {});
+      pendingMatchWriteRef.current = updateLudoMatch(onlineHostRef.hostId, onlineHostRef.matchId, patch).catch(
+        () => {}
+      );
     }
   };
 
   const currentSeat = activeMatch?.seats[activeMatch.turnIndex] || null;
+  const isCurrentSeatFinished = Boolean(
+    activeMatch && currentSeat && (activeMatch.finishOrder || []).includes(currentSeat.color)
+  );
   const isMyTurn = Boolean(
     activeMatch &&
       activeMatch.status === 'playing' &&
       currentSeat &&
+      !isCurrentSeatFinished &&
       currentSeat.playerType === 'human' &&
       currentSeat.userId === currentUser.id
   );
@@ -1328,7 +1456,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         ...matchSnapshot.tokens,
         [color]: myTokens,
       };
-      const nextTurnIndex = (matchSnapshot.turnIndex + 1) % matchSnapshot.seats.length;
+      const nextTurnIndex = getNextActiveTurnIndex(
+        matchSnapshot.seats,
+        matchSnapshot.turnIndex,
+        matchSnapshot.finishOrder || []
+      );
       const nextSeat = matchSnapshot.seats[nextTurnIndex];
       const patch: Partial<LudoMatchState> = {
         tokens: nextTokens,
@@ -1404,18 +1536,57 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         showFloatingReaction(funnyCapture.reaction);
       } else if (landedOnSafeStar) {
         if (!isLudoSoundMutedRef.current) sounds.playLudoStarLand();
+        triggerBoardBurst(targetCoords[0], targetCoords[1], '⭐ أمان!', 'star');
       }
 
       if (didWin) {
+        const prevOrder = Array.isArray(matchSnapshot.finishOrder) ? matchSnapshot.finishOrder : [];
+        const nextFinishOrder: LudoColor[] = prevOrder.includes(color) ? [...prevOrder] : [...prevOrder, color];
+        const unfinishedSeats = matchSnapshot.seats.filter((s) => !nextFinishOrder.includes(s.color));
+
+        if (unfinishedSeats.length <= 1) {
+          const finalOrder =
+            unfinishedSeats.length === 1
+              ? [...nextFinishOrder, unfinishedSeats[0].color]
+              : nextFinishOrder;
+          const firstColor = finalOrder[0] || color;
+          const firstSeat = matchSnapshot.seats.find((s) => s.color === firstColor) || seat;
+          const patch: Partial<LudoMatchState> = {
+            tokens: nextTokens,
+            finishOrder: finalOrder,
+            status: 'finished',
+            winnerColor: firstColor,
+            winnerName: firstSeat.name,
+            diceValue: null,
+            phase: 'roll',
+            ...(funnyCapture ? { latestReaction: funnyCapture.reaction } : {}),
+            lastActionText: `🏆 انتهت المباراة! المركز الأول: ${firstSeat.name}`,
+          };
+          persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
+          return;
+        }
+
+        const rankPos = nextFinishOrder.length;
+        const firstColor = nextFinishOrder[0] || color;
+        const firstSeat = matchSnapshot.seats.find((s) => s.color === firstColor) || seat;
+        const nextTurnIndex = getNextActiveTurnIndex(matchSnapshot.seats, matchSnapshot.turnIndex, nextFinishOrder);
+        const nextSeat = matchSnapshot.seats[nextTurnIndex];
+        if (!isLudoSoundMutedRef.current) sounds.playLudoWinFanfare();
+        try {
+          confetti({ particleCount: 75, spread: 70, origin: { y: 0.58 } });
+        } catch {}
+
         const patch: Partial<LudoMatchState> = {
           tokens: nextTokens,
-          status: 'finished',
-          winnerColor: color,
-          winnerName: seat.name,
-          diceValue: null,
+          finishOrder: nextFinishOrder,
+          winnerColor: firstColor,
+          winnerName: firstSeat.name,
+          turnIndex: nextTurnIndex,
           phase: 'roll',
+          diceValue: null,
+          consecutiveSixes: 0,
           ...(funnyCapture ? { latestReaction: funnyCapture.reaction } : {}),
-          lastActionText: `🏆 فاز ${seat.name} بالمباراة!`,
+          lastActionText: `🏅 أنهى ${seat.name} في المركز #${rankPos}! تستمر المنافسة • الدور لـ ${nextSeat?.name}`,
         };
         persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
         return;
@@ -1424,7 +1595,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const bonusTurn = dice === 6 || capturedOpponent || reachedGoal;
       const nextTurnIndex = bonusTurn
         ? matchSnapshot.turnIndex
-        : (matchSnapshot.turnIndex + 1) % matchSnapshot.seats.length;
+        : getNextActiveTurnIndex(matchSnapshot.seats, matchSnapshot.turnIndex, matchSnapshot.finishOrder || []);
       const nextSeat = matchSnapshot.seats[nextTurnIndex];
 
       const actionMsg = captureText
@@ -1453,7 +1624,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const performDiceRoll = (matchSnapshot: LudoMatchState) => {
     if (isRolling || isStepping || matchSnapshot.status !== 'playing' || matchSnapshot.phase !== 'roll') return;
     const seat = matchSnapshot.seats[matchSnapshot.turnIndex];
-    if (!seat) return;
+    if (!seat || (matchSnapshot.finishOrder || []).includes(seat.color)) return;
 
     setIsRolling(true);
     if (!isLudoSoundMutedRef.current) sounds.playDiceRoll();
@@ -1498,7 +1669,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const nextSixes = rolled === 6 ? (matchSnapshot.consecutiveSixes || 0) + 1 : 0;
 
       if (nextSixes >= 3) {
-        const nextTurn = (matchSnapshot.turnIndex + 1) % matchSnapshot.seats.length;
+        const nextTurn = getNextActiveTurnIndex(
+          matchSnapshot.seats,
+          matchSnapshot.turnIndex,
+          matchSnapshot.finishOrder || []
+        );
         const nextSeat = matchSnapshot.seats[nextTurn];
         const patch: Partial<LudoMatchState> = {
           diceValue: 6,
@@ -1528,7 +1703,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         });
         if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
         noMoveTimerRef.current = setTimeout(() => {
-          const nextTurn = (matchSnapshot.turnIndex + 1) % matchSnapshot.seats.length;
+          const nextTurn = getNextActiveTurnIndex(
+            matchSnapshot.seats,
+            matchSnapshot.turnIndex,
+            matchSnapshot.finishOrder || []
+          );
           const nextSeat = matchSnapshot.seats[nextTurn];
           const passPatch: Partial<LudoMatchState> = {
             turnIndex: nextTurn,
@@ -1586,7 +1765,25 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (!activeMatch || activeMatch.status !== 'playing' || isStepping || isRolling) return;
     if (matchMode === 'online' && activeMatch.hostId !== currentUser.id) return;
     const seat = activeMatch.seats[activeMatch.turnIndex];
-    if (!seat || seat.playerType !== 'bot') return;
+    if (!seat) return;
+    if ((activeMatch.finishOrder || []).includes(seat.color)) {
+      const nextTurn = getNextActiveTurnIndex(
+        activeMatch.seats,
+        activeMatch.turnIndex,
+        activeMatch.finishOrder || []
+      );
+      if (nextTurn !== activeMatch.turnIndex) {
+        const patch: Partial<LudoMatchState> = {
+          turnIndex: nextTurn,
+          phase: 'roll',
+          diceValue: null,
+          consecutiveSixes: 0,
+        };
+        persistMatchPatch({ ...activeMatch, ...patch }, patch);
+      }
+      return;
+    }
+    if (seat.playerType !== 'bot') return;
 
     if (botTimerRef.current) clearTimeout(botTimerRef.current);
     if (golden7BotTimerRef.current) clearTimeout(golden7BotTimerRef.current);
@@ -1644,7 +1841,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           activeMatch.hostId === currentUser.id;
         if (!canSkip) return;
         timedOutTurnKeyRef.current = turnKey;
-        const nextTurn = (activeMatch.turnIndex + 1) % Math.max(1, activeMatch.seats.length);
+        const nextTurn = getNextActiveTurnIndex(
+          activeMatch.seats,
+          activeMatch.turnIndex,
+          activeMatch.finishOrder || []
+        );
         const nextSeat = activeMatch.seats[nextTurn];
         const patch: Partial<LudoMatchState> = {
           turnIndex: nextTurn,
@@ -1702,6 +1903,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     stopLudoMic();
     setIsStepping(false);
     setSteppingTokens({});
+    setVerifiedWinCoins(0);
     setActiveMatch(null);
     setOnlineHostRef(null);
     setShowInvitePicker(false);
@@ -1735,6 +1937,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       isMovable: boolean;
       isStepActive: boolean;
       isInactiveSeat: boolean;
+      isOnSafeStar: boolean;
       avatar?: string;
       isBot?: boolean;
       key: string;
@@ -1764,6 +1967,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         const progress = typeof stepProg === 'number' ? stepProg : committedProg;
         const [rawRow, rawCol] = getTokenBoardCoords(color, progress, tokenIdx);
         const [row, col] = rotateCoords(rawRow, rawCol, boardRotSteps);
+        const globalTrackIdx =
+          !isInactive && progress >= 0 && progress <= 50 ? getGlobalTrackIndex(color, progress) : null;
+        const isOnSafeStar = globalTrackIdx !== null && SAFE_TRACK_INDICES.has(globalTrackIdx);
         const isMovable =
           !isInactive &&
           isMyTurn &&
@@ -1779,6 +1985,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           isMovable,
           isStepActive: typeof stepProg === 'number',
           isInactiveSeat: isInactive,
+          isOnSafeStar,
           avatar: resolvedAvatar,
           isBot: seat?.playerType === 'bot',
           key,
@@ -2162,10 +2369,33 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       return <div key={`spacer_${seatColor}`} className="h-[54px] sm:h-[58px]" aria-hidden="true" />;
     }
     const seat = activeMatch.seats[seatIdx];
-    const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx;
+    const finishOrder = Array.isArray(activeMatch.finishOrder) ? activeMatch.finishOrder : [];
+    const finishRankIdx = finishOrder.indexOf(seat.color);
+    const isFinishedSeat = finishRankIdx >= 0;
+    const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx && !isFinishedSeat;
     const isSelfSeat = seat.userId === currentUser.id;
     const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
     const isReacting = visibleReaction && visibleReaction.color === seat.color;
+
+    const cornerRankBadge = (() => {
+      if (finishRankIdx === 0) {
+        return { label: 'تاج 1 👑', cls: 'bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 border-white/70' };
+      }
+      if (finishRankIdx === 1) {
+        return activeMatch.seats.length === 2 && activeMatch.status === 'finished'
+          ? { label: 'خاسر 😅', cls: 'bg-slate-800/90 text-slate-200 border-white/25' }
+          : { label: 'تاج 2 🥈', cls: 'bg-gradient-to-r from-slate-200 to-slate-300 text-slate-900 border-white/70' };
+      }
+      if (finishRankIdx === 2) {
+        return activeMatch.seats.length === 3 && activeMatch.status === 'finished'
+          ? { label: 'خاسر 😅', cls: 'bg-slate-800/90 text-slate-200 border-white/25' }
+          : { label: 'تاج 3 🥉', cls: 'bg-gradient-to-r from-amber-600 to-orange-700 text-white border-amber-200/70' };
+      }
+      if (finishRankIdx >= 3) {
+        return { label: 'خاسر 😅', cls: 'bg-slate-800/90 text-slate-200 border-white/25' };
+      }
+      return null;
+    })();
 
     const onlineUserRecord = !isSelfSeat
       ? allOnlineUsers.find((u) => u.id === seat.userId)
@@ -2372,9 +2602,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         >
           {isReacting && (
             <div
-              className={`absolute ${isTopRow ? '-bottom-6' : '-top-6'} ${
+              key={visibleReaction.id}
+              className={`ludo-emote-pop-fade absolute ${isTopRow ? '-bottom-6' : '-top-6'} ${
                 align === 'left' ? 'left-2' : 'right-2'
-              } z-50 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-1 whitespace-nowrap pointer-events-none animate-bounce`}
+              } z-50 px-2.5 py-0.5 rounded-full bg-white text-slate-900 border-2 border-amber-400 shadow-xl flex items-center gap-1 whitespace-nowrap pointer-events-none`}
             >
               <span
                 className={`text-sm leading-none ${
@@ -2430,11 +2661,17 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                     {finishedCount}/4
                   </span>
                 </div>
-                {isTurn && (
+                {cornerRankBadge ? (
+                  <span
+                    className={`px-1.5 py-[1px] rounded border text-[8px] font-black shrink-0 leading-none shadow-xs ${cornerRankBadge.cls}`}
+                  >
+                    {cornerRankBadge.label}
+                  </span>
+                ) : isTurn ? (
                   <span className="px-1 py-[1px] rounded bg-amber-300 text-slate-950 text-[8px] font-black shrink-0 leading-none shadow-xs">
                     {isMyTurn ? 'دورك' : 'يلعب'}
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
           </div>
@@ -2645,6 +2882,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   }}
                   className={`relative flex items-center justify-center shrink-0 pointer-events-none ${pinSizeClass}`}
                 >
+                  {token.isOnSafeStar && !token.isInactiveSeat && !token.isStepActive && (
+                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1 py-[0.5px] rounded-full bg-amber-300/95 text-slate-950 border border-white/85 text-[6.5px] font-black leading-none shadow-xs whitespace-nowrap pointer-events-none z-50">
+                      أمان
+                    </span>
+                  )}
                   <span className={`w-full h-full flex items-center justify-center ${token.isMovable ? 'animate-bounce' : ''}`}>
                     <LudoTeardropPin
                       color={token.color}
@@ -2735,24 +2977,61 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             );
           })()}
 
-        {activeMatch.status === 'finished' && (
-          <div className="w-full p-2 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-xl border border-amber-200/70">
-            <div className="flex items-center gap-2 min-w-0">
-              <Crown className="w-5 h-5 text-yellow-200 shrink-0" />
-              <span className="text-xs sm:text-sm font-black truncate">
-                انتهت الجولة! الفائز: {activeMatch.winnerName} (+50 🪙)
-              </span>
+        {activeMatch.status === 'finished' && (() => {
+          const rawOrder = Array.isArray(activeMatch.finishOrder) && activeMatch.finishOrder.length > 0
+            ? activeMatch.finishOrder
+            : [
+                ...(activeMatch.winnerColor ? [activeMatch.winnerColor] : []),
+                ...activeMatch.seats.map((s) => s.color).filter((c) => c !== activeMatch.winnerColor),
+              ];
+          const displayAward = verifiedWinCoins > 0 ? verifiedWinCoins : activeMatch.coinsAwardedAmount || 0;
+          return (
+            <div className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white space-y-2 shadow-xl border border-amber-200/70">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Crown className="w-5 h-5 text-yellow-200 shrink-0" />
+                  <span className="text-xs sm:text-sm font-black truncate">
+                    انتهت الجولة! الفائز: {activeMatch.winnerName}
+                    {displayAward > 0 ? ` (+${displayAward} 🪙)` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExitMatch}
+                  className="px-3 py-1 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>جولة جديدة</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {rawOrder.map((c, idx) => {
+                  const s = activeMatch.seats.find((seatItem) => seatItem.color === c);
+                  if (!s) return null;
+                  const isLastLoser = idx === rawOrder.length - 1 && idx > 0;
+                  const medal =
+                    idx === 0
+                      ? 'تاج 1 👑'
+                      : isLastLoser
+                      ? 'خاسر 😅'
+                      : idx === 1
+                      ? 'تاج 2 🥈'
+                      : 'تاج 3 🥉';
+                  return (
+                    <span
+                      key={c}
+                      className="px-2 py-0.5 rounded-full bg-black/25 border border-white/25 text-[10px] font-black flex items-center gap-1"
+                    >
+                      <span>{medal}</span>
+                      <span>•</span>
+                      <span className="truncate max-w-[95px]">{s.name}</span>
+                    </span>
+                  );
+                })}
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleExitMatch}
-              className="px-3 py-1 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>جولة جديدة</span>
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Animated Quick Emojis Strip Directly Above Phrases Bar */}
         <div className="flex items-center justify-between gap-1 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none shadow-sm">

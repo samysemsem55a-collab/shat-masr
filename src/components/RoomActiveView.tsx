@@ -812,7 +812,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [raisedHandUserIds, setRaisedHandUserIds] = useState<string[]>([]);
   const [isHandRaised, setIsHandRaised] = useState(false);
   const isLiveAudioRoom = room.roomType === 'live_audio' || room.category === 'live_audio';
-  const lastSentSpamRef = useRef<{ text: string; ts: number }>({ text: '', ts: 0 });
+  const lastSentSpamRef = useRef<{ ts: number; recentTexts: string[] }>({ ts: 0, recentTexts: [] });
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitedUserIds, setInvitedUserIds] = useState<Record<string, boolean>>({});
@@ -1915,11 +1915,19 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     }
 
     const now = Date.now();
-    if (lastSentSpamRef.current.text === text && now - lastSentSpamRef.current.ts < 2000) {
-      toast.warning('يرجى الانتظار ثانيتين قبل تكرار نفس الرسالة ⏳');
+    if (now - lastSentSpamRef.current.ts < 1000) {
+      toast.warning('يرجى الانتظار ثانية واحدة بين كل رسالة وأخرى ⏳');
       return;
     }
-    lastSentSpamRef.current = { text, ts: now };
+    const prevRecent = lastSentSpamRef.current.recentTexts;
+    if (prevRecent.length >= 4 && prevRecent.slice(-4).every((t) => t === text)) {
+      toast.warning('لا يمكن إرسال نفس الرسالة 5 مرات متتالية 🚫');
+      return;
+    }
+    lastSentSpamRef.current = {
+      ts: now,
+      recentTexts: [...prevRecent, text].slice(-4),
+    };
 
     const tempId = `room_${now}_${Math.random().toString(36).slice(2, 7)}`;
     const msgPayload: Partial<Message> = {
@@ -3398,27 +3406,29 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               }}
               className={
                 isPrivilegedJoin
-                  ? `pointer-events-auto cursor-pointer ${sizeTierClass} rounded-2xl border backdrop-blur-md font-black flex items-center justify-center gap-2 max-w-[94vw] transition-transform active:scale-95 ${joinMeta.joinBannerClass}`
+                  ? `pointer-events-auto cursor-pointer ${sizeTierClass} rounded-2xl border backdrop-blur-md font-black flex flex-col items-center justify-center text-center gap-1 max-w-[94vw] transition-transform active:scale-95 ${joinMeta.joinBannerClass}`
                   : 'pointer-events-auto cursor-pointer px-3 py-1 rounded-full bg-white/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold shadow-2xs flex items-center justify-center gap-1.5 max-w-[90vw] transition-transform active:scale-95'
               }
               title="اضغط للتفاعل مع العضو"
             >
               {isPrivilegedJoin ? (
                 <>
-                  <AvatarWithFrame
-                    user={{
-                      id: activeJoinNotice.userId,
-                      name: activeJoinNotice.name,
-                      avatar: activeJoinNotice.avatar,
-                      role: noticeRole,
-                      vipBadge: activeJoinNotice.vipBadge,
-                    }}
-                    size="xs"
-                  />
-                  <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
-                    {joinMeta.label}
-                  </span>
-                  <span className="truncate">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <AvatarWithFrame
+                      user={{
+                        id: activeJoinNotice.userId,
+                        name: activeJoinNotice.name,
+                        avatar: activeJoinNotice.avatar,
+                        role: noticeRole,
+                        vipBadge: activeJoinNotice.vipBadge,
+                      }}
+                      size="xs"
+                    />
+                    <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
+                      {joinMeta.label}
+                    </span>
+                  </div>
+                  <span className="leading-[1.35] break-words">
                     انضم <span className={joinMeta.nameColorDarkClass}>{activeJoinNotice.name}</span> إلى {room.title}
                   </span>
                 </>
@@ -3710,25 +3720,27 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               >
                 <div
                   dir="rtl"
-                  className={`max-w-[94%] sm:max-w-lg ${inlineRankScale} rounded-2xl border font-black leading-[1.45] flex items-center justify-center gap-2 backdrop-blur-md ${joinMeta.joinBannerClass}`}
+                  className={`max-w-[94%] sm:max-w-lg ${inlineRankScale} rounded-2xl border font-black leading-[1.4] flex flex-col items-center justify-center text-center gap-1 backdrop-blur-md ${joinMeta.joinBannerClass}`}
                 >
-                  <AvatarWithFrame
-                    user={{
-                      id: msg.senderId,
-                      name: msg.senderName || 'عضو',
-                      avatar: msg.senderAvatar,
-                      role: msg.senderRole,
-                      vipBadge: msg.senderVipBadge,
-                    }}
-                    size="xs"
-                  />
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: joinMeta.joinDotColor }}
-                  />
-                  <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
-                    {joinMeta.label}
-                  </span>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <AvatarWithFrame
+                      user={{
+                        id: msg.senderId,
+                        name: msg.senderName || 'عضو',
+                        avatar: msg.senderAvatar,
+                        role: msg.senderRole,
+                        vipBadge: msg.senderVipBadge,
+                      }}
+                      size="xs"
+                    />
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: joinMeta.joinDotColor }}
+                    />
+                    <span className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-black border shrink-0 ${joinMeta.badgeClass}`}>
+                      {joinMeta.label}
+                    </span>
+                  </div>
                   <span className="whitespace-normal break-words text-center">
                     انضم <span className={joinMeta.nameColorDarkClass}>{msg.senderName || 'عضو'}</span> إلى الشات
                   </span>

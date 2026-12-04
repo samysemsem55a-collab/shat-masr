@@ -1,251 +1,158 @@
 import { ChatWallpaper } from '../types/chat';
 
+const DEFAULT_ILLUSTRATED_PATTERN_SVG = encodeURIComponent(
+  `<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180' fill='none'>
+    <g stroke='#1e40af' stroke-opacity='0.12' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'>
+      <rect x='14' y='16' width='26' height='18' rx='6'/>
+      <path d='M20 34l-3 6 8-6'/>
+      <circle cx='22' cy='25' r='1.4' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='27' cy='25' r='1.4' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='32' cy='25' r='1.4' fill='#1e40af' fill-opacity='0.12'/>
+      <path d='M90 14l4 8 9 1-6.5 6 1.5 9-8-4.5-8 4.5 1.5-9-6.5-6 9-1z'/>
+      <path d='M138 28c0-6 5-10 10-10s10 4 10 10c0 8-10 14-10 14s-10-6-10-14z'/>
+      <rect x='18' y='74' width='24' height='24' rx='5'/>
+      <circle cx='25' cy='81' r='2' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='35' cy='81' r='2' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='30' cy='86' r='2' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='25' cy='91' r='2' fill='#1e40af' fill-opacity='0.12'/>
+      <circle cx='35' cy='91' r='2' fill='#1e40af' fill-opacity='0.12'/>
+      <path d='M78 88l14-24 14 24z'/>
+      <path d='M96 88l10-16 10 16z'/>
+      <path d='M140 72c4 0 7 3 7 7s-3 7-7 7c-2 0-4-1-5-2 4 0 6-2 6-5s-2-5-6-5c1-1 3-2 5-2z'/>
+      <path d='M22 134l4 8 8 1-6 6 1 8-7-4-7 4 1-8-6-6 8-1z'/>
+      <rect x='74' y='128' width='30' height='20' rx='7'/>
+      <path d='M98 148l4 6-8-6'/>
+      <path d='M136 130l6 10h12l6-10-7 4-5-6-5 6z'/>
+      <rect x='138' y='142' width='20' height='4' rx='2'/>
+    </g>
+    <g fill='#0284c7' fill-opacity='0.09'>
+      <circle cx='62' cy='48' r='2.2'/>
+      <circle cx='120' cy='58' r='1.8'/>
+      <circle cx='58' cy='112' r='2'/>
+      <circle cx='124' cy='114' r='2.2'/>
+      <circle cx='164' cy='102' r='1.8'/>
+    </g>
+  </svg>`
+);
+
+// Default crisp illustrated wallpaper + exact 5 custom wallpapers
 export const CHAT_WALLPAPERS: ChatWallpaper[] = [
   {
     id: 'wp_clean_default',
-    name: 'الافتراضي الهادئ ☁️',
-    description: 'خلفية ناعمة ونظيفة بدون صور أو نقوش لتركيز ووضوح كامل للمحادثات الخاصة.',
-    thumbnail: '☁️',
+    name: 'الافتراضي المصور ✨',
+    description: 'خلفية افتراضية بنقوش رسومية واضحة ومتناسقة تمنحك راحة ووضوحاً مثالياً في قراءة الرسائل.',
+    thumbnail: '✨',
     style: {
-      backgroundColor: '#f6f8fc'
+      backgroundColor: '#eef4fb',
+      backgroundImage: `url("data:image/svg+xml,${DEFAULT_ILLUSTRATED_PATTERN_SVG}")`,
+      backgroundSize: '180px 180px',
+      backgroundRepeat: 'repeat',
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'الافتراضي النظيف'
+    tag: 'الافتراضي الواضح',
   },
   {
     id: 'wp_white_gold_doodle',
-    name: 'نقوش ذهبية على خلفية بيضاء 👑',
-    description: 'خلفية بيضاء راقية برسومات ونقوش ذهبية هادئة مريحة وواضحة للمحادثات الخاصة.',
+    name: 'نقوش ذهبية فاخرة 👑',
+    description: 'خلفية بيضاء راقية برسومات ونقوش ذهبية هادئة ومريحة للعين.',
     thumbnail: '👑',
     style: {
-      backgroundColor: '#ffffff',
+      backgroundColor: '#fffdf7',
       backgroundImage: "url('/assets/wallpapers/chat_doodle_gold.svg')",
-      backgroundSize: '240px 240px',
-      backgroundRepeat: 'repeat'
+      backgroundSize: '230px 230px',
+      backgroundRepeat: 'repeat',
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'رسومات شات خاصة'
+    tag: 'رسومات شات',
   },
   {
     id: 'wp_nature_nile_sunset',
     name: 'غروب النيل الساحر 🌅',
-    description: 'منظر طبيعي خلاب لغروب الشمس الذهبي على ضفاف نهر النيل والمراكب الشراعية.',
+    description: 'منظر طبيعي خلاب لغروب الشمس الذهبي على ضفاف نهر النيل.',
     thumbnail: '🌅',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.25), rgba(15, 23, 42, 0.45)), url('/assets/wallpapers/nature_nile_sunset.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(15, 23, 42, 0.25), rgba(15, 23, 42, 0.48)), url('/assets/wallpapers/nature_nile_sunset.jpg')",
       backgroundSize: 'cover',
       backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
+      backgroundRepeat: 'no-repeat',
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'مناظر طبيعية 🌿'
+    tag: 'مناظر طبيعية 🌿',
   },
   {
     id: 'wp_nature_sea_alexandria',
     name: 'بحر الإسكندرية والشاطئ 🌊',
-    description: 'مشهد طبيعي صافٍ لأمواج البحر الفيروزية والشاطئ تحت سماء مشرقة.',
+    description: 'مشهد طبيعي صافٍ لأمواج البحر الفيروزية وشاطئ الإسكندرية.',
     thumbnail: '🌊',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.22), rgba(15, 23, 42, 0.40)), url('/assets/wallpapers/sea_alexandria.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(15, 23, 42, 0.20), rgba(15, 23, 42, 0.38)), url('/assets/wallpapers/sea_alexandria.jpg')",
       backgroundSize: 'cover',
       backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
+      backgroundRepeat: 'no-repeat',
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'مناظر طبيعية 🌊'
-  },
-  {
-    id: 'wp_nature_clear_sky',
-    name: 'السماء الصافية والغيوم ☁️',
-    description: 'سماء زرقاء صافية وغيوم بيضاء ناعمة تضفي هدوءاً وصفاءً على المحادثة.',
-    thumbnail: '☁️',
-    style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.16), rgba(15, 23, 42, 0.34)), url('/assets/wallpapers/nature_clear_sky.jpg')",
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'مناظر طبيعية 🌿'
-  },
-  {
-    id: 'wp_nature_starry_oasis',
-    name: 'سماء الواحة المرصعة بالنجوم 🌌',
-    description: 'أجواء ليلية طبيعية هادئة تحت السماء والنجوم وانعكاس القمر على المياه.',
-    thumbnail: '🌌',
-    style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(8, 12, 21, 0.35), rgba(8, 12, 21, 0.55)), url('/assets/wallpapers/nature_starry_oasis.jpg')",
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'مناظر طبيعية 🌿'
-  },
-  {
-    id: 'wp_doodle_custom',
-    name: 'نقوش وتطريز الشات الرسمية 💬',
-    description: 'الخلفية الكلاسيكية بنقوش التطريز العربية الهادئة للمحادثات الخاصة.',
-    thumbnail: '💬',
-    style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(13, 20, 36, 0.42), rgba(13, 20, 36, 0.58)), url('/assets/wallpapers/chat_embroidery_official.jpg')",
-      backgroundColor: '#0f172a',
-      backgroundSize: '360px',
-      backgroundRepeat: 'repeat'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'رسومات شات خاصة'
+    tag: 'مناظر طبيعية 🌊',
   },
   {
     id: 'wp_egypt_gold',
-    name: 'أهرامات الجيزة وسحر النيل 🏺',
-    description: 'الخلفية الأيقونية المستوحاة من حضارة مصر والأهرامات الذهبية ونهر النيل الخالد.',
+    name: 'أهرامات الجيزة وسحر مصر 🏺',
+    description: 'خلفية أيقونية مستوحاة من حضارة مصر والأهرامات الذهبية.',
     thumbnail: '🏺',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(8, 12, 21, 0.40), rgba(8, 12, 21, 0.68)), url('/assets/wallpapers/egypt_chat_bg.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(8, 12, 21, 0.38), rgba(8, 12, 21, 0.65)), url('/assets/wallpapers/egypt_chat_bg.jpg')",
       backgroundSize: 'cover',
       backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
+      backgroundRepeat: 'no-repeat',
     },
     priceCoins: 0,
     isPremium: false,
-    tag: 'مجاني للجميع'
-  },
-  {
-    id: 'wp_egypt_sunset',
-    name: 'غروب ولاد البلد الذهبي 🌅',
-    description: 'دفء شمس الأصيل على ضفاف النيل مع لمسات دافئة تمنح المحادثات هيبة وألفة.',
-    thumbnail: '🌅',
-    style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(124, 45, 18, 0.36), rgba(8, 12, 21, 0.68)), url('/assets/wallpapers/egypt_chat_bg.jpg')",
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'مجاني للجميع'
-  },
-  {
-    id: 'wp_doodle_arab',
-    name: 'النقوش والزخارف الشرقية 🕌',
-    description: 'زخارف إسلامية وشرقية مرسومة بنعومة تعكس روح المجالس العربية التراثية الأصيلة.',
-    thumbnail: '🕌',
-    style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(8, 12, 21, 0.88), rgba(8, 12, 21, 0.94)), url('/assets/wallpapers/doodle_chat_bg.jpg')",
-      backgroundSize: '340px',
-      backgroundRepeat: 'repeat'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'رسومات شات خاصة'
+    tag: 'معالم مصر',
   },
   {
     id: 'wp_cairo_night',
-    name: 'سحر كورنيش القاهرة وبرج الجزيرة ليلاً 🗼',
-    description: 'أضواء القاهرة الساهرة على النيل وبرج القاهرة المتلألئ بتدرجات النيلي والأصفر الذهبي.',
-    thumbnail: '🗼',
+    name: 'ليالي الواحة والنجوم 🌌',
+    description: 'أجواء ليلية ساحرة تحت السماء المرصعة بالنجوم وانعكاس القمر.',
+    thumbnail: '🌌',
     style: {
-      backgroundImage: "radial-gradient(ellipse at 50% 100%, rgba(217, 119, 6, 0.28), transparent 60%), radial-gradient(circle at 80% 20%, rgba(99, 102, 241, 0.25), transparent 45%), linear-gradient(180deg, #070a12 0%, #0d1322 50%, #151b2e 100%)",
-      backgroundSize: 'cover'
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(8, 12, 21, 0.35), rgba(8, 12, 21, 0.58)), url('/assets/wallpapers/nature_starry_oasis.jpg')",
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+      backgroundRepeat: 'no-repeat',
     },
     priceCoins: 150,
     isPremium: true,
-    tag: 'أجواء ليلية ساحرة'
+    tag: 'أجواء ليلية VIP',
   },
-  {
-    id: 'wp_royal_palace',
-    name: 'قصر عابدين والعروبة الملكية 👑',
-    description: 'فخامة ملكية مستوحاة من قصور مصر التاريخية بالزمرد الأخضر والذهب الخالص.',
-    thumbnail: '👑',
-    style: {
-      backgroundImage: "radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.25), transparent 50%), radial-gradient(circle at 10% 90%, rgba(16, 185, 129, 0.2), transparent 40%), linear-gradient(180deg, #051614 0%, #08241f 50%, #041210 100%)",
-      backgroundSize: 'cover'
-    },
-    priceCoins: 250,
-    isPremium: true,
-    tag: 'طابع ملكي VIP'
-  },
-  {
-    id: 'wp_alex_turquoise',
-    name: 'سحر عروس المتوسط والإسكندرية 🌊',
-    description: 'أمواج الإسكندرية الفيروزية وزرقة البحر الأبيض المتوسط بروح صيفية منعشة.',
-    thumbnail: '🌊',
-    style: {
-      backgroundImage: "radial-gradient(circle at 50% 10%, rgba(6, 182, 212, 0.25), transparent 60%), linear-gradient(180deg, #051524 0%, #09253d 50%, #03101c 100%)",
-      backgroundSize: 'cover'
-    },
-    priceCoins: 200,
-    isPremium: true,
-    tag: 'أجواء ساحلية منعشة'
-  },
-  {
-    id: 'wp_desert_stars',
-    name: 'ليالي البادية والنجوم والرمال ⛺',
-    description: 'هدوء رمال البادية تحت قبة سماوية مرصعة بملايين النجوم اللامعة.',
-    thumbnail: '⛺',
-    style: {
-      backgroundImage: "radial-gradient(ellipse at 50% 80%, rgba(217, 119, 6, 0.2), transparent 50%), radial-gradient(circle at 30% 20%, rgba(168, 85, 247, 0.2), transparent 40%), linear-gradient(180deg, #0b0d19 0%, #171126 50%, #0b0714 100%)",
-      backgroundSize: 'cover'
-    },
-    priceCoins: 200,
-    isPremium: true,
-    tag: 'هدوء وسكون الصحراء'
-  },
-  {
-    id: 'wp_fatimid_heritage',
-    name: 'قناديل المعز والقاهرة الفاطمية 🏮',
-    description: 'دفء الفوانيس النحاسية العتيقة بين أروقة شارع المعز وخان الخليلي التراثي.',
-    thumbnail: '🏮',
-    style: {
-      backgroundImage: "radial-gradient(circle at 50% 30%, rgba(251, 146, 60, 0.28), transparent 45%), radial-gradient(circle at 80% 80%, rgba(234, 88, 12, 0.15), transparent 40%), linear-gradient(180deg, #180d09 0%, #26140e 50%, #120906 100%)",
-      backgroundSize: 'cover'
-    },
-    priceCoins: 300,
-    isPremium: true,
-    tag: 'تراث أصيل وقناديل'
-  },
-  {
-    id: 'wp_minimal_dark',
-    name: 'النمط الكلاسيكي الداكن (Obsidian) 🖤',
-    description: 'تصميم فائق النقاء والأناقة باللون الأسود الملكي العميق المريح لعين القارئ.',
-    thumbnail: '🖤',
-    style: {
-      backgroundImage: "linear-gradient(180deg, #060911 0%, #0b101d 100%)",
-      backgroundSize: 'cover'
-    },
-    priceCoins: 0,
-    isPremium: false,
-    tag: 'مريح للعين'
-  }
 ];
 
 export const DEFAULT_CHAT_WALLPAPER_ID = 'wp_clean_default';
 
 export function getWallpaperStyleById(wallpaperId?: string): React.CSSProperties {
   if (!wallpaperId || wallpaperId === 'default' || wallpaperId === 'wp_clean_default') {
-    return {};
+    return CHAT_WALLPAPERS[0].style;
   }
-  const found = CHAT_WALLPAPERS.find(w => w.id === wallpaperId);
-  return found ? found.style : {};
+  const found = CHAT_WALLPAPERS.find((w) => w.id === wallpaperId);
+  return found ? found.style : CHAT_WALLPAPERS[0].style;
 }
 
 export interface RoomBackgroundTheme {
   id: string;
   name: string;
-  category: 'default' | 'nature' | 'gradient' | 'solid';
+  category: 'default' | 'nature' | 'scenic';
   previewLabel: string;
   style: React.CSSProperties;
   isDark?: boolean;
 }
 
+// Pure scenic & Egyptian natural landscapes — zero flat solid/gradient-only presets
 export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
   {
     id: 'default',
@@ -253,20 +160,20 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     category: 'default',
     previewLabel: 'افتراضي',
     style: {},
-    isDark: false
+    isDark: false,
   },
-  // Natural Landscape Backgrounds
   {
     id: 'nature_nile_sunset',
     name: 'غروب النيل الطبيعي 🌅',
     category: 'nature',
     previewLabel: 'طبيعة • غروب',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(15, 23, 42, 0.35), rgba(15, 23, 42, 0.55)), url('/assets/wallpapers/nature_nile_sunset.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(15, 23, 42, 0.35), rgba(15, 23, 42, 0.55)), url('/assets/wallpapers/nature_nile_sunset.jpg')",
       backgroundSize: 'cover',
-      backgroundPosition: 'center'
+      backgroundPosition: 'center',
     },
-    isDark: true
+    isDark: true,
   },
   {
     id: 'nature_sea_alexandria',
@@ -274,11 +181,12 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     category: 'nature',
     previewLabel: 'طبيعة • بحر',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(255, 255, 255, 0.30), rgba(224, 242, 254, 0.45)), url('/assets/wallpapers/sea_alexandria.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(255, 255, 255, 0.30), rgba(224, 242, 254, 0.45)), url('/assets/wallpapers/sea_alexandria.jpg')",
       backgroundSize: 'cover',
-      backgroundPosition: 'center'
+      backgroundPosition: 'center',
     },
-    isDark: false
+    isDark: false,
   },
   {
     id: 'nature_clear_sky',
@@ -286,11 +194,12 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     category: 'nature',
     previewLabel: 'طبيعة • سماء',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(255, 255, 255, 0.38), rgba(239, 246, 255, 0.55)), url('/assets/wallpapers/nature_clear_sky.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(255, 255, 255, 0.38), rgba(239, 246, 255, 0.55)), url('/assets/wallpapers/nature_clear_sky.jpg')",
       backgroundSize: 'cover',
-      backgroundPosition: 'center'
+      backgroundPosition: 'center',
     },
-    isDark: false
+    isDark: false,
   },
   {
     id: 'nature_starry_oasis',
@@ -298,169 +207,44 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     category: 'nature',
     previewLabel: 'طبيعة • ليل',
     style: {
-      backgroundImage: "linear-gradient(to bottom, rgba(8, 12, 21, 0.4), rgba(8, 12, 21, 0.62)), url('/assets/wallpapers/nature_starry_oasis.jpg')",
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(8, 12, 21, 0.4), rgba(8, 12, 21, 0.62)), url('/assets/wallpapers/nature_starry_oasis.jpg')",
       backgroundSize: 'cover',
-      backgroundPosition: 'center'
+      backgroundPosition: 'center',
     },
-    isDark: true
-  },
-  // Attractive Gradients (Light & Luminous)
-  {
-    id: 'grad_turquoise_breeze',
-    name: 'نسيم الفيروز الساحلي',
-    category: 'gradient',
-    previewLabel: 'تدرج فيروزي',
-    style: {
-      background: 'linear-gradient(135deg, #ecfeff 0%, #d1fae5 48%, #e0f2fe 100%)'
-    },
-    isDark: false
+    isDark: true,
   },
   {
-    id: 'grad_peach_sunset',
-    name: 'غروب الخوخ والورد',
-    category: 'gradient',
-    previewLabel: 'تدرج دافئ',
+    id: 'scene_giza_pyramids',
+    name: 'أهرامات الجيزة والنيل 🏺',
+    category: 'scenic',
+    previewLabel: 'معلم • مصر',
     style: {
-      background: 'linear-gradient(135deg, #fff1f2 0%, #ffedd5 50%, #fef3c7 100%)'
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(8, 12, 21, 0.36), rgba(8, 12, 21, 0.60)), url('/assets/wallpapers/egypt_chat_bg.jpg')",
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
     },
-    isDark: false
+    isDark: true,
   },
   {
-    id: 'grad_alexandria_sky',
-    name: 'سماء الإسكندرية الصافية',
-    category: 'gradient',
-    previewLabel: 'تدرج سماوي',
+    id: 'scene_green_meadow',
+    name: 'الحدائق والمروج الخضراء 🌿',
+    category: 'scenic',
+    previewLabel: 'طبيعة • مروج',
     style: {
-      background: 'linear-gradient(135deg, #eff6ff 0%, #e0e7ff 50%, #e0f2fe 100%)'
+      backgroundImage:
+        "linear-gradient(to bottom, rgba(255, 255, 255, 0.32), rgba(236, 253, 245, 0.48)), url('/assets/wallpapers/nature_green_meadow.jpg')",
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
     },
-    isDark: false
+    isDark: false,
   },
-  {
-    id: 'grad_lavender_dream',
-    name: 'لافندر حالم',
-    category: 'gradient',
-    previewLabel: 'تدرج بنفسجي',
-    style: {
-      background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 50%, #fce7f3 100%)'
-    },
-    isDark: false
-  },
-  {
-    id: 'grad_spring_mint',
-    name: 'نعناع الربيع المنعش',
-    category: 'gradient',
-    previewLabel: 'تدرج نعناعي',
-    style: {
-      background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 50%, #ccfbf1 100%)'
-    },
-    isDark: false
-  },
-  {
-    id: 'grad_golden_honey',
-    name: 'ذهب وعسل دافئ',
-    category: 'gradient',
-    previewLabel: 'تدرج ذهبي',
-    style: {
-      background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 50%, #fde68a 100%)'
-    },
-    isDark: false
-  },
-  {
-    id: 'grad_royal_midnight',
-    name: 'ليالي القاهرة الملكية',
-    category: 'gradient',
-    previewLabel: 'تدرج ليلي فاخر',
-    style: {
-      background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 52%, #172554 100%)'
-    },
-    isDark: true
-  },
-  {
-    id: 'grad_emerald_palace',
-    name: 'قصر الزمرد الليلي',
-    category: 'gradient',
-    previewLabel: 'تدرج زمردي داكن',
-    style: {
-      background: 'linear-gradient(135deg, #022c22 0%, #064e3b 52%, #0f172a 100%)'
-    },
-    isDark: true
-  },
-  {
-    id: 'grad_velvet_plum',
-    name: 'مخمل الياقوت الداكن',
-    category: 'gradient',
-    previewLabel: 'تدرج مخملي',
-    style: {
-      background: 'linear-gradient(135deg, #2e1065 0%, #581c87 50%, #4c0519 100%)'
-    },
-    isDark: true
-  },
-  // Attractive Solid Colors
-  {
-    id: 'solid_pearl_white',
-    name: 'أبيض لؤلؤي نقي',
-    category: 'solid',
-    previewLabel: 'لون نقي',
-    style: {
-      backgroundColor: '#ffffff'
-    },
-    isDark: false
-  },
-  {
-    id: 'solid_warm_ivory',
-    name: 'عاجي دافئ مريح',
-    category: 'solid',
-    previewLabel: 'لون دافئ',
-    style: {
-      backgroundColor: '#fef9ef'
-    },
-    isDark: false
-  },
-  {
-    id: 'solid_soft_sky',
-    name: 'أزرق سماوي هادئ',
-    category: 'solid',
-    previewLabel: 'لون سماوي',
-    style: {
-      backgroundColor: '#eef6ff'
-    },
-    isDark: false
-  },
-  {
-    id: 'solid_soft_mint',
-    name: 'أخضر نعناعي رقيق',
-    category: 'solid',
-    previewLabel: 'لون نعناعي',
-    style: {
-      backgroundColor: '#ecfdf5'
-    },
-    isDark: false
-  },
-  {
-    id: 'solid_soft_rose',
-    name: 'وردي باستيل ناعم',
-    category: 'solid',
-    previewLabel: 'لون وردي',
-    style: {
-      backgroundColor: '#fff1f5'
-    },
-    isDark: false
-  },
-  {
-    id: 'solid_obsidian_night',
-    name: 'كحلي ليلي أنيق',
-    category: 'solid',
-    previewLabel: 'لون ليلي',
-    style: {
-      backgroundColor: '#0f172a'
-    },
-    isDark: true
-  }
 ];
 
 export function getRoomBackgroundThemeById(themeId?: string): RoomBackgroundTheme | undefined {
   if (!themeId || themeId === 'default') return undefined;
-  return ROOM_BACKGROUND_THEMES.find(t => t.id === themeId);
+  return ROOM_BACKGROUND_THEMES.find((t) => t.id === themeId);
 }
 
 export interface NotificationBgPreset {
@@ -481,14 +265,12 @@ export const NIGHT_DEFAULT_NOTIFICATION_BG_PRESET_ID = 'notif_midnight_sapphire'
 
 export function getDefaultNotificationBgPresetIdForTime(date: Date = new Date()): string {
   const hour = date.getHours();
-  // Daytime (06:00 - 17:59): warm sunny light preset ("ذهبي كريمي")
-  // Nighttime (18:00 - 05:59): dark night preset from the bottom two presets ("ياقوت ليلي" / ليلي)
   return hour >= 6 && hour < 18
     ? DEFAULT_NOTIFICATION_BG_PRESET_ID
     : NIGHT_DEFAULT_NOTIFICATION_BG_PRESET_ID;
 }
 
-// Exactly 10 curated high-contrast notification background presets
+// Exactly 6 curated high-contrast notification background presets
 export const NOTIFICATION_BG_PRESETS: NotificationBgPreset[] = [
   {
     id: 'notif_sky_pearl',
@@ -536,54 +318,6 @@ export const NOTIFICATION_BG_PRESETS: NotificationBgPreset[] = [
     dotColor: '#e11d48',
     shimmerColor: 'rgba(255, 255, 255, 0.72)',
     previewSwatch: 'linear-gradient(135deg, #fecdd3 0%, #fbcfe8 100%)',
-    isDark: false,
-  },
-  {
-    id: 'notif_lavender_silk',
-    name: 'لافندر حريري',
-    badge: 'هادئ',
-    background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 55%, #fae8ff 100%)',
-    borderColor: '#c4b5fd',
-    textColor: '#4c1d95',
-    dotColor: '#7c3aed',
-    shimmerColor: 'rgba(255, 255, 255, 0.72)',
-    previewSwatch: 'linear-gradient(135deg, #ddd6fe 0%, #f5d0fe 100%)',
-    isDark: false,
-  },
-  {
-    id: 'notif_sunset_coral',
-    name: 'شفق مرجاني',
-    badge: 'مشرق',
-    background: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 52%, #ffe4e6 100%)',
-    borderColor: '#fdba74',
-    textColor: '#7c2d12',
-    dotColor: '#ea580c',
-    shimmerColor: 'rgba(255, 255, 255, 0.74)',
-    previewSwatch: 'linear-gradient(135deg, #fed7aa 0%, #fecdd3 100%)',
-    isDark: false,
-  },
-  {
-    id: 'notif_aqua_breeze',
-    name: 'نسيم فيروزي',
-    badge: 'صافي',
-    background: 'linear-gradient(135deg, #ecfeff 0%, #cffafe 55%, #e0f2fe 100%)',
-    borderColor: '#67e8f9',
-    textColor: '#164e63',
-    dotColor: '#0891b2',
-    shimmerColor: 'rgba(255, 255, 255, 0.74)',
-    previewSwatch: 'linear-gradient(135deg, #a5f3fc 0%, #bae6fd 100%)',
-    isDark: false,
-  },
-  {
-    id: 'notif_champagne_gold',
-    name: 'شامبانيا ملكي',
-    badge: 'فخم',
-    background: 'linear-gradient(135deg, #fefce8 0%, #fef9c3 52%, #fde68a 100%)',
-    borderColor: '#eab308',
-    textColor: '#713f12',
-    dotColor: '#ca8a04',
-    shimmerColor: 'rgba(255, 255, 255, 0.78)',
-    previewSwatch: 'linear-gradient(135deg, #fef08a 0%, #fcd34d 100%)',
     isDark: false,
   },
   {

@@ -44,6 +44,9 @@ export interface LudoMatchState {
   lastActionText?: string;
   winnerColor?: LudoColor | null;
   winnerName?: string;
+  finishOrder?: LudoColor[];
+  coinsAwarded?: boolean;
+  coinsAwardedAmount?: number;
   latestReaction?: LudoReaction | null;
   createdAt: number;
   updatedAt: number;

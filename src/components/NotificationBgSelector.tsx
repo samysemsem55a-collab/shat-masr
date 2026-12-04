@@ -278,20 +278,20 @@ export const NotificationBgSelector: React.FC<NotificationBgSelectorProps> = ({
         </div>
       </div>
 
-      {/* Exact 10 Curated Background Presets Grid */}
+      {/* Exact 6 Curated Background Presets Grid */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>اختر من بين 10 خلفيات جاهزة للإشعارات</span>
+            <span>اختر من بين 6 خلفيات جاهزة للإشعارات</span>
           </span>
           <span className="text-[10.5px] font-bold text-slate-500 tabular-nums">
-            {NOTIFICATION_BG_PRESETS.length} / 10
+            {NOTIFICATION_BG_PRESETS.length} / 6
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 p-1">
-          {NOTIFICATION_BG_PRESETS.slice(0, 10).map((preset) => {
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-1">
+          {NOTIFICATION_BG_PRESETS.slice(0, 6).map((preset) => {
             const isPreviewed = preset.id === previewPreset.id;
             const isApplied = preset.id === appliedPresetId;
 

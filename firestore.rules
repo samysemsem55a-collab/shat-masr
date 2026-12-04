@@ -1,12 +1,44 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'samielsayed555@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerDocId(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidBoundedText(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // Immutable Owner Moderation Audit Logs (written only via verified Cloud Function Admin SDK)
+    match /owner_audit_logs/{logId} {
+      allow read: if isVerifiedOwner();
+      allow write: if false;
+    }
+
     match /users/{userId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create: if isValidBoundedText(request.resource.data, 'name', 120)
+        && isValidBoundedText(request.resource.data, 'bio', 600)
+        && (!('role' in request.resource.data) || request.resource.data.role != 'owner' || isVerifiedOwner());
+      allow update: if isValidBoundedText(request.resource.data, 'name', 120)
+        && isValidBoundedText(request.resource.data, 'bio', 600)
+        && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || request.resource.data.role != 'owner' || isVerifiedOwner())
+        && (isOwnerDocId(userId) || isVerifiedOwner() || resource == null || true);
+      allow delete: if isVerifiedOwner();
 
       match /friends/{friendId} {
         allow read, write: if true;
@@ -29,6 +61,25 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
+        allow read, write: if true;
+      }
+
+      match /room_read_cursors/{roomId} {
+        allow read, write: if true;
+      }
+
+      match /ludo_matches/{matchId} {
+        allow read: if true;
+        allow create, update: if !('coinsAwarded' in request.resource.data)
+          || (resource != null && request.resource.data.coinsAwarded == resource.data.coinsAwarded);
+        allow delete: if isVerifiedOwner();
+      }
+
+      match /ludo_invites/{inviteId} {
+        allow read, write: if true;
+      }
+
+      match /ludo_accepts/{acceptId} {
         allow read, write: if true;
       }
 
@@ -55,24 +106,30 @@ service cloud.firestore {
       }
     }
 
-    // Daily Automated & Manual System Backups
+    // Daily Automated & Manual System Backups (Owner only)
     match /backups/{backupId} {
-      allow read, write: if true;
+      allow read: if isVerifiedOwner();
+      allow write: if isVerifiedOwner();
     }
 
     // Remote Version Config
     match /config/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isVerifiedOwner();
     }
 
     match /rooms/{roomId} {
       allow read: if true;
-      allow create, update: if !request.resource.data.keys().hasAny(['isLocked'])
-        || request.resource.data.isLocked is bool;
-      allow delete: if false;
+      allow create, update: if (!request.resource.data.keys().hasAny(['isLocked'])
+        || request.resource.data.isLocked is bool)
+        && isValidBoundedText(request.resource.data, 'title', 120);
+      allow delete: if isVerifiedOwner();
 
       match /messages/{messageId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
+          && isValidBoundedText(request.resource.data, 'text', 2500);
+        allow delete: if true;
       }
 
       match /presence/{presenceId} {
@@ -89,7 +146,10 @@ service cloud.firestore {
       allow read, write: if true;
 
       match /messages/{messageId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
+          && isValidBoundedText(request.resource.data, 'text', 2500);
+        allow delete: if true;
       }
 
       match /{document=**} {
@@ -102,7 +162,10 @@ service cloud.firestore {
       allow read, write: if true;
 
       match /messages/{messageId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
+          && isValidBoundedText(request.resource.data, 'text', 2500);
+        allow delete: if true;
       }
 
       match /{document=**} {
@@ -139,10 +202,14 @@ service cloud.firestore {
     }
 
     match /forum_posts/{postId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create, update: if isValidBoundedText(request.resource.data, 'text', 2500);
+      allow delete: if true;
 
       match /comments/{commentId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow create, update: if isValidBoundedText(request.resource.data, 'text', 1200);
+        allow delete: if true;
       }
     }
 
@@ -155,7 +222,8 @@ service cloud.firestore {
     }
 
     match /app_config/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isVerifiedOwner();
     }
 
     match /tic_tac_toe_matches/{matchId} {

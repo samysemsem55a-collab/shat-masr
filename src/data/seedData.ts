@@ -83,18 +83,33 @@ export const PRIMARY_OWNER_USERNAME = 'samielsayed555';
 export function isUserAdminOrOwner(user?: (User & { email?: string }) | null): boolean {
   if (!user) return false;
 
-  if (user.email && user.email.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase()) {
-    return true;
+  const userEmail = (user.email || '').toLowerCase().trim();
+  if (userEmail) {
+    return userEmail === PRIMARY_OWNER_EMAIL.toLowerCase();
   }
 
-  if (typeof window !== 'undefined') {
-    const savedEmail = localStorage.getItem('arab_chat_auth_email') || '';
-    if (savedEmail.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+  if (typeof window !== 'undefined' && user.role === 'owner') {
+    const savedEmail = (localStorage.getItem('arab_chat_auth_email') || '').toLowerCase().trim();
+    if (savedEmail === PRIMARY_OWNER_EMAIL.toLowerCase()) {
       return true;
     }
   }
 
   return false;
+}
+
+export function isVerifiedPrimaryOwner(
+  user?: (User & { email?: string }) | null,
+  authUser?: { uid?: string; email?: string | null; emailVerified?: boolean } | null
+): boolean {
+  if (!user || !authUser) return false;
+  const authEmail = (authUser.email || '').toLowerCase().trim();
+  const profileEmail = (user.email || '').toLowerCase().trim();
+  if (authEmail !== PRIMARY_OWNER_EMAIL.toLowerCase()) return false;
+  if (authUser.emailVerified === false) return false;
+  if (profileEmail && profileEmail !== PRIMARY_OWNER_EMAIL.toLowerCase()) return false;
+  if (authUser.uid && user.id && authUser.uid !== user.id) return false;
+  return true;
 }
 
 export function hasCompletedMandatoryProfile(user?: Partial<User> | null): boolean {

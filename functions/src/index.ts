@@ -1,13 +1,48 @@
 import { onRequest } from "firebase-functions/v2/https";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import * as crypto from "crypto";
 
 if (!admin.apps.length) {
   admin.initializeApp();
 }
 
-const db = admin.firestore();
+const FIRESTORE_DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID ||
+  "ai-studio-arabegyptchat-0f30a306-6748-4873-88b8-0dddc4cb5a41";
+
+const PRIMARY_OWNER_EMAIL = "samielsayed555@gmail.com";
+
+const db = getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
+
+const ROLE_DEFAULT_BADGES: Record<string, string> = {
+  owner: "المالك الحصري 👑",
+  super_admin: "مراقب سوبر ⚡",
+  admin: "مشرف عام 🛡️",
+  vip_diamond: "ماسي VIP 💎",
+  vip_gold: "ذهبي VIP 👑",
+  vip_silver: "فضي VIP 💎",
+  vip_bronze: "برونزي VIP 🥉",
+  member: "",
+};
+
+const VALID_ROLES = new Set([
+  "owner",
+  "super_admin",
+  "admin",
+  "vip_diamond",
+  "vip_gold",
+  "vip_silver",
+  "vip_bronze",
+  "member",
+]);
+
+function extractBearerToken(authHeader?: string): string {
+  if (!authHeader || typeof authHeader !== "string") return "";
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
+}
 
 // 1. Shared Badges Milestones Configuration
 export const BADGE_MILESTONES = {
@@ -40,7 +75,10 @@ export const BADGE_MILESTONES = {
  * array in the 'users/{userId}' document in Firestore.
  */
 export const evaluateUserBadges = onDocumentWritten(
-  "users/{userId}",
+  {
+    document: "users/{userId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
   async (event) => {
     const afterData = event.data?.after.data();
     if (!afterData) return;
@@ -55,7 +93,6 @@ export const evaluateUserBadges = onDocumentWritten(
     const messagesCount = afterData.totalMessagesSent || 0;
     const voiceMinutes = afterData.totalVoiceMinutes || 0;
 
-    // Evaluate 'أكثر الهدايا' (Top Gifter)
     if (
       giftsSent >= BADGE_MILESTONES.TOP_GIFTER.minGiftsSent ||
       coinsSpent >= BADGE_MILESTONES.TOP_GIFTER.minCoinsSpent
@@ -63,7 +100,6 @@ export const evaluateUserBadges = onDocumentWritten(
       earnedBadges.add(BADGE_MILESTONES.TOP_GIFTER.name);
     }
 
-    // Evaluate 'عضو نشط' (Active Member)
     if (
       timeSpent >= BADGE_MILESTONES.ACTIVE_MEMBER.minTimeMinutes ||
       messagesCount >= BADGE_MILESTONES.ACTIVE_MEMBER.minMessagesSent
@@ -71,14 +107,12 @@ export const evaluateUserBadges = onDocumentWritten(
       earnedBadges.add(BADGE_MILESTONES.ACTIVE_MEMBER.name);
     }
 
-    // Evaluate 'صوت ماسي' (Diamond Voice)
     if (voiceMinutes >= BADGE_MILESTONES.DIAMOND_VOICE.minVoiceMinutes) {
       earnedBadges.add(BADGE_MILESTONES.DIAMOND_VOICE.name);
     }
 
     const updatedBadgesList = Array.from(earnedBadges);
 
-    // Only update if badges changed to avoid recursive triggers
     if (
       updatedBadgesList.length !== currentBadges.length ||
       !updatedBadgesList.every((b) => currentBadges.includes(b))
@@ -90,6 +124,261 @@ export const evaluateUserBadges = onDocumentWritten(
     }
   }
 );
+
+/**
+ * Cloud Function: Verified Owner Moderation & Audit Log
+ * Verifies Firebase ID Token + verified Primary Owner email, applies moderation updates
+ * on 'users/{targetUserId}', and writes an immutable entry to 'owner_audit_logs'.
+ */
+export const ownerModerationAction = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method Not Allowed" });
+    return;
+  }
+
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    res.status(401).json({ success: false, error: "Missing Firebase ID token" });
+    return;
+  }
+
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    const callerEmail = (decoded.email || "").toLowerCase().trim();
+    if (callerEmail !== PRIMARY_OWNER_EMAIL || decoded.email_verified !== true) {
+      res.status(403).json({ success: false, error: "Forbidden: Verified Primary Owner required" });
+      return;
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const targetUserId = String(body.targetUserId || "").trim();
+    const action = String(body.action || "").trim();
+    const payload = body.payload && typeof body.payload === "object" ? body.payload : {};
+
+    if (!targetUserId || targetUserId === decoded.uid) {
+      res.status(400).json({ success: false, error: "Invalid targetUserId" });
+      return;
+    }
+
+    const targetRef = db.collection("users").doc(targetUserId);
+    const targetSnap = await targetRef.get();
+    const prevData = targetSnap.exists ? targetSnap.data() || {} : {};
+    const updates: Record<string, unknown> = {
+      updatedAt: Date.now(),
+      updatedAtServer: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    const auditDetails: Record<string, unknown> = {
+      targetName: String(prevData.name || payload.targetName || ""),
+    };
+
+    if (action === "set_role") {
+      const nextRole = String(payload.role || "member");
+      if (!VALID_ROLES.has(nextRole) || nextRole === "owner") {
+        res.status(400).json({ success: false, error: "Invalid role assignment" });
+        return;
+      }
+      const nextVipBadge =
+        typeof payload.vipBadge === "string"
+          ? payload.vipBadge
+          : ROLE_DEFAULT_BADGES[nextRole] ?? "";
+      updates.role = nextRole;
+      updates.vipBadge = nextVipBadge;
+      if (nextRole.startsWith("vip_") || nextRole === "admin" || nextRole === "super_admin") {
+        const days = Number(payload.vipDays) || 30;
+        updates.vipActiveUntil = Date.now() + days * 24 * 60 * 60 * 1000;
+        updates.vipGrantedAt = Date.now();
+      } else {
+        updates.vipActiveUntil = null;
+      }
+      auditDetails.previousRole = prevData.role || "member";
+      auditDetails.nextRole = nextRole;
+      auditDetails.vipBadge = nextVipBadge;
+    } else if (action === "set_ban") {
+      const isBanned = Boolean(payload.isBanned);
+      const durationMs = Number(payload.durationMs) || 0;
+      const banReason = String(payload.reason || "مخالفة قوانين شات مصر").slice(0, 240);
+      updates.isBanned = isBanned;
+      if (!isBanned) {
+        updates.bannedUntil = null;
+        updates.banReason = "";
+      } else if (durationMs > 0) {
+        updates.bannedUntil = Date.now() + durationMs;
+        updates.banReason = banReason;
+      } else {
+        updates.bannedUntil = null;
+        updates.banReason = banReason;
+      }
+      auditDetails.isBanned = isBanned;
+      auditDetails.durationMs = durationMs;
+      auditDetails.reason = banReason;
+    } else if (action === "set_mute") {
+      const isMuted = Boolean(payload.isMuted);
+      updates.isMuted = isMuted;
+      auditDetails.isMuted = isMuted;
+    } else if (action === "set_verified") {
+      const verified = Boolean(payload.verified);
+      updates.verified = verified;
+      auditDetails.verified = verified;
+    } else if (action === "adjust_coins") {
+      const delta = Math.trunc(Number(payload.delta) || 0);
+      if (delta === 0 || Math.abs(delta) > 1000000) {
+        res.status(400).json({ success: false, error: "Invalid coins delta" });
+        return;
+      }
+      const currentCoins = Number(prevData.coins) || 0;
+      const nextCoins = Math.max(0, currentCoins + delta);
+      updates.coins = nextCoins;
+      auditDetails.previousCoins = currentCoins;
+      auditDetails.delta = delta;
+      auditDetails.nextCoins = nextCoins;
+    } else {
+      res.status(400).json({ success: false, error: "Unsupported moderation action" });
+      return;
+    }
+
+    await targetRef.set(updates, { merge: true });
+
+    const auditEntry = {
+      actorUid: decoded.uid,
+      actorEmail: callerEmail,
+      actorName: decoded.name || "المالك الحصري",
+      targetUserId,
+      action,
+      details: auditDetails,
+      createdAtMs: Date.now(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    const auditRef = await db.collection("owner_audit_logs").add(auditEntry);
+
+    res.status(200).json({
+      success: true,
+      auditLogId: auditRef.id,
+      updates,
+    });
+  } catch (err) {
+    console.error("ownerModerationAction error:", err);
+    res.status(401).json({ success: false, error: "Invalid or expired Firebase ID token" });
+  }
+});
+
+/**
+ * Cloud Function: Server-only Ludo Match Coin Reward
+ * Verifies the winner's Firebase ID Token, validates an online human multiplayer
+ * finished match atomically inside Firestore runTransaction, and credits coins once.
+ */
+export const awardLudoMatchCoins = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method Not Allowed" });
+    return;
+  }
+
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    res.status(401).json({ success: false, error: "Missing Firebase ID token" });
+    return;
+  }
+
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const hostId = String(body.hostId || "").trim();
+    const matchId = String(body.matchId || "").trim();
+
+    if (!hostId || !matchId) {
+      res.status(400).json({ success: false, error: "Missing hostId or matchId" });
+      return;
+    }
+
+    const matchRef = db.collection("users").doc(hostId).collection("ludo_matches").doc(matchId);
+    const winnerUserRef = db.collection("users").doc(decoded.uid);
+
+    const result = await db.runTransaction(async (tx) => {
+      const matchSnap = await tx.get(matchRef);
+      if (!matchSnap.exists) {
+        return { ok: false as const, status: 404, error: "Match not found" };
+      }
+      const matchData = matchSnap.data() || {};
+      if (matchData.status !== "finished" || !matchData.winnerColor) {
+        return { ok: false as const, status: 400, error: "Match is not finished" };
+      }
+      if (matchData.matchSource === "local") {
+        return { ok: false as const, status: 403, error: "Local bot matches are not eligible for server coin rewards" };
+      }
+      if (matchData.coinsAwarded === true) {
+        return {
+          ok: true as const,
+          alreadyAwarded: true,
+          awardedCoins: Number(matchData.coinsAwardedAmount) || 0,
+        };
+      }
+
+      const seats: Array<{ color?: string; playerType?: string; userId?: string }> = Array.isArray(matchData.seats)
+        ? matchData.seats
+        : [];
+      const humanSeats = seats.filter((s) => s.playerType === "human" && s.userId);
+      const distinctHumanIds = new Set(humanSeats.map((s) => s.userId));
+      if (distinctHumanIds.size < 2) {
+        return { ok: false as const, status: 403, error: "At least 2 real human players are required for coin rewards" };
+      }
+
+      const winningSeat = seats.find((s) => s.color === matchData.winnerColor);
+      if (!winningSeat || winningSeat.playerType !== "human" || winningSeat.userId !== decoded.uid) {
+        return { ok: false as const, status: 403, error: "Authenticated user is not the match winner" };
+      }
+
+      const wager = Math.max(0, Number(matchData.wager) || 0);
+      const prize = wager > 0 ? wager * humanSeats.length + 50 : 50;
+
+      const userSnap = await tx.get(winnerUserRef);
+      const currentCoins = Number(userSnap.data()?.coins) || 0;
+      const nextCoins = currentCoins + prize;
+
+      tx.update(matchRef, {
+        coinsAwarded: true,
+        coinsAwardedAmount: prize,
+        coinsAwardedTo: decoded.uid,
+        coinsAwardedAt: Date.now(),
+      });
+      tx.set(
+        winnerUserRef,
+        {
+          coins: nextCoins,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+
+      return { ok: true as const, alreadyAwarded: false, awardedCoins: prize, nextCoins };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ success: false, error: result.error });
+      return;
+    }
+
+    if (!result.alreadyAwarded) {
+      await db.collection("transactions").add({
+        userId: decoded.uid,
+        type: "ludo_win_reward",
+        matchId,
+        hostId,
+        coinsAdded: result.awardedCoins,
+        status: "success",
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      alreadyAwarded: result.alreadyAwarded,
+      awardedCoins: result.awardedCoins,
+      nextCoins: "nextCoins" in result ? result.nextCoins : undefined,
+    });
+  } catch (err) {
+    console.error("awardLudoMatchCoins error:", err);
+    res.status(500).json({ success: false, error: "Failed to verify Ludo match reward" });
+  }
+});
 
 /**
  * Cloud Function: Paymob Egypt Webhook
@@ -106,7 +395,6 @@ export const paymobWebhook = onRequest(async (req, res) => {
   const obj = body.obj || body;
 
   try {
-    // Paymob HMAC verification parameters concatenation order
     const hmacKeys = [
       "amount_cents",
       "created_at",
@@ -147,7 +435,6 @@ export const paymobWebhook = onRequest(async (req, res) => {
 
     const providedHmac = req.query.hmac as string;
 
-    // Verify HMAC if provided in query params
     if (providedHmac && calculatedHmac !== providedHmac) {
       console.warn("HMAC verification failed for Paymob transaction");
       res.status(400).send("Invalid HMAC Signature");
@@ -162,8 +449,6 @@ export const paymobWebhook = onRequest(async (req, res) => {
     if (isSuccess && userId) {
       const userRef = db.collection("users").doc(userId);
 
-      // Determine package based on amount paid
-      // 1,000 coins for 50 EGP; 5,000 coins for 200 EGP; 10,000 coins for 350 EGP
       if (amountEgp >= 350) {
         await userRef.update({
           coins: admin.firestore.FieldValue.increment(10000),
@@ -179,7 +464,6 @@ export const paymobWebhook = onRequest(async (req, res) => {
         });
       }
 
-      // Check if VIP tier purchase
       if (amountEgp === 300) {
         await userRef.update({
           role: "vip_diamond",
@@ -194,7 +478,6 @@ export const paymobWebhook = onRequest(async (req, res) => {
         });
       }
 
-      // Log transaction in Firestore
       await db.collection("transactions").add({
         userId,
         amountEgp,

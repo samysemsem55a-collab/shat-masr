@@ -156,6 +156,38 @@
       },
       "required": ["id", "postId", "authorId", "text"]
     },
+    "OwnerAuditLog": {
+      "title": "OwnerAuditLog",
+      "description": "Immutable owner moderation audit log entry written via Cloud Functions",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 60 },
+        "details": { "type": "object" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["actorUid", "actorEmail", "targetUserId", "action"]
+    },
+    "LudoMatch": {
+      "title": "LudoMatch",
+      "description": "Synchronized Ludo multiplayer match state and podium finish order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "hostId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 30 },
+        "playerCount": { "type": "number" },
+        "wager": { "type": "number" },
+        "winnerColor": { "type": "string", "maxLength": 20 },
+        "finishOrder": { "type": "array" },
+        "coinsAwarded": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "hostId", "status"]
+    },
     "SharedRoomMission": {
       "title": "SharedRoomMission",
       "description": "Daily shared collaborative room mission",
@@ -580,6 +612,14 @@
     "/rooms/{roomId}/chat_games/{gameId}": {
       "schema": "ChatGameSession",
       "description": "Room-scoped interactive chat game state"
+    },
+    "/owner_audit_logs/{logId}": {
+      "schema": "OwnerAuditLog",
+      "description": "Immutable audit trail for verified Owner moderation actions"
+    },
+    "/users/{userId}/ludo_matches/{matchId}": {
+      "schema": "LudoMatch",
+      "description": "Live multiplayer Ludo match documents hosted by userId"
     }
   }
 }

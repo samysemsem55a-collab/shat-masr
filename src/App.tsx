@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { AnimatePresence, motion } from 'framer-motion';
 import { Toaster } from 'sonner';
 import { toast, TOASTER_ICONS, getToasterOptions } from './utils/appToast';
-import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices } from 'lucide-react';
+import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices, Volume2, VolumeX } from 'lucide-react';
 import { Header } from './components/Header';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
@@ -33,7 +33,10 @@ import { VipUpgradeModal } from './components/VipUpgradeModal';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { OnlineUsersModal } from './components/OnlineUsersModal';
+import { AllMembersModal } from './components/AllMembersModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import { AvatarWithFrame } from './components/AvatarWithFrame';
+import { VerifiedBadge } from './utils/verifiedBadge';
 import { MusicRadioModal } from './components/MusicRadioModal';
 import { FloatingMiniRadioBar } from './components/FloatingMiniRadioBar';
 import { FriendRequestsModal } from './components/FriendRequestsModal';
@@ -508,7 +511,7 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => Math.max(allRegisteredUsers.length, registeredUsersCount),
+    () => (allRegisteredUsers.length > 0 ? allRegisteredUsers.length : registeredUsersCount),
     [allRegisteredUsers.length, registeredUsersCount]
   );
 
@@ -527,14 +530,49 @@ export default function App() {
   const [isGlobalJoinMenuOpen, setIsGlobalJoinMenuOpen] = useState(false);
   const globalJoinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [dmTopBanner, setDmTopBanner] = useState<{
+  type DmBannerItem = {
     id: string;
     senderId: string;
     senderName: string;
     senderAvatar: string;
     preview: string;
-  } | null>(null);
-  const dmTopBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    timestamp: number;
+  };
+  const [dmBannerList, setDmBannerList] = useState<DmBannerItem[]>([]);
+  const dmBannerTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const [notifSoundMuted, setNotifSoundMutedState] = useState<boolean>(() => sounds.isNotifSoundMuted());
+
+  const dismissDmBanner = useCallback((bannerId?: string, senderId?: string) => {
+    setDmBannerList((prev) =>
+      prev.filter((item) => {
+        const drop = (bannerId && item.id === bannerId) || (senderId && item.senderId === senderId);
+        if (drop) {
+          const t = dmBannerTimersRef.current.get(item.id);
+          if (t) {
+            clearTimeout(t);
+            dmBannerTimersRef.current.delete(item.id);
+          }
+        }
+        return !drop;
+      })
+    );
+  }, []);
+
+  const pushDmBanner = useCallback((item: Omit<DmBannerItem, 'timestamp'>) => {
+    const entry: DmBannerItem = { ...item, timestamp: Date.now() };
+    setDmBannerList((prev) => {
+      const withoutDup = prev.filter((x) => x.id !== entry.id && x.senderId !== entry.senderId);
+      const next = [entry, ...withoutDup].slice(0, 4);
+      return next;
+    });
+    const oldTimer = dmBannerTimersRef.current.get(entry.id);
+    if (oldTimer) clearTimeout(oldTimer);
+    const timer = setTimeout(() => {
+      dmBannerTimersRef.current.delete(entry.id);
+      setDmBannerList((prev) => prev.filter((x) => x.id !== entry.id));
+    }, 8000);
+    dmBannerTimersRef.current.set(entry.id, timer);
+  }, []);
 
   const [friendReqBanner, setFriendReqBanner] = useState<FriendRequest | null>(null);
   const friendReqBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -572,7 +610,8 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (bellNotifTimerRef.current) clearTimeout(bellNotifTimerRef.current);
-      if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
+      dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
+      dmBannerTimersRef.current.clear();
     };
   }, []);
 
@@ -617,6 +656,7 @@ export default function App() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [recentlyViewedUnreadIds, setRecentlyViewedUnreadIds] = useState<string[]>([]);
   const [isOnlineUsersOpen, setIsOnlineUsersOpen] = useState(false);
+  const [isAllMembersOpen, setIsAllMembersOpen] = useState(false);
   const [isPrivateChatDrawerOpen, setIsPrivateChatDrawerOpen] = useState(false);
   const [isRadioModalOpen, setIsRadioModalOpen] = useState(false);
   const [selectedProfileUser, setSelectedProfileUser] = useState<User | null>(null);
@@ -1736,17 +1776,13 @@ export default function App() {
             }
             sounds.playNotificationChime();
             const previewText = rawMsg.content || rawMsg.text || 'رسالة جديدة';
-            if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
-            setDmTopBanner({
+            pushDmBanner({
               id: bannerId,
               senderId: toastPayload.senderId,
               senderName: toastPayload.senderName,
               senderAvatar: toastPayload.senderAvatar,
               preview: previewText,
             });
-            dmTopBannerTimerRef.current = setTimeout(() => {
-              setDmTopBanner(null);
-            }, 8000);
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 `أرسل إليك ${toastPayload.senderName} رسالة خاصة`,
@@ -1806,17 +1842,13 @@ export default function App() {
                 const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
                 if (dmNotifsEnabled) {
                   sounds.playNotificationChime();
-                  if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
-                  setDmTopBanner({
+                  pushDmBanner({
                     id: rec.lastMessageId,
                     senderId: rec.senderId,
                     senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
                     senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
                     preview: rec.lastMessage || prevEntry?.lastMessage || 'رسالة خاصة جديدة',
                   });
-                  dmTopBannerTimerRef.current = setTimeout(() => {
-                    setDmTopBanner(null);
-                  }, 8000);
                 }
               }
             });
@@ -1877,8 +1909,7 @@ export default function App() {
   }, []);
 
   const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
-    setDmTopBanner(null);
-    if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
+    dismissDmBanner(undefined, toastItem.senderId);
     clearUnreadForSender(toastItem.senderId);
     const existing = globalOnlineUsersRef.current.find(u => u.id === toastItem.senderId);
     const peer: User = existing || {
@@ -1910,7 +1941,7 @@ export default function App() {
     setIsInsidePrivateChat(true);
     setIsPrivateChatDrawerOpen(true);
     sounds.playMessageReceived();
-  }, [clearUnreadForSender]);
+  }, [clearUnreadForSender, dismissDmBanner]);
 
   // Persist Rooms Changes
   useEffect(() => {
@@ -2752,6 +2783,7 @@ export default function App() {
     setIsCreateRoomOpen(false);
     setIsNotificationsOpen(false);
     setIsOnlineUsersOpen(false);
+    setIsAllMembersOpen(false);
     setIsPrivateChatDrawerOpen(false);
     setIsRadioModalOpen(false);
     setSelectedProfileUser(null);
@@ -3257,6 +3289,9 @@ export default function App() {
     setSeenFriendRequestIds(new Set());
     seenFriendBannerIdsRef.current.clear();
     setFriendReqBanner(null);
+    setDmBannerList([]);
+    dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
+    dmBannerTimersRef.current.clear();
     setUnreadSendersMap({});
     setCurrentTab('home');
 
@@ -3287,7 +3322,7 @@ export default function App() {
 
   const popStateSnapshotRef = useRef({
     exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
-    isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+    isNotificationsOpen, isOnlineUsersOpen, isAllMembersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
     isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
     isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
     isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
@@ -3296,14 +3331,14 @@ export default function App() {
   useEffect(() => {
     popStateSnapshotRef.current = {
       exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
-      isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+      isNotificationsOpen, isOnlineUsersOpen, isAllMembersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
       isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
       isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
       isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
     };
   }, [
     exitConfirmKind, isAdminOpen, isWalletOpen, isVipOpen, isGiftModalOpen, isCreateRoomOpen,
-    isNotificationsOpen, isOnlineUsersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
+    isNotificationsOpen, isOnlineUsersOpen, isAllMembersOpen, isPrivateChatDrawerOpen, isRadioModalOpen,
     isLeaderboardOpen, selectedProfileUser, isPhoneAuthOpen, isPrivatePromptOpen,
     isDailyMissionsOpen, isFriendRequestsOpen, isSettingsOpen, isWallpapersModalOpen,
     isInsidePrivateChat, activeRoom, isLudoFullWindowOpen, currentTab,
@@ -3333,6 +3368,7 @@ export default function App() {
       if (snap.isCreateRoomOpen) { setIsCreateRoomOpen(false); return; }
       if (snap.isNotificationsOpen) { closeNotifications(); return; }
       if (snap.isOnlineUsersOpen) { setIsOnlineUsersOpen(false); return; }
+      if (snap.isAllMembersOpen) { setIsAllMembersOpen(false); return; }
       if (snap.isPrivateChatDrawerOpen) {
         if (snap.isInsidePrivateChat) {
           setIsInsidePrivateChat(false);
@@ -3619,422 +3655,354 @@ export default function App() {
             </motion.div>
           )}
 
-          {/* Incoming Direct Message Clickable Top Banner */}
-          {dmTopBanner && (
-            <motion.div
-              key={`dm-banner-${dmTopBanner.id}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              onClick={() =>
-                handleOpenIncomingChat({
-                  senderId: dmTopBanner.senderId,
-                  senderName: dmTopBanner.senderName,
-                  senderAvatar: dmTopBanner.senderAvatar,
-                })
-              }
-              className="pointer-events-auto cursor-pointer flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-sky-600 to-indigo-600 text-white border border-sky-300/45 shadow-xl"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
-                  {dmTopBanner.senderAvatar ? (
-                    <img src={dmTopBanner.senderAvatar} alt={dmTopBanner.senderName} className="w-full h-full object-cover" />
-                  ) : (
-                    <MessageCircle className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug truncate">
-                    رسالة خاصة جديدة من {dmTopBanner.senderName} ✉️
-                  </p>
-                  <p className="text-[10.5px] text-sky-100 truncate">
-                    {dmTopBanner.preview}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <span className="px-2.5 py-1 rounded-xl bg-white text-sky-700 text-[11px] font-black shadow-xs">
-                  فتح
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDmTopBanner(null);
-                    if (dmTopBannerTimerRef.current) clearTimeout(dmTopBannerTimerRef.current);
-                  }}
-                  aria-label="إغلاق"
-                  className="p-1 rounded-full hover:bg-white/20 text-white/90 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </motion.div>
-          )}
+          {/* Unified iPhone-style Stacked Floating Notifications (up to 4 cards) */}
+          {(() => {
+            const stackItems: Array<{
+              key: string;
+              senderId: string;
+              senderName: string;
+              senderAvatar: string;
+              preview: string;
+              typeBadge: string;
+              primaryLabel: string;
+              secondaryLabel?: string;
+              onPrimary: () => void;
+              onSecondary?: () => void;
+              onDismiss: () => void;
+            }> = [];
 
-          {/* Incoming Friend Request Top Banner */}
-          {friendReqBanner && (
-            <motion.div
-              key={`freq-${friendReqBanner.id}-${friendReqBanner.createdAt || 0}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-emerald-600 to-teal-600 text-white border border-emerald-400/50 shadow-xl"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
-                  {friendReqBanner.senderAvatar ? (
-                    <img src={friendReqBanner.senderAvatar} alt={friendReqBanner.senderName} className="w-full h-full object-cover" />
-                  ) : (
-                    <UserPlus className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug break-words whitespace-normal">
-                    طلب صداقة جديد من {friendReqBanner.senderName} 🤝
-                  </p>
-                  <p className="text-[10.5px] text-emerald-100 truncate">
-                    اضغط قبول لإضافته إلى أصدقائك فوراً
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleAcceptFriendRequest(friendReqBanner)}
-                  className="px-2.5 py-1 rounded-xl bg-white text-emerald-700 hover:bg-emerald-50 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer flex items-center gap-1"
-                >
-                  <Check className="w-3 h-3" />
-                  <span>قبول</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeclineFriendRequest(friendReqBanner.id, friendReqBanner.senderId || friendReqBanner.fromId)}
-                  className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black cursor-pointer"
-                >
-                  رفض
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFriendReqBanner(null)}
-                  aria-label="إغلاق"
-                  className="p-1 rounded-full hover:bg-white/20 text-white/90 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </motion.div>
-          )}
+            dmBannerList.forEach((dm) => {
+              stackItems.push({
+                key: `dm-${dm.id}`,
+                senderId: dm.senderId,
+                senderName: dm.senderName,
+                senderAvatar: dm.senderAvatar,
+                preview: dm.preview || 'رسالة خاصة جديدة',
+                typeBadge: 'الآن • رسالة خاصة',
+                primaryLabel: 'فتح',
+                onPrimary: () =>
+                  handleOpenIncomingChat({
+                    senderId: dm.senderId,
+                    senderName: dm.senderName,
+                    senderAvatar: dm.senderAvatar,
+                  }),
+                onDismiss: () => dismissDmBanner(dm.id),
+              });
+            });
 
-          {/* Incoming Room Invitation Top Banner (Works on Home & Inside Rooms) */}
-          {incomingRoomInvite && (
-            <motion.div
-              key={`rinv-${incomingRoomInvite.id}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-rose-700 to-pink-600 text-white border border-rose-400/50 shadow-xl"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
-                  {incomingRoomInvite.fromUserAvatar ? (
-                    <img src={incomingRoomInvite.fromUserAvatar} alt={incomingRoomInvite.fromUserName} className="w-full h-full object-cover" />
-                  ) : (
-                    <DoorOpen className="w-4 h-4" />
-                  )}
-                </div>
-                <p className="text-xs font-black leading-snug break-words">
-                  يدعوك {incomingRoomInvite.fromUserName} للانضمام إلى {incomingRoomInvite.roomTitle}
-                </p>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const inv = incomingRoomInvite;
-                    dismissedRoomInviteIdsRef.current.add(inv.id);
-                    setIncomingRoomInvite(null);
-                    await respondToRoomInvitation(currentUser.id, inv.id, 'accepted', inv.roomId);
-                    const existingRoom = roomsRef.current.find((r) => r.id === inv.roomId);
-                    if (existingRoom) {
-                      const granted: Room = {
-                        ...existingRoom,
-                        allowedUserIds: Array.from(new Set([...(existingRoom.allowedUserIds || []), currentUser.id])),
-                      };
-                      setRooms((prev) => prev.map((r) => (r.id === granted.id ? granted : r)));
-                      handleSelectRoom(granted);
-                    } else {
-                      const fallbackRoom: Room = {
-                        id: inv.roomId,
-                        title: inv.roomTitle || 'غرفة الدردشة',
-                        description: 'تمت دعوتك للانضمام إلى الغرفة',
-                        subtext: `دعوة من ${inv.fromUserName}`,
-                        category: inv.isPrivate ? 'member_rooms' : 'general',
-                        type: 'text',
-                        roomType: 'text_only',
-                        icon: '💬',
-                        iconBg: 'bg-rose-500',
-                        activeUsers: 1,
-                        visitorsCount: '1',
-                        isLive: false,
-                        isVoiceActive: false,
-                        accentGradient: 'from-rose-600 to-pink-700',
-                        isPrivate: Boolean(inv.isPrivate),
-                        ownerId: inv.fromUserId,
-                        allowedUserIds: [currentUser.id],
-                        speakers: [],
-                        moderators: [],
-                      };
-                      setRooms((prev) => [fallbackRoom, ...prev]);
-                      handleSelectRoom(fallbackRoom);
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-white text-rose-700 hover:bg-rose-50 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
-                >
-                  انضمام للغرفة
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    dismissedRoomInviteIdsRef.current.add(incomingRoomInvite.id);
-                    respondToRoomInvitation(currentUser.id, incomingRoomInvite.id, 'declined', incomingRoomInvite.roomId).catch(() => {});
-                    setIncomingRoomInvite(null);
-                  }}
-                  className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black cursor-pointer"
-                >
-                  تجاهل
-                </button>
-              </div>
-            </motion.div>
-          )}
+            if (friendReqBanner) {
+              stackItems.push({
+                key: `freq-${friendReqBanner.id}-${friendReqBanner.createdAt || 0}`,
+                senderId: friendReqBanner.senderId || friendReqBanner.fromId || '',
+                senderName: friendReqBanner.senderName || friendReqBanner.fromName || 'عضو شات مصر',
+                senderAvatar: friendReqBanner.senderAvatar || friendReqBanner.fromAvatar || '',
+                preview: 'أرسل لك طلب صداقة جديد 🤝',
+                typeBadge: 'الآن • طلب صداقة',
+                primaryLabel: 'قبول',
+                secondaryLabel: 'رفض',
+                onPrimary: () => handleAcceptFriendRequest(friendReqBanner),
+                onSecondary: () =>
+                  handleDeclineFriendRequest(
+                    friendReqBanner.id,
+                    friendReqBanner.senderId || friendReqBanner.fromId
+                  ),
+                onDismiss: () => setFriendReqBanner(null),
+              });
+            }
 
-          {/* Owner Room Join Request Top Banner (Approve / Reject instantly) */}
-          {ownerRoomJoinRequest && (
-            <motion.div
-              key={`rjoin-${ownerRoomJoinRequest.id}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-rose-300 dark:border-rose-700/70 shadow-xl text-slate-900 dark:text-slate-100"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-rose-100 dark:bg-rose-900/50 border border-rose-200 dark:border-rose-700 flex items-center justify-center text-rose-600 dark:text-rose-300 shrink-0 overflow-hidden">
-                  {ownerRoomJoinRequest.userAvatar ? (
-                    <img src={ownerRoomJoinRequest.userAvatar} alt={ownerRoomJoinRequest.userName} className="w-full h-full object-cover" />
-                  ) : (
-                    <DoorOpen className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug break-words">
-                    يريد {ownerRoomJoinRequest.userName} الانضمام إلى غرفتك
-                  </p>
-                  {ownerRoomJoinRequest.roomTitle && (
-                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">{ownerRoomJoinRequest.roomTitle}</p>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const req = ownerRoomJoinRequest;
-                    dismissedOwnerJoinReqIdsRef.current.add(req.id);
-                    setOwnerRoomJoinRequest(null);
-                    await resolveRoomJoinRequest(req.roomId, req.userId, 'accepted', {
-                      ownerId: currentUser.id,
-                      roomTitle: req.roomTitle,
-                      approverUser: currentUser,
-                    });
-                    setRooms((prev) =>
-                      prev.map((r) =>
-                        r.id === req.roomId
-                          ? { ...r, allowedUserIds: Array.from(new Set([...(r.allowedUserIds || []), req.userId])) }
-                          : r
-                      )
-                    );
-                    toast.success(`تم قبول انضمام ${req.userName} إلى الغرفة ✅`);
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
-                >
-                  قبول
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const req = ownerRoomJoinRequest;
-                    dismissedOwnerJoinReqIdsRef.current.add(req.id);
-                    setOwnerRoomJoinRequest(null);
-                    await resolveRoomJoinRequest(req.roomId, req.userId, 'rejected', {
-                      ownerId: currentUser.id,
-                      roomTitle: req.roomTitle,
-                    });
-                    toast.info(`تم رفض طلب ${req.userName}`);
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/50 dark:hover:bg-rose-800/60 text-rose-700 dark:text-rose-200 text-[11px] font-black active:scale-95 transition cursor-pointer"
-                >
-                  رفض
-                </button>
-              </div>
-            </motion.div>
-          )}
+            if (incomingRoomInvite) {
+              const inv = incomingRoomInvite;
+              stackItems.push({
+                key: `rinv-${inv.id}`,
+                senderId: inv.fromUserId,
+                senderName: inv.fromUserName,
+                senderAvatar: inv.fromUserAvatar || '',
+                preview: `يدعوك للانضمام إلى ${inv.roomTitle}`,
+                typeBadge: 'الآن • دعوة غرفة',
+                primaryLabel: 'انضمام',
+                secondaryLabel: 'تجاهل',
+                onPrimary: async () => {
+                  dismissedRoomInviteIdsRef.current.add(inv.id);
+                  setIncomingRoomInvite(null);
+                  await respondToRoomInvitation(currentUser.id, inv.id, 'accepted', inv.roomId);
+                  const existingRoom = roomsRef.current.find((r) => r.id === inv.roomId);
+                  if (existingRoom) {
+                    const granted: Room = {
+                      ...existingRoom,
+                      allowedUserIds: Array.from(new Set([...(existingRoom.allowedUserIds || []), currentUser.id])),
+                    };
+                    setRooms((prev) => prev.map((r) => (r.id === granted.id ? granted : r)));
+                    handleSelectRoom(granted);
+                  } else {
+                    const fallbackRoom: Room = {
+                      id: inv.roomId,
+                      title: inv.roomTitle || 'غرفة الدردشة',
+                      description: 'تمت دعوتك للانضمام إلى الغرفة',
+                      subtext: `دعوة من ${inv.fromUserName}`,
+                      category: inv.isPrivate ? 'member_rooms' : 'general',
+                      type: 'text',
+                      roomType: 'text_only',
+                      icon: '💬',
+                      iconBg: 'bg-rose-500',
+                      activeUsers: 1,
+                      visitorsCount: '1',
+                      isLive: false,
+                      isVoiceActive: false,
+                      accentGradient: 'from-rose-600 to-pink-700',
+                      isPrivate: Boolean(inv.isPrivate),
+                      ownerId: inv.fromUserId,
+                      allowedUserIds: [currentUser.id],
+                      speakers: [],
+                      moderators: [],
+                    };
+                    setRooms((prev) => [fallbackRoom, ...prev]);
+                    handleSelectRoom(fallbackRoom);
+                  }
+                },
+                onSecondary: () => {
+                  dismissedRoomInviteIdsRef.current.add(inv.id);
+                  respondToRoomInvitation(currentUser.id, inv.id, 'declined', inv.roomId).catch(() => {});
+                  setIncomingRoomInvite(null);
+                },
+                onDismiss: () => {
+                  dismissedRoomInviteIdsRef.current.add(inv.id);
+                  setIncomingRoomInvite(null);
+                },
+              });
+            }
 
-          {/* Incoming Game Challenge Top Banner (Accept jumps straight into live XO game) */}
-          {incomingGameChallenge && (
-            <motion.div
-              key={`gchal-${incomingGameChallenge.matchId}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-indigo-600 to-violet-600 text-white border border-indigo-400/50 shadow-xl"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
-                  {incomingGameChallenge.fromAvatar ? (
-                    <img src={incomingGameChallenge.fromAvatar} alt={incomingGameChallenge.fromName} className="w-full h-full object-cover" />
-                  ) : (
-                    <Swords className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug break-words">
-                    يتحداك {incomingGameChallenge.fromName} في لعبة إكس أو
-                  </p>
-                  {incomingGameChallenge.wager > 0 && (
-                    <p className="text-[10.5px] text-amber-200 font-bold">
-                      رهان التحدي: {incomingGameChallenge.wager} كوينز 🪙
+            if (ownerRoomJoinRequest) {
+              const req = ownerRoomJoinRequest;
+              stackItems.push({
+                key: `rjoin-${req.id}`,
+                senderId: req.userId,
+                senderName: req.userName,
+                senderAvatar: req.userAvatar || '',
+                preview: `يطلب الانضمام إلى غرفتك${req.roomTitle ? ` (${req.roomTitle})` : ''}`,
+                typeBadge: 'الآن • طلب دخول',
+                primaryLabel: 'قبول',
+                secondaryLabel: 'رفض',
+                onPrimary: async () => {
+                  dismissedOwnerJoinReqIdsRef.current.add(req.id);
+                  setOwnerRoomJoinRequest(null);
+                  await resolveRoomJoinRequest(req.roomId, req.userId, 'accepted', {
+                    ownerId: currentUser.id,
+                    roomTitle: req.roomTitle,
+                    approverUser: currentUser,
+                  });
+                  setRooms((prev) =>
+                    prev.map((r) =>
+                      r.id === req.roomId
+                        ? { ...r, allowedUserIds: Array.from(new Set([...(r.allowedUserIds || []), req.userId])) }
+                        : r
+                    )
+                  );
+                  toast.success(`تم قبول انضمام ${req.userName} إلى الغرفة ✅`);
+                },
+                onSecondary: async () => {
+                  dismissedOwnerJoinReqIdsRef.current.add(req.id);
+                  setOwnerRoomJoinRequest(null);
+                  await resolveRoomJoinRequest(req.roomId, req.userId, 'rejected', {
+                    ownerId: currentUser.id,
+                    roomTitle: req.roomTitle,
+                  });
+                  toast.info(`تم رفض طلب ${req.userName}`);
+                },
+                onDismiss: () => {
+                  dismissedOwnerJoinReqIdsRef.current.add(req.id);
+                  setOwnerRoomJoinRequest(null);
+                },
+              });
+            }
+
+            if (incomingGameChallenge) {
+              const ch = incomingGameChallenge;
+              stackItems.push({
+                key: `gchal-${ch.matchId}`,
+                senderId: ch.fromId,
+                senderName: ch.fromName,
+                senderAvatar: ch.fromAvatar || '',
+                preview:
+                  ch.wager > 0
+                    ? `يتحداك في إكس أو (رهان ${ch.wager} 🪙)`
+                    : 'يتحداك في لعبة إكس أو مباشرة ❌⭕',
+                typeBadge: 'الآن • تحدي إكس أو',
+                primaryLabel: 'لعب',
+                secondaryLabel: 'رفض',
+                onPrimary: async () => {
+                  dismissedGameChallengeIdsRef.current.add(ch.matchId);
+                  setIncomingGameChallenge(null);
+                  await respondToGameChallenge({
+                    userId: currentUser.id,
+                    matchId: ch.matchId,
+                    acceptorUser: currentUser,
+                    status: 'accepted',
+                  });
+                  setAcceptedGameChallenge({
+                    matchId: ch.matchId,
+                    opponentId: ch.fromId,
+                    opponentName: ch.fromName,
+                    opponentAvatar: ch.fromAvatar,
+                    wager: ch.wager,
+                  });
+                  closeAllModals();
+                  setActiveRoom(null);
+                  setCurrentTab('games');
+                },
+                onSecondary: () => {
+                  dismissedGameChallengeIdsRef.current.add(ch.matchId);
+                  setIncomingGameChallenge(null);
+                  respondToGameChallenge({
+                    userId: currentUser.id,
+                    matchId: ch.matchId,
+                    acceptorUser: currentUser,
+                    status: 'declined',
+                  }).catch(() => {});
+                },
+                onDismiss: () => {
+                  dismissedGameChallengeIdsRef.current.add(ch.matchId);
+                  setIncomingGameChallenge(null);
+                },
+              });
+            }
+
+            if (incomingLudoInvite) {
+              const inv = incomingLudoInvite;
+              stackItems.push({
+                key: `ludo-inv-${inv.matchId}`,
+                senderId: inv.hostId,
+                senderName: inv.hostName,
+                senderAvatar: inv.hostAvatar || '',
+                preview:
+                  inv.wager > 0
+                    ? `دعوة لطاولة اللودو (${inv.playerCount} لاعبين • رهان ${inv.wager} 🪙)`
+                    : `دعوة لطاولة اللودو (${inv.playerCount} لاعبين) 🎲`,
+                typeBadge: 'الآن • دعوة لودو',
+                primaryLabel: 'انضمام',
+                secondaryLabel: 'رفض',
+                onPrimary: () => {
+                  dismissedLudoInviteIdsRef.current.add(inv.matchId);
+                  setIncomingLudoInvite(null);
+                  setAcceptedLudoMatchRef({ hostId: inv.hostId, matchId: inv.matchId });
+                  closeAllModals();
+                  setActiveRoom(null);
+                  setCurrentTab('games');
+                  setIsLudoFullWindowOpen(true);
+                  respondToLudoInvite({
+                    userId: currentUser.id,
+                    hostId: inv.hostId,
+                    matchId: inv.matchId,
+                    acceptorUser: currentUser,
+                    status: 'accepted',
+                  }).catch(() => {});
+                },
+                onSecondary: () => {
+                  dismissedLudoInviteIdsRef.current.add(inv.matchId);
+                  setIncomingLudoInvite(null);
+                  respondToLudoInvite({
+                    userId: currentUser.id,
+                    hostId: inv.hostId,
+                    matchId: inv.matchId,
+                    acceptorUser: currentUser,
+                    status: 'declined',
+                  }).catch(() => {});
+                },
+                onDismiss: () => {
+                  dismissedLudoInviteIdsRef.current.add(inv.matchId);
+                  setIncomingLudoInvite(null);
+                },
+              });
+            }
+
+            return stackItems.slice(0, 4).map((item) => {
+              const liveSender =
+                trulyOnlineUsers.find((u) => u.id === item.senderId) ||
+                allRegisteredUsers.find((u) => u.id === item.senderId);
+              const senderUser: Partial<User> = liveSender || {
+                id: item.senderId,
+                name: item.senderName,
+                avatar: item.senderAvatar,
+                role: 'member',
+              };
+              return (
+                <motion.div
+                  key={item.key}
+                  layout
+                  initial={{ opacity: 0, y: -14, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -10, scale: 0.96 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  onClick={item.onPrimary}
+                  className="pointer-events-auto cursor-pointer flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-gradient-to-l from-[#FFFBF0] via-[#FFF8E7] to-[#FEF3C7] dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border border-amber-300/85 dark:border-amber-600/50 shadow-xl text-slate-900 dark:text-slate-100"
+                >
+                  {/* Right side (RTL start): Circular Avatar with Frame */}
+                  <div className="shrink-0">
+                    <AvatarWithFrame user={senderUser} size="sm" />
+                  </div>
+
+                  {/* Center: Name + Badge + Preview + Timestamp Badge */}
+                  <div className="min-w-0 flex-1 text-right">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                        {item.senderName}
+                      </span>
+                      <VerifiedBadge verified={senderUser.verified} role={senderUser.role} size="xs" />
+                    </div>
+                    <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 truncate leading-snug">
+                      {item.preview}
                     </p>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ch = incomingGameChallenge;
-                    dismissedGameChallengeIdsRef.current.add(ch.matchId);
-                    setIncomingGameChallenge(null);
-                    await respondToGameChallenge({
-                      userId: currentUser.id,
-                      matchId: ch.matchId,
-                      acceptorUser: currentUser,
-                      status: 'accepted',
-                    });
-                    setAcceptedGameChallenge({
-                      matchId: ch.matchId,
-                      opponentId: ch.fromId,
-                      opponentName: ch.fromName,
-                      opponentAvatar: ch.fromAvatar,
-                      wager: ch.wager,
-                    });
-                    closeAllModals();
-                    setActiveRoom(null);
-                    setCurrentTab('games');
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-white text-indigo-700 hover:bg-indigo-50 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
-                >
-                  قبول واللعب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ch = incomingGameChallenge;
-                    dismissedGameChallengeIdsRef.current.add(ch.matchId);
-                    setIncomingGameChallenge(null);
-                    respondToGameChallenge({
-                      userId: currentUser.id,
-                      matchId: ch.matchId,
-                      acceptorUser: currentUser,
-                      status: 'declined',
-                    }).catch(() => {});
-                  }}
-                  className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black cursor-pointer"
-                >
-                  رفض
-                </button>
-              </div>
-            </motion.div>
-          )}
+                    <span className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300 block">
+                      {item.typeBadge}
+                    </span>
+                  </div>
 
-          {/* Incoming Ludo Match Invite Top Banner */}
-          {incomingLudoInvite && (
-            <motion.div
-              key={`ludo-inv-${incomingLudoInvite.matchId}`}
-              initial={{ opacity: 0, y: -12, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-rose-600 via-pink-600 to-amber-500 text-white border border-amber-300/60 shadow-xl"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0 overflow-hidden">
-                  {incomingLudoInvite.hostAvatar ? (
-                    <img src={incomingLudoInvite.hostAvatar} alt={incomingLudoInvite.hostName} className="w-full h-full object-cover" />
-                  ) : (
-                    <Dices className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-black leading-snug break-words">
-                    يدعوك {incomingLudoInvite.hostName} لطاولة اللودو ({incomingLudoInvite.playerCount} لاعبين) 🎲
-                  </p>
-                  {incomingLudoInvite.wager > 0 && (
-                    <p className="text-[10.5px] text-amber-100 font-bold">
-                      رهان الطاولة: {incomingLudoInvite.wager} كوينز 🪙
-                    </p>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const inv = incomingLudoInvite;
-                    dismissedLudoInviteIdsRef.current.add(inv.matchId);
-                    setIncomingLudoInvite(null);
-                    setAcceptedLudoMatchRef({ hostId: inv.hostId, matchId: inv.matchId });
-                    closeAllModals();
-                    setActiveRoom(null);
-                    setCurrentTab('games');
-                    setIsLudoFullWindowOpen(true);
-                    respondToLudoInvite({
-                      userId: currentUser.id,
-                      hostId: inv.hostId,
-                      matchId: inv.matchId,
-                      acceptorUser: currentUser,
-                      status: 'accepted',
-                    }).catch(() => {});
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-white text-rose-700 hover:bg-rose-50 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
-                >
-                  انضمام واللعب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const inv = incomingLudoInvite;
-                    dismissedLudoInviteIdsRef.current.add(inv.matchId);
-                    setIncomingLudoInvite(null);
-                    respondToLudoInvite({
-                      userId: currentUser.id,
-                      hostId: inv.hostId,
-                      matchId: inv.matchId,
-                      acceptorUser: currentUser,
-                      status: 'declined',
-                    }).catch(() => {});
-                  }}
-                  className="px-2 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-black cursor-pointer"
-                >
-                  رفض
-                </button>
-              </div>
-            </motion.div>
-          )}
+                  {/* Left side (RTL end): Gold Action Pill + Optional Secondary + Mute Toggle + Close */}
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={item.onPrimary}
+                      className="px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
+                    >
+                      {item.primaryLabel}
+                    </button>
+                    {item.secondaryLabel && item.onSecondary && (
+                      <button
+                        type="button"
+                        onClick={item.onSecondary}
+                        className="px-2 py-1 rounded-full bg-white/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-black cursor-pointer"
+                      >
+                        {item.secondaryLabel}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !notifSoundMuted;
+                        sounds.setNotifSoundMuted(next);
+                        setNotifSoundMutedState(next);
+                      }}
+                      title={notifSoundMuted ? 'تشغيل صوت الإشعارات' : 'كتم صوت الإشعارات'}
+                      aria-label={notifSoundMuted ? 'تشغيل صوت الإشعارات' : 'كتم صوت الإشعارات'}
+                      className="p-1.5 rounded-full hover:bg-amber-200/60 dark:hover:bg-slate-700 text-amber-900 dark:text-amber-300 cursor-pointer"
+                    >
+                      {notifSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={item.onDismiss}
+                      aria-label="إغلاق"
+                      className="p-1.5 rounded-full hover:bg-amber-200/60 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            });
+          })()}
         </AnimatePresence>
       </div>
 
@@ -4129,6 +4097,10 @@ export default function App() {
               registeredUsersCount={authoritativeRegisteredCount}
               cumulativeVisitorsCount={cumulativeVisitorsCount}
               onOpenOnlineUsers={openOnlineUsers}
+              onOpenAllMembers={() => {
+                closeAllModals();
+                setIsAllMembersOpen(true);
+              }}
               onClaimSharedRewardCoins={handleClaimSharedRewardCoins}
               onShareForumPost={handleShareForumPostToPrivateChat}
               unreadForumNotifsCount={unreadForumNotificationsCount}
@@ -4464,6 +4436,17 @@ export default function App() {
               toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
             });
         }}
+      />
+
+      {/* Full Registered Members Directory Modal (Stacked vertically: Online first, Offline with last seen) */}
+      <AllMembersModal
+        isOpen={isAllMembersOpen}
+        onClose={() => setIsAllMembersOpen(false)}
+        allUsers={allRegisteredUsers}
+        onlineUsers={trulyOnlineUsers}
+        registeredUsersCount={authoritativeRegisteredCount}
+        currentUser={currentUser}
+        onSelectUser={(user) => setSelectedProfileUser(user)}
       />
 
       {/* Private Messages & Friends Side Drawer (Full Width on Mobile) */}

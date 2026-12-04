@@ -66,7 +66,7 @@ import {
   signOut
 } from 'firebase/auth';
 import { Message, Room, User, FriendRequest, Friend, ForumPost, ForumComment, ForumLikeUserSummary, SharedRoomMission, UserReport, StoryItem, StoryComment, BackupSnapshot } from '../types/chat';
-import { PRIMARY_OWNER_EMAIL } from '../data/seedData';
+import { CURRENT_USER, PRIMARY_OWNER_EMAIL } from '../data/seedData';
 import {
   PRESENCE_HEARTBEAT_MS,
   PRESENCE_OFFLINE_TIMEOUT_MS,
@@ -4217,17 +4217,17 @@ export async function signInWithGoogle(
       (hasCustomName && savedName ? savedName : '') ||
       (savedName && !isDefaultGuestName(savedName) ? savedName : '') ||
       googleDisplayName ||
-      (!isDefaultGuestName(currentUser.name) ? currentUser.name : '') ||
       'عضو شات مصر';
 
     const resolvedAvatar =
       (hasCustomAvatar && savedAvatar ? savedAvatar : '') ||
       (savedAvatar && !isDefaultOrLegacyAvatar(savedAvatar) ? savedAvatar : '') ||
       googlePhotoURL ||
-      currentUser.avatar;
+      CURRENT_USER.avatar;
 
+    // Strict account isolation: NEVER copy another account's fields from previous currentUser
     const baseMerged: User = {
-      ...currentUser,
+      ...CURRENT_USER,
       ...(remoteSavedProfile || {}),
     };
 
@@ -4238,7 +4238,7 @@ export async function signInWithGoogle(
       ? 'member'
       : baseMerged.role || 'member';
     const nextVipBadge = isOwner
-      ? 'مالك المنصة والإدارة العليا 👑'
+      ? 'المالك الحصري 👑'
       : baseMerged.vipBadge && baseMerged.vipBadge.includes('زائر')
       ? 'عضو مسجل 🌐'
       : baseMerged.vipBadge || '';
@@ -4253,7 +4253,7 @@ export async function signInWithGoogle(
       hasCustomAvatar,
       googleDisplayName,
       googlePhotoURL,
-      isEmailVerified: firebaseUser.emailVerified || true,
+      isEmailVerified: Boolean(firebaseUser.emailVerified),
       isGuest: false,
       role: nextRole,
       vipBadge: nextVipBadge,
@@ -4262,6 +4262,8 @@ export async function signInWithGoogle(
 
     if (isOwner) {
       localStorage.setItem('arab_chat_auth_email', email);
+    } else {
+      localStorage.removeItem('arab_chat_auth_email');
     }
     localStorage.setItem('arab_chat_userId', newUid);
     localStorage.setItem('arab_chat_user', JSON.stringify(updatedUser));
@@ -4293,6 +4295,11 @@ export async function signInWithGoogle(
 
 // 13. Sign out user session
 export async function logOutUser(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem('arab_chat_auth_email');
+    } catch {}
+  }
   if (auth) {
     try {
       await signOut(auth);
@@ -10801,6 +10808,127 @@ export function subscribeToOwnerRoomJoinRequests(
   return () => {
     if (unsubFirestoreOwnerJoinReqs) unsubFirestoreOwnerJoinReqs();
   };
+}
+
+// ==========================================
+// 26. SERVER-VERIFIED CLOUD FUNCTION ACTIONS (Owner Moderation + Ludo Coin Rewards)
+// ==========================================
+const CLOUD_FUNCTIONS_BASE_URL =
+  ((typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUD_FUNCTIONS_BASE_URL) as string | undefined) ||
+  `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net`;
+
+export type OwnerModerationActionType =
+  | 'set_role'
+  | 'set_ban'
+  | 'set_mute'
+  | 'set_verified'
+  | 'adjust_coins';
+
+export async function callOwnerModerationApi(params: {
+  targetUserId: string;
+  action: OwnerModerationActionType;
+  payload: Record<string, unknown>;
+}): Promise<{
+  success: boolean;
+  auditLogId?: string;
+  updates?: Record<string, unknown>;
+  error?: string;
+}> {
+  if (!auth?.currentUser) {
+    return { success: false, error: 'يجب تسجيل الدخول بحساب المالك الموثق عبر Google أولاً' };
+  }
+  const callerEmail = (auth.currentUser.email || '').toLowerCase().trim();
+  if (callerEmail !== PRIMARY_OWNER_EMAIL.toLowerCase() || auth.currentUser.emailVerified === false) {
+    return { success: false, error: 'غير مصرح — هذه الصلاحية محصورة لحساب المالك الموثق فقط' };
+  }
+
+  try {
+    const idToken = await auth.currentUser.getIdToken(true);
+    const res = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/ownerModerationAction`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `تعذر تنفيذ الإجراء على السيرفر (${res.status})`,
+      };
+    }
+
+    // Mirror to RTDB/Realtime Socket when server verification succeeds
+    if (data.updates && typeof data.updates === 'object') {
+      if (rtdb) {
+        update(ref(rtdb, `presence/${params.targetUserId}`), data.updates).catch(() => {});
+      }
+      realtimeSocket.sendAdminAction(params.targetUserId, data.updates);
+      liveChatBus?.postMessage({
+        type: 'ADMIN_USER_UPDATED',
+        userId: params.targetUserId,
+        updates: data.updates,
+      });
+    }
+
+    return {
+      success: true,
+      auditLogId: data.auditLogId,
+      updates: data.updates,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'تعذر الاتصال بدالة التحقق على السيرفر (Cloud Function)',
+    };
+  }
+}
+
+export async function claimVerifiedLudoWinCoinsApi(params: {
+  hostId: string;
+  matchId: string;
+}): Promise<{
+  success: boolean;
+  alreadyAwarded?: boolean;
+  awardedCoins?: number;
+  nextCoins?: number;
+  error?: string;
+}> {
+  if (!auth?.currentUser) {
+    return { success: false, error: 'يتطلب توثيق حساب Google لاستلام كوينز الفوز من السيرفر' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken(true);
+    const res = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/awardLudoMatchCoins`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `تعذر التحقق من مكافأة اللودو (${res.status})`,
+      };
+    }
+    return {
+      success: true,
+      alreadyAwarded: Boolean(data.alreadyAwarded),
+      awardedCoins: Number(data.awardedCoins) || 0,
+      nextCoins: typeof data.nextCoins === 'number' ? data.nextCoins : undefined,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'تعذر الاتصال بالسيرفر للتحقق من مكافأة اللودو',
+    };
+  }
 }
 
 // Leaderboard, TicTacToe, and Ludo services live in src/modules/games/ and src/modules/ludo/

@@ -103,6 +103,9 @@ export function subscribeToLudoMatch(
             lastActionText: data.lastActionText || '',
             winnerColor: data.winnerColor || null,
             winnerName: data.winnerName || '',
+            finishOrder: Array.isArray(data.finishOrder) ? (data.finishOrder as LudoColor[]) : [],
+            coinsAwarded: Boolean(data.coinsAwarded),
+            coinsAwardedAmount: typeof data.coinsAwardedAmount === 'number' ? data.coinsAwardedAmount : undefined,
             latestReaction: data.latestReaction || null,
             createdAt: resolveTimestampMs(data.createdAt) ?? Date.now(),
             updatedAt: resolveTimestampMs(data.updatedAt) ?? Date.now(),
@@ -462,6 +465,8 @@ export async function createAndSendPendingLudoInvite(params: {
     golden7Used: false,
     lastActionText: 'طاولة اللودو جاهزة • في انتظار قبول الدعوة 🎲',
     winnerColor: null,
+    finishOrder: [],
+    coinsAwarded: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -641,6 +646,8 @@ export async function tryPairWithWaitingLudoPlayer(
         golden7Used: false,
         lastActionText: `⚡ مواجهة عشوائية مباشرة: ${currentUser.name} ضد ${seats[1].name}!`,
         winnerColor: null,
+        finishOrder: [],
+        coinsAwarded: false,
         createdAt: now,
         updatedAt: now,
       };

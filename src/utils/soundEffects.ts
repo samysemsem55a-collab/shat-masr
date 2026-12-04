@@ -1,4 +1,5 @@
 const MUTE_SEND_SOUND_KEY = 'shat_masr_mute_send_sound';
+const MUTE_NOTIF_SOUND_KEY = 'shat_masr_mute_notif_sound';
 
 // Web Audio API Synthesizer + DynamicsCompressor for rich, loud interactive audio effects
 class SoundController {
@@ -7,6 +8,7 @@ class SoundController {
   private masterGain: GainNode | null = null;
   private ringInterval: ReturnType<typeof setInterval> | null = null;
   private audioPools: Map<string, { els: HTMLAudioElement[]; idx: number }> = new Map();
+  private iosAudioUnlocked = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -15,6 +17,17 @@ class SoundController {
           const ctx = this.getContext();
           if (ctx.state === 'suspended') {
             ctx.resume().catch(() => {});
+          }
+          // iOS Safari Web Audio unlock via 1-sample silent buffer playback
+          if (!this.iosAudioUnlocked) {
+            try {
+              const silentBuf = ctx.createBuffer(1, 1, 22050);
+              const src = ctx.createBufferSource();
+              src.buffer = silentBuf;
+              src.connect(ctx.destination);
+              src.start(0);
+              this.iosAudioUnlocked = true;
+            } catch {}
           }
           // Pre-warm audio pool elements silently on first gesture for mobile playback
           this.audioPools.forEach((pool) => {
@@ -28,6 +41,7 @@ class SoundController {
       };
       window.addEventListener('pointerdown', unlock, { passive: true });
       window.addEventListener('touchstart', unlock, { passive: true });
+      window.addEventListener('click', unlock, { passive: true });
       window.addEventListener('keydown', unlock, { passive: true });
 
       // Preload 3-slot round-robin <audio> pool per Ludo sound for zero-lag loud playback
@@ -106,6 +120,22 @@ class SoundController {
     } catch {}
   }
 
+  isNotifSoundMuted(): boolean {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_NOTIF_SOUND_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  setNotifSoundMuted(muted: boolean) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(MUTE_NOTIF_SOUND_KEY, muted ? 'true' : 'false');
+      }
+    } catch {}
+  }
+
   private getContext(): AudioContext {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -127,7 +157,7 @@ class SoundController {
       comp.release.setValueAtTime(0.12, ctx.currentTime);
 
       const master = ctx.createGain();
-      master.gain.setValueAtTime(1.35, ctx.currentTime);
+      master.gain.setValueAtTime(1.75, ctx.currentTime);
       comp.connect(master);
       master.connect(ctx.destination);
 
@@ -148,12 +178,12 @@ class SoundController {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
       osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12); // A5
-      gain.gain.setValueAtTime(0.18, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+      gain.gain.setValueAtTime(0.26, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
       osc.connect(gain);
       gain.connect(out);
       osc.start();
-      osc.stop(ctx.currentTime + 0.15);
+      osc.stop(ctx.currentTime + 0.16);
     } catch {
       // Audio not permitted yet
     }
@@ -161,40 +191,42 @@ class SoundController {
 
   // Jingle for receiving a message
   playMessageReceived() {
+    if (this.isNotifSoundMuted()) return;
     try {
       const ctx = this.getContext();
       const out = this.getOutputNode(ctx);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(440, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(659.25, ctx.currentTime + 0.15);
-      gain.gain.setValueAtTime(0.24, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(783.99, ctx.currentTime + 0.16);
+      gain.gain.setValueAtTime(0.36, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
       osc.connect(gain);
       gain.connect(out);
       osc.start();
-      osc.stop(ctx.currentTime + 0.2);
+      osc.stop(ctx.currentTime + 0.22);
     } catch {}
   }
 
-  // Clear two-tone notification chime for alerts & friend requests
+  // Clear crisp three-tone notification chime for alerts & friend requests
   playNotificationChime() {
+    if (this.isNotifSoundMuted()) return;
     try {
       const ctx = this.getContext();
       const out = this.getOutputNode(ctx);
       const now = ctx.currentTime;
-      [659.25, 880].forEach((freq, idx) => {
+      [659.25, 880, 1046.5].forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.1);
-        gain.gain.setValueAtTime(0.24, now + idx * 0.1);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.22);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.085);
+        gain.gain.setValueAtTime(0.36, now + idx * 0.085);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.085 + 0.24);
         osc.connect(gain);
         gain.connect(out);
-        osc.start(now + idx * 0.1);
-        osc.stop(now + idx * 0.1 + 0.22);
+        osc.start(now + idx * 0.085);
+        osc.stop(now + idx * 0.085 + 0.24);
       });
     } catch {}
   }
@@ -242,6 +274,7 @@ class SoundController {
 
   // Luxury gift fanfare
   playGiftFanfare() {
+    if (this.isNotifSoundMuted()) return;
     try {
       const ctx = this.getContext();
       const out = this.getOutputNode(ctx);
@@ -252,18 +285,19 @@ class SoundController {
         const gain = ctx.createGain();
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, now + i * 0.08);
-        gain.gain.setValueAtTime(0.28, now + i * 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.4);
+        gain.gain.setValueAtTime(0.36, now + i * 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.42);
         osc.connect(gain);
         gain.connect(out);
         osc.start(now + i * 0.08);
-        osc.stop(now + i * 0.08 + 0.4);
+        osc.stop(now + i * 0.08 + 0.42);
       });
     } catch {}
   }
 
   // Coins reward sound
   playCoinsReward() {
+    if (this.isNotifSoundMuted()) return;
     try {
       const ctx = this.getContext();
       const out = this.getOutputNode(ctx);
@@ -273,12 +307,12 @@ class SoundController {
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, now + idx * 0.09);
-        gain.gain.setValueAtTime(0.24, now + idx * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.3);
+        gain.gain.setValueAtTime(0.32, now + idx * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.32);
         osc.connect(gain);
         gain.connect(out);
         osc.start(now + idx * 0.09);
-        osc.stop(now + idx * 0.09 + 0.3);
+        osc.stop(now + idx * 0.09 + 0.32);
       });
     } catch {}
   }

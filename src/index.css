@@ -639,6 +639,79 @@ html.dark {
   will-change: transform;
 }
 
+/* Smooth GPU-composited metallic shine sweep strictly for framed rank avatars */
+@keyframes vipFrameShineSweep {
+  0%, 58% {
+    transform: translate3d(-150%, -15%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  70% {
+    opacity: 0.72;
+  }
+  88% {
+    transform: translate3d(150%, 15%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(150%, 15%, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+.vip-frame-shine-sweep {
+  position: absolute;
+  inset: 7%;
+  border-radius: 9999px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.vip-frame-shine-sweep::after {
+  content: "";
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: -40%;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.72) 50%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: vipFrameShineSweep 4.2s ease-in-out infinite;
+}
+
+/* Ludo floating emote smooth pop + fade keyframe */
+@keyframes ludoEmotePopFade {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.55);
+    opacity: 0;
+  }
+  14% {
+    transform: translate3d(0, -2px, 0) scale(1.18);
+    opacity: 1;
+  }
+  26% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  82% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -6px, 0) scale(0.9);
+    opacity: 0;
+  }
+}
+
+.ludo-emote-pop-fade {
+  animation: ludoEmotePopFade 3.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
 /* Inline Text-Size Animated Emojis (matches exact 1em text size) */
 @keyframes inlineEmojiBeat {
   0%, 100% { transform: scale(1); }
@@ -686,6 +759,8 @@ html.dark {
 @media (prefers-reduced-motion: reduce) {
   .vip-frame-spin,
   .vip-frame-spin-slow,
+  .vip-frame-shine-sweep::after,
+  .ludo-emote-pop-fade,
   .inline-emoji-beat,
   .inline-emoji-wiggle,
   .inline-emoji-pulse,

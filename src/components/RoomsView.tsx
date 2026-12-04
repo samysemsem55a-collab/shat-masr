@@ -73,6 +73,7 @@ interface RoomsViewProps {
   registeredUsersCount?: number;
   cumulativeVisitorsCount?: number;
   onOpenOnlineUsers?: () => void;
+  onOpenAllMembers?: () => void;
   onOpenUserProfile?: (user: User) => void;
   unreadForumNotifsCount?: number;
   unreadStoryNotifsCount?: number;
@@ -694,6 +695,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   registeredUsersCount = 0,
   cumulativeVisitorsCount = 0,
   onOpenOnlineUsers,
+  onOpenAllMembers,
   onOpenUserProfile,
   unreadForumNotifsCount = 0,
   unreadStoryNotifsCount = 0,
@@ -1088,12 +1090,25 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Live Members & Unified Visitors Counter */}
-        <div className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-br from-amber-100 via-rose-100 to-orange-100 border border-amber-300/90 text-amber-950 shadow-xs flex items-center justify-between gap-1.5">
+        {/* Live Members & Unified Visitors Counter — Clickable to open full Members directory */}
+        <div
+          onClick={onOpenAllMembers}
+          role={onOpenAllMembers ? 'button' : undefined}
+          tabIndex={onOpenAllMembers ? 0 : undefined}
+          onKeyDown={onOpenAllMembers ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenAllMembers(); } } : undefined}
+          className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-br from-amber-100 via-rose-100 to-orange-100 border border-amber-300/90 text-amber-950 shadow-xs flex items-center justify-between gap-1.5 ${
+            onOpenAllMembers ? 'cursor-pointer hover:brightness-[0.98] active:scale-[0.98] transition-all' : ''
+          }`}
+        >
           <div className="text-right min-w-0">
             <div className="flex items-center gap-1 text-[9.5px] sm:text-[10px] font-black text-rose-800">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
               <span className="truncate">الأعضاء والزوار</span>
+              {onOpenAllMembers && (
+                <span className="text-[8.5px] font-black text-amber-900 bg-white/75 border border-amber-300/80 px-1.5 py-[1px] rounded-md shrink-0">
+                  كل الأعضاء
+                </span>
+              )}
             </div>
             <div className="flex items-baseline gap-1.5 leading-tight mt-0.5 flex-wrap">
               <span className="text-xs sm:text-sm font-black text-amber-950 tabular-nums">

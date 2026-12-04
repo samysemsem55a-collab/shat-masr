@@ -106,6 +106,9 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
             draggable={false}
             className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none z-[2]"
           />
+
+          {/* GPU-composited gentle shine sweep strictly for framed rank avatars */}
+          <span aria-hidden="true" className="vip-frame-shine-sweep z-[3]" />
         </div>
 
         {showOnlineDot && isUserTrulyOnline(user) && (

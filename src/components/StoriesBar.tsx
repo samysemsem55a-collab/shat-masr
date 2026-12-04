@@ -581,12 +581,14 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="text-[9.5px] truncate w-full text-center inline-flex items-center justify-center gap-0.5">
-                  <span className={`truncate py-[1px] ${groupRankMeta.isPrivileged ? groupRankMeta.nameColorClass : 'font-bold text-slate-800 dark:text-slate-200'}`}>
+                <span className="text-[9.5px] leading-[1.2] w-full text-center flex items-start justify-center gap-0.5 min-h-[22px]">
+                  <span className={`line-clamp-2 break-words py-[1px] ${groupRankMeta.isPrivileged ? groupRankMeta.nameColorClass : 'font-bold text-slate-800 dark:text-slate-200'}`}>
                     {group.userName}
                   </span>
                   {resolvedVerified && (
-                    <VerifiedBadge verified={resolvedVerified} role={resolvedRole} size="xs" />
+                    <span className="shrink-0 mt-[2px]">
+                      <VerifiedBadge verified={resolvedVerified} role={resolvedRole} size="xs" />
+                    </span>
                   )}
                 </span>
               </button>

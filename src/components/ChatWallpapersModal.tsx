@@ -47,17 +47,8 @@ const DEFAULT_ROOM_PREVIEW_STYLE: React.CSSProperties = {
 
 const DARK_WALLPAPER_IDS = new Set([
   'wp_nature_nile_sunset',
-  'wp_nature_starry_oasis',
-  'wp_doodle_custom',
   'wp_egypt_gold',
-  'wp_egypt_sunset',
-  'wp_doodle_arab',
   'wp_cairo_night',
-  'wp_royal_palace',
-  'wp_alex_turquoise',
-  'wp_desert_stars',
-  'wp_fatimid_heritage',
-  'wp_minimal_dark',
 ]);
 
 export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
@@ -79,7 +70,7 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     initialMode === 'room' && !canEditRoomBg ? 'personal' : initialMode
   );
   const [filter, setFilter] = useState<'all' | 'nature' | 'free' | 'premium' | 'unlocked'>('all');
-  const [roomFilter, setRoomFilter] = useState<'all' | 'nature' | 'gradient' | 'solid'>('all');
+  const [roomFilter, setRoomFilter] = useState<'all' | 'nature' | 'scenic'>('all');
   const [selectedPersonalId, setSelectedPersonalId] = useState<string>(activeWallpaperId);
   const [selectedRoomThemeId, setSelectedRoomThemeId] = useState<string>(activeRoomBackground || 'default');
   const [purchasingId, setPurchasingId] = useState<string | null>(null);
@@ -98,10 +89,10 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
   const isOwner = isUserAdminOrOwner(currentUser);
   const unlockedIds = new Set<string>([
     DEFAULT_CHAT_WALLPAPER_ID,
+    'wp_white_gold_doodle',
+    'wp_nature_nile_sunset',
+    'wp_nature_sea_alexandria',
     'wp_egypt_gold',
-    'wp_egypt_sunset',
-    'wp_doodle_arab',
-    'wp_minimal_dark',
     ...(currentUser.unlockedWallpapers || [])
   ]);
 
@@ -234,7 +225,7 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
                 {modalMode === 'room' && roomTitle
                   ? `عاين واختر خلفية تظهر لجميع المتواجدين في ${roomTitle}`
                   : modalMode === 'notifications'
-                  ? 'عاين واختر من بين 10 خلفيات لامعة لإشعارات الانضمام والتنبيهات'
+                  ? 'عاين واختر من بين 6 خلفيات لامعة لإشعارات الانضمام والتنبيهات'
                   : 'عاين الخلفية مباشرة على المحادثة قبل تطبيقها وحفظها'}
               </p>
             </div>
@@ -355,13 +346,12 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
                 {[
                   { id: 'all', label: `الكل (${ROOM_BACKGROUND_THEMES.length})` },
                   { id: 'nature', label: 'مناظر طبيعية 🌿' },
-                  { id: 'gradient', label: 'تدرجات لونية ✨' },
-                  { id: 'solid', label: 'ألوان هادئة 🎨' }
+                  { id: 'scenic', label: 'معالم وأجواء 🏜️' }
                 ].map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setRoomFilter(tab.id as 'all' | 'nature' | 'gradient' | 'solid')}
+                    onClick={() => setRoomFilter(tab.id as 'all' | 'nature' | 'scenic')}
                     className={`px-3 py-1.5 rounded-xl text-[11px] font-black whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                       roomFilter === tab.id
                         ? 'bg-emerald-600 text-white shadow-xs'

@@ -507,6 +507,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPrivateTypingEmitRef = useRef<number>(0);
   const peerTypingSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const privateSpamRef = useRef<{ ts: number; recentTexts: string[] }>({ ts: 0, recentTexts: [] });
 
   // Global WebSocket typing listener for Contacts & Online lists
   useEffect(() => {
@@ -948,6 +949,21 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       return;
     }
     if (!inputText.trim() || !activeContact) return;
+    const text = inputText.trim();
+    const now = Date.now();
+    if (now - privateSpamRef.current.ts < 1000) {
+      toast.warning('يرجى الانتظار ثانية واحدة بين كل رسالة وأخرى ⏳');
+      return;
+    }
+    const prevRecent = privateSpamRef.current.recentTexts;
+    if (prevRecent.length >= 4 && prevRecent.slice(-4).every((t) => t === text)) {
+      toast.warning('لا يمكن إرسال نفس الرسالة 5 مرات متتالية 🚫');
+      return;
+    }
+    privateSpamRef.current = {
+      ts: now,
+      recentTexts: [...prevRecent, text].slice(-4),
+    };
 
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
     lastPrivateTypingEmitRef.current = 0;
@@ -1439,10 +1455,22 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   </div>
                 </div>
               ) : (
-                recentChats.map((chat) => {
+                [...recentChats]
+                  .sort((a, b) => {
+                    const aLive = globalOnlineUsers.find((u) => u.id === a.peerId);
+                    const bLive = globalOnlineUsers.find((u) => u.id === b.peerId);
+                    const aOn = Boolean(aLive && isUserTrulyOnline(aLive)) ? 1 : 0;
+                    const bOn = Boolean(bLive && isUserTrulyOnline(bLive)) ? 1 : 0;
+                    if (bOn !== aOn) return bOn - aOn;
+                    return (b.lastTimestamp || 0) - (a.lastTimestamp || 0);
+                  })
+                  .map((chat) => {
                   const livePeer = globalOnlineUsers.find(u => u.id === chat.peerId);
                   const regPeer = allRegisteredUsers.find(u => u.id === chat.peerId);
                   const peerOnline = Boolean(livePeer && isUserTrulyOnline(livePeer));
+                  const peerPresenceLabel = peerOnline
+                    ? 'متصل الآن'
+                    : formatLastSeenArabic(livePeer?.lastSeen || regPeer?.lastSeen || chat.lastTimestamp);
                   const dbUnread = chat.lastSenderId !== currentUser.id ? (Number(chat.unreadCount) || 0) : 0;
                   const unreadCount = Math.max(unreadBySender[chat.peerId] || 0, dbUnread);
                   return (
@@ -1489,11 +1517,20 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         />
 
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <h4 className="text-sm font-black text-slate-900 dark:text-white truncate flex items-center gap-1">
-                              <span className="truncate">{chat.peerName || 'عضو شات مصر'}</span>
-                              <VerifiedBadge verified={globalOnlineUsers.find(u => u.id === chat.peerId)?.verified} size="xs" />
+                              <span className="truncate">{livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر'}</span>
+                              <VerifiedBadge verified={(livePeer || regPeer)?.verified} role={(livePeer || regPeer)?.role} size="xs" />
                             </h4>
+                            <span
+                              className={`text-[9.5px] font-bold px-1.5 py-[1px] rounded-full border shrink-0 ${
+                                peerOnline
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-slate-50 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {peerPresenceLabel}
+                            </span>
                           </div>
                           {typingPeersMap[chat.peerId] ? (
                             <p className="text-xs truncate max-w-[190px] sm:max-w-xs mt-0.5 text-[#1E96E8] font-bold flex items-center gap-1.5">
