@@ -25,6 +25,7 @@ import {
   deleteField,
   runTransaction,
   writeBatch,
+  getCountFromServer,
   QueryDocumentSnapshot,
   DocumentData
 } from 'firebase/firestore';
@@ -119,6 +120,7 @@ export interface FirestoreErrorInfo {
 }
 
 export let isFirestoreQuotaExceeded = false;
+let firestoreWritePausedUntil = 0;
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errorMsg = error instanceof Error ? error.message : String(error);
@@ -130,7 +132,8 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     errorMsg.includes('quota metric')
   ) {
     isFirestoreQuotaExceeded = true;
-    db = null as any;
+    firestoreWritePausedUntil = Date.now() + 60_000;
+    console.warn(`[Firestore Quota Guard] Fallback active for 60s on ${operationType} (${path || 'unknown'})`);
     return;
   }
   const errInfo: FirestoreErrorInfo = {
@@ -158,7 +161,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 }
 
 export const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const DM_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?: number }, defaultTtlMs: number): boolean {
@@ -172,8 +175,15 @@ function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?:
 
 try {
   app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  // Disable Firestore entirely to avoid free-tier quota exhaustion errors (resource-exhausted)
-  db = null;
+  try {
+    db = initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
   
   try {
     rtdb = getDatabase(app, firebaseConfig.databaseURL);
@@ -1163,7 +1173,7 @@ export function subscribeToRoomMessages(
             if (deletedIds.has(msgItem.id)) return;
             if (isMsgExpired(msgItem, PUBLIC_MESSAGE_TTL_MS)) {
               localMsgsMap.delete(msgItem.id);
-              if (!snapshot.metadata.fromCache && !cleanedExpiredIds.has(msgItem.id) && cleanupCount < 15) {
+              if (!snapshot.metadata.fromCache && !cleanedExpiredIds.has(msgItem.id) && cleanupCount < 4) {
                 cleanedExpiredIds.add(msgItem.id);
                 cleanupCount++;
                 deleteDoc(doc(db!, 'rooms', roomId, 'messages', msgItem.id)).catch(() => {});
@@ -1272,6 +1282,88 @@ export function subscribeToRoomMessages(
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleLocalSync);
     }
+  };
+}
+
+export function subscribeToRoomPublicMessageCount(
+  roomId: string,
+  onCount: (count: number) => void
+): () => void {
+  if (!roomId || !db) return () => {};
+  const firestoreDb = db;
+  let disposed = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastCount = -1;
+
+  const refreshCount = async () => {
+    if (disposed) return;
+    try {
+      const colRef = collection(firestoreDb, 'rooms', roomId, 'messages');
+      const [totalSnap, systemSnap] = await Promise.all([
+        getCountFromServer(colRef),
+        getCountFromServer(query(colRef, where('type', 'in', ['join', 'system_welcome'])))
+      ]);
+      if (disposed) return;
+      const total = Number(totalSnap.data().count) || 0;
+      const systemCount = Number(systemSnap.data().count) || 0;
+      const publicCount = Math.max(0, total - systemCount);
+      if (publicCount !== lastCount) {
+        lastCount = publicCount;
+        onCount(publicCount);
+      }
+    } catch {}
+  };
+
+  const scheduleRefresh = (delayMs = 200) => {
+    if (disposed) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      void refreshCount();
+    }, delayMs);
+  };
+
+  void refreshCount();
+
+  let unsubLatest: (() => void) | null = null;
+  try {
+    const latestQ = query(
+      collection(firestoreDb, 'rooms', roomId, 'messages'),
+      orderBy('createdAt', 'desc'),
+      limit(1)
+    );
+    unsubLatest = onSnapshot(
+      latestQ,
+      (snap) => {
+        if (!snap.metadata.fromCache) {
+          scheduleRefresh(150);
+        }
+      },
+      () => {}
+    );
+  } catch {}
+
+  const unsubPurge = realtimeSocket.subscribeToRoomPurged(roomId, () => {
+    lastCount = 0;
+    onCount(0);
+    scheduleRefresh(100);
+  });
+  const unsubDelete = realtimeSocket.subscribeToRoomMessageDeleted(roomId, () => {
+    scheduleRefresh(150);
+  });
+  const unsubRealtimeMsg = realtimeSocket.subscribeToRoom(roomId, (msg) => {
+    if (msg && msg.type !== 'join' && msg.type !== 'system_welcome') {
+      scheduleRefresh(450);
+    }
+  });
+
+  return () => {
+    disposed = true;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (unsubLatest) unsubLatest();
+    unsubPurge();
+    unsubDelete();
+    unsubRealtimeMsg();
   };
 }
 
@@ -3597,6 +3689,7 @@ export function subscribeToFriendsList(
     });
 
     const rtdbOnlineSet = new Set<string>();
+    const fsOnlineSet = new Set<string>();
     const onlineStatusMap = new Map<string, User['status']>();
     const lastSeenMap = new Map<string, number>();
 
@@ -3612,7 +3705,10 @@ export function subscribeToFriendsList(
       const list = Object.values(currentFriendsMap).map((f) => {
         const fId = f.friendId || f.id;
         const seen = lastSeenMap.get(fId) ?? (f as any).lastSeen ?? 0;
-        const isOnline = rtdbOnlineSet.has(fId) && seen > 0 && (now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS);
+        const isOnline =
+          (rtdbOnlineSet.has(fId) || fsOnlineSet.has(fId)) &&
+          seen > 0 &&
+          now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS;
         return {
           ...f,
           isOnline,
@@ -3631,6 +3727,7 @@ export function subscribeToFriendsList(
     emitUpdatedFriends();
 
     let unsubFirestore: (() => void) | null = null;
+    let unsubFsPresence: (() => void) | null = null;
     let unsubRtdbPresence: (() => void) | null = null;
 
     if (db) {
@@ -3669,6 +3766,31 @@ export function subscribeToFriendsList(
             handleFirestoreError(err, OperationType.LIST, `users/${currentUserId}/friends`);
           }
         );
+
+        unsubFsPresence = onSnapshot(
+          collection(db, 'presence'),
+          (snap) => {
+            const now = getServerNowMs();
+            fsOnlineSet.clear();
+            snap.docs.forEach((d) => {
+              const uData = d.data({ serverTimestamps: 'estimate' }) as any;
+              if (!uData || typeof uData !== 'object') return;
+              const uid = String(uData.userId || uData.id || d.id);
+              const seen = resolveTimestampMs(uData.lastSeenMs ?? uData.lastSeen ?? uData.updatedAt) || 0;
+              if (seen > (lastSeenMap.get(uid) || 0)) {
+                lastSeenMap.set(uid, seen);
+              }
+              if (uData.isOnline === true && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
+                fsOnlineSet.add(uid);
+                if (!onlineStatusMap.has(uid)) {
+                  onlineStatusMap.set(uid, (uData.status as User['status']) || 'online');
+                }
+              }
+            });
+            emitUpdatedFriends();
+          },
+          () => {}
+        );
       } catch {}
     }
 
@@ -3679,7 +3801,7 @@ export function subscribeToFriendsList(
         Object.entries(val).forEach(([uid, uData]: [string, any]) => {
           if (!uData || typeof uData !== 'object') return;
           const seen = resolveTimestampMs(uData.lastSeen ?? uData.lastSeenMs) || 0;
-          if (seen) lastSeenMap.set(uid, seen);
+          if (seen > (lastSeenMap.get(uid) || 0)) lastSeenMap.set(uid, seen);
           if (uData.isOnline === true && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
             rtdbOnlineSet.add(uid);
             onlineStatusMap.set(uid, (uData.status as User['status']) || 'online');
@@ -3719,6 +3841,7 @@ export function subscribeToFriendsList(
 
     sharedEntry.cleanup = () => {
       if (unsubFirestore) unsubFirestore();
+      if (unsubFsPresence) unsubFsPresence();
       if (unsubRtdbPresence) unsubRtdbPresence();
       liveChatBus?.removeEventListener('message', handleBroadcast);
       if (typeof window !== 'undefined') {
@@ -4403,9 +4526,9 @@ export function subscribeToDirectMessages(
       merged.set(id, mergeTwoMessages(merged.get(id), m));
     });
 
-    const list = Array.from(merged.values()).sort(
-      (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
-    );
+    const list = Array.from(merged.values())
+      .filter((m) => !isMsgExpired(m, DM_MESSAGE_TTL_MS))
+      .sort((a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0));
     try {
       localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
     } catch {}
@@ -4416,10 +4539,27 @@ export function subscribeToDirectMessages(
     const data = localStorage.getItem(localKey);
     const parsed: Message[] = data ? JSON.parse(data) : [];
     parsed.forEach((m) => {
-      if (m && m.id) localMsgsMap.set(m.id, m);
+      if (m && m.id && !isMsgExpired(m, DM_MESSAGE_TTL_MS)) localMsgsMap.set(m.id, m);
     });
   } catch {}
   emit();
+
+  // Seed recent DMs from server REST cache for instant continuity across reconnects
+  fetch(`/api/direct-chats/messages/${encodeURIComponent(convId)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok && Array.isArray(res.messages) && res.messages.length > 0) {
+        let added = false;
+        res.messages.forEach((m: Message) => {
+          if (m?.id && !deletedIds.has(m.id) && !isMsgExpired(m, DM_MESSAGE_TTL_MS) && !fsMsgsMap.has(m.id)) {
+            wsMsgsMap.set(m.id, mergeTwoMessages(wsMsgsMap.get(m.id), m));
+            added = true;
+          }
+        });
+        if (added) emit();
+      }
+    })
+    .catch(() => {});
 
   // Single real-time Firestore onSnapshot on `privateChats/{convId}/messages`
   let firestoreUnsub: (() => void) | null = null;
@@ -4438,10 +4578,20 @@ export function subscribeToDirectMessages(
 
           const orderedDocs = [...snapshot.docs].reverse();
           let oldestServerTs = Infinity;
+          let dmCleanupCount = 0;
 
           orderedDocs.forEach((docSnap) => {
             const msgItem = mapFirestoreDirectMessage(docSnap);
             if (deletedIds.has(msgItem.id)) return;
+            if (isMsgExpired(msgItem, DM_MESSAGE_TTL_MS)) {
+              localMsgsMap.delete(msgItem.id);
+              wsMsgsMap.delete(msgItem.id);
+              if (!snapshot.metadata?.fromCache && dmCleanupCount < 4) {
+                dmCleanupCount++;
+                deleteDoc(doc(db!, 'privateChats', convId, 'messages', msgItem.id)).catch(() => {});
+              }
+              return;
+            }
             nextFsIds.add(msgItem.id);
             const itemTs = msgItem.createdAt || msgItem.timestamp || 0;
             if (itemTs > 0 && itemTs < oldestServerTs) oldestServerTs = itemTs;
@@ -4839,11 +4989,11 @@ export async function sendDirectMessage(
               name: newMsg.senderName,
               avatar: newMsg.senderAvatar
             },
-            ...(message.recipientName
+            ...(message.recipientName || message.recipientAvatar
               ? {
                   [userId2]: {
                     id: userId2,
-                    name: message.recipientName,
+                    name: message.recipientName || 'عضو شات مصر',
                     avatar: message.recipientAvatar || ''
                   }
                 }
@@ -4866,6 +5016,7 @@ export async function sendDirectMessage(
       batch.set(msgDocRef, {
         ...cleanMsgPayload,
         senderId: newMsg.senderId,
+        recipientId: userId2,
         receiverId: userId2,
         senderName: newMsg.senderName,
         text: newMsg.content,
@@ -4918,6 +5069,65 @@ export interface UnreadMessageRecord {
   lastTimestamp: number;
 }
 
+type PrivateChatsSnapshotListener = (docs: QueryDocumentSnapshot<DocumentData>[], fromCache: boolean) => void;
+const sharedPrivateChatsPools = new Map<
+  string,
+  {
+    listeners: Set<PrivateChatsSnapshotListener>;
+    lastDocs: QueryDocumentSnapshot<DocumentData>[] | null;
+    lastFromCache: boolean;
+    unsub: (() => void) | null;
+  }
+>();
+
+function subscribeSharedPrivateChats(
+  currentUserId: string,
+  listener: PrivateChatsSnapshotListener
+): () => void {
+  if (!currentUserId || !db) return () => {};
+  let pool = sharedPrivateChatsPools.get(currentUserId);
+  if (!pool) {
+    pool = { listeners: new Set(), lastDocs: null, lastFromCache: true, unsub: null };
+    sharedPrivateChatsPools.set(currentUserId, pool);
+    try {
+      pool.unsub = onSnapshot(
+        query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
+        (snap) => {
+          const activePool = sharedPrivateChatsPools.get(currentUserId);
+          if (!activePool) return;
+          const isFromCache = Boolean(snap.metadata?.fromCache);
+          if (isFromCache && snap.empty && activePool.lastDocs && activePool.lastDocs.length > 0 && !activePool.lastFromCache) {
+            return;
+          }
+          activePool.lastDocs = snap.docs;
+          activePool.lastFromCache = isFromCache;
+          activePool.listeners.forEach((cb) => {
+            try {
+              cb(snap.docs, isFromCache);
+            } catch {}
+          });
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'privateChats')
+      );
+    } catch {}
+  }
+  pool.listeners.add(listener);
+  if (pool.lastDocs) {
+    try {
+      listener(pool.lastDocs, pool.lastFromCache);
+    } catch {}
+  }
+  return () => {
+    const activePool = sharedPrivateChatsPools.get(currentUserId);
+    if (!activePool) return;
+    activePool.listeners.delete(listener);
+    if (activePool.listeners.size === 0) {
+      if (activePool.unsub) activePool.unsub();
+      sharedPrivateChatsPools.delete(currentUserId);
+    }
+  };
+}
+
 export function subscribeToUnreadMessagesCount(
   currentUserId: string,
   onUpdate: (records: UnreadMessageRecord[]) => void
@@ -4927,64 +5137,56 @@ export function subscribeToUnreadMessagesCount(
     return () => {};
   }
 
-  let unsubPrivate: (() => void) | null = null;
   let hasServerSnapshot = false;
+  const unsubPrivate = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
+    if (fromCache && docs.length === 0 && hasServerSnapshot) {
+      return;
+    }
+    if (!fromCache) {
+      hasServerSnapshot = true;
+    }
+    const bySender = new Map<string, UnreadMessageRecord>();
+    docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+      const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+      const participants: string[] = Array.isArray(data.participants)
+        ? data.participants
+        : docSnap.id.includes('_')
+        ? docSnap.id.split('_')
+        : [];
+      const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
+      if (!peerId) return;
 
-  try {
-    unsubPrivate = onSnapshot(
-      query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
-      (snap) => {
-        if (snap.metadata?.fromCache && snap.empty && hasServerSnapshot) {
-          return;
+      if (data.lastSenderId && data.lastSenderId !== currentUserId) {
+        if (data.lastMessageStatus === 'sent' && data.lastMessageId) {
+          acknowledgePrivateMessageDelivered(docSnap.id, String(data.lastMessageId)).catch(() => {});
         }
-        if (!snap.metadata?.fromCache) {
-          hasServerSnapshot = true;
-        }
-        const bySender = new Map<string, UnreadMessageRecord>();
-        snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
-          const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-          const participants: string[] = Array.isArray(data.participants)
-            ? data.participants
-            : docSnap.id.includes('_')
-            ? docSnap.id.split('_')
-            : [];
-          const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
-          if (!peerId) return;
+      }
 
-          if (data.lastSenderId && data.lastSenderId !== currentUserId) {
-            if (data.lastMessageStatus === 'sent' && data.lastMessageId) {
-              acknowledgePrivateMessageDelivered(docSnap.id, String(data.lastMessageId)).catch(() => {});
-            }
-          }
+      const count = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
+      if (count <= 0 || data.lastSenderId === currentUserId) return;
 
-          const count = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
-          if (count <= 0 || data.lastSenderId === currentUserId) return;
-
-          const peerMeta = data.participantDetails?.[peerId] || {};
-          const ts =
-            resolveTimestampMs(data.updatedAt) ??
-            resolveTimestampMs(data.lastTimestamp) ??
-            Date.now();
-          bySender.set(peerId, {
-            senderId: peerId,
-            senderName: peerMeta.name || data.lastSenderName || 'عضو شات مصر',
-            senderAvatar: peerMeta.avatar || '',
-            count,
-            lastMessage: data.lastMessage || 'رسالة خاصة',
-            lastMessageId: data.lastMessageId,
-            lastSenderId: data.lastSenderId,
-            lastTimestamp: ts
-          });
-        });
-        const list = Array.from(bySender.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
-        onUpdate(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'privateChats')
-    );
-  } catch {}
+      const peerMeta = data.participantDetails?.[peerId] || {};
+      const ts =
+        resolveTimestampMs(data.updatedAt) ??
+        resolveTimestampMs(data.lastTimestamp) ??
+        Date.now();
+      bySender.set(peerId, {
+        senderId: peerId,
+        senderName: peerMeta.name || data.lastSenderName || 'عضو شات مصر',
+        senderAvatar: peerMeta.avatar || '',
+        count,
+        lastMessage: data.lastMessage || 'رسالة خاصة',
+        lastMessageId: data.lastMessageId,
+        lastSenderId: data.lastSenderId,
+        lastTimestamp: ts
+      });
+    });
+    const list = Array.from(bySender.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+    onUpdate(list);
+  });
 
   return () => {
-    if (unsubPrivate) unsubPrivate();
+    unsubPrivate();
   };
 }
 
@@ -5012,7 +5214,6 @@ export function subscribeToUserRecentDirectChats(
         if (!prev || isAuthoritativeFs || (chat.lastTimestamp || 0) >= (prev.lastTimestamp || 0)) {
           let nextUnread = Number(chat.unreadCount) || 0;
           if (fsEntry && isAuthoritativeFs) {
-            // Firestore unread_${currentUserId} is authoritative unless a newer, unseen WS message just arrived
             const wsEntry = socketMap.get(chatId);
             if (
               wsEntry &&
@@ -5052,52 +5253,58 @@ export function subscribeToUserRecentDirectChats(
   } catch {}
   emit();
 
-  let unsubFirestore: (() => void) | null = null;
-  if (db) {
-    try {
-      unsubFirestore = onSnapshot(
-        query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
-        (snap) => {
-          if (snap.metadata?.fromCache && snap.empty && privateFsMap.size > 0) {
-            return;
+  // Seed recent threads from Express REST store so private inbox loads even during cold start or quota backoff
+  fetch(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
+        res.chats.forEach((c: any) => {
+          if (c?.chatId && c?.peerId && c.peerId !== 'null' && !privateFsMap.has(c.chatId)) {
+            socketMap.set(c.chatId, { ...c, ...socketMap.get(c.chatId) });
           }
-          privateFsMap.clear();
-          snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
-            const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-            const rawParticipants: any[] = Array.isArray(data.participants)
-              ? data.participants
-              : docSnap.id.split('_');
-            const peerId =
-              rawParticipants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
-            if (!peerId) return;
-            const peerMeta = data.participantDetails?.[peerId] || {};
-            const ts =
-              resolveTimestampMs(data.updatedAt) ??
-              resolveTimestampMs(data.lastTimestamp) ??
-              Date.now();
-            const fsUnread = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
-            privateFsMap.set(docSnap.id, {
-              chatId: docSnap.id,
-              peerId,
-              peerName: peerMeta.name || (data.lastSenderId === peerId ? data.lastSenderName : '') || 'عضو شات مصر',
-              peerAvatar: peerMeta.avatar || '',
-              lastMessage: data.lastMessage || 'رسالة خاصة',
-              lastMessageId: data.lastMessageId,
-              lastSenderId: data.lastSenderId,
-              lastSenderName: data.lastSenderName,
-              lastTimestamp: ts,
-              unreadCount: fsUnread
-            });
-            if (!snap.metadata?.fromCache) {
-              localMap.delete(docSnap.id);
-            }
-          });
-          emit();
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'privateChats')
-      );
-    } catch {}
-  }
+        });
+        emit();
+      }
+    })
+    .catch(() => {});
+
+  const unsubFirestore = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
+    if (fromCache && docs.length === 0 && privateFsMap.size > 0) {
+      return;
+    }
+    privateFsMap.clear();
+    docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+      const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+      const rawParticipants: any[] = Array.isArray(data.participants)
+        ? data.participants
+        : docSnap.id.split('_');
+      const peerId =
+        rawParticipants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
+      if (!peerId) return;
+      const peerMeta = data.participantDetails?.[peerId] || {};
+      const ts =
+        resolveTimestampMs(data.updatedAt) ??
+        resolveTimestampMs(data.lastTimestamp) ??
+        Date.now();
+      const fsUnread = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
+      privateFsMap.set(docSnap.id, {
+        chatId: docSnap.id,
+        peerId,
+        peerName: peerMeta.name || (data.lastSenderId === peerId ? data.lastSenderName : '') || 'عضو شات مصر',
+        peerAvatar: peerMeta.avatar || '',
+        lastMessage: data.lastMessage || 'رسالة خاصة',
+        lastMessageId: data.lastMessageId,
+        lastSenderId: data.lastSenderId,
+        lastSenderName: data.lastSenderName,
+        lastTimestamp: ts,
+        unreadCount: fsUnread
+      });
+      if (!fromCache) {
+        localMap.delete(docSnap.id);
+      }
+    });
+    emit();
+  });
 
   const unsubSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, convId) => {
     const isPeer = msg.senderId !== currentUserId;
@@ -5853,16 +6060,28 @@ export function syncCumulativeVisitorsRealtime(
 ): () => void {
   const BASE = 0;
   let currentMax = Math.max(BASE, localBaseline || BASE);
-  let lastEmittedMax = -1;
+  let hasAuthoritativeServerValue = false;
+  let lastEmittedVal = -1;
 
-  const reportHighest = (candidate: number) => {
-    if (typeof candidate !== 'number' || isNaN(candidate)) return;
-    const next = Math.max(currentMax, Math.floor(candidate), BASE);
-    if (next > currentMax) {
-      currentMax = next;
+  const emitValue = (candidate: number, isAuthoritativeServer = false) => {
+    if (typeof candidate !== 'number' || isNaN(candidate) || candidate < 0) return;
+    const cleanCandidate = Math.floor(candidate);
+    let next = currentMax;
+    if (isAuthoritativeServer) {
+      if (!hasAuthoritativeServerValue) {
+        hasAuthoritativeServerValue = true;
+        next = Math.max(BASE, cleanCandidate);
+      } else {
+        next = Math.max(currentMax, cleanCandidate, BASE);
+      }
+    } else if (!hasAuthoritativeServerValue) {
+      next = Math.max(currentMax, cleanCandidate, BASE);
+    } else {
+      next = Math.max(currentMax, cleanCandidate, BASE);
     }
-    if (currentMax === lastEmittedMax) return;
-    lastEmittedMax = currentMax;
+    currentMax = next;
+    if (currentMax === lastEmittedVal) return;
+    lastEmittedVal = currentMax;
     try {
       localStorage.setItem('shat_masr_cumulative_visitors', String(currentMax));
     } catch {}
@@ -5871,7 +6090,7 @@ export function syncCumulativeVisitorsRealtime(
 
   // 1. Subscribe to WebSocket authoritative counter & register visit
   const unsubSocket = realtimeSocket.subscribeToCumulativeVisitors((wsCount) => {
-    reportHighest(wsCount);
+    emitValue(wsCount, false);
   });
   if (shouldIncrementThisSession) {
     realtimeSocket.registerVisit(visitToken, currentMax);
@@ -5894,13 +6113,13 @@ export function syncCumulativeVisitorsRealtime(
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && typeof data.count === 'number') {
-          reportHighest(data.count);
+          emitValue(data.count, false);
         }
       })
       .catch(() => {});
   }
 
-  // 3. Firebase Firestore permanent counter `stats/visitors` (`totalVisitors` + atomic `increment(1)`)
+  // 3. Firebase Firestore authoritative counter `stats/visitors` (`totalVisitors` + atomic `increment(1)`)
   let unsubFirestore: (() => void) | null = null;
   if (db) {
     try {
@@ -5911,8 +6130,8 @@ export function syncCumulativeVisitorsRealtime(
           if (snap.exists()) {
             const val = Number(snap.data()?.totalVisitors);
             if (!isNaN(val) && val > 0) {
-              reportHighest(val);
-              realtimeSocket.syncCumulativeVisitorsCount(Math.max(currentMax, val));
+              emitValue(val, !snap.metadata?.fromCache);
+              realtimeSocket.syncCumulativeVisitorsCount(val);
             }
           }
         },
@@ -5925,14 +6144,14 @@ export function syncCumulativeVisitorsRealtime(
       if (shouldIncrementThisSession) {
         getDoc(visitorsDocRef)
           .then(async (snap) => {
-            if (!snap.exists() || Number(snap.data()?.totalVisitors || 0) < BASE) {
+            if (!snap.exists() || Number(snap.data()?.totalVisitors || 0) <= 0) {
               const seedVal = Math.max(currentMax, BASE);
               await setDoc(
                 visitorsDocRef,
                 { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
                 { merge: true }
               );
-              reportHighest(seedVal + 1);
+              emitValue(seedVal + 1, true);
             } else {
               await setDoc(
                 visitorsDocRef,
@@ -5958,7 +6177,7 @@ export function syncCumulativeVisitorsRealtime(
         (snapshot) => {
           const remoteVal = snapshot.val();
           if (typeof remoteVal === 'number' && !isNaN(remoteVal)) {
-            reportHighest(remoteVal);
+            emitValue(remoteVal, false);
             realtimeSocket.syncCumulativeVisitorsCount(Math.max(currentMax, remoteVal));
           }
         },
@@ -5980,6 +6199,8 @@ export function syncCumulativeVisitorsRealtime(
 
 export const CLIENT_APP_VERSION = '2.4.0';
 
+const lastPresenceRoomFsWrite = new Map<string, { roomId: string | null; at: number }>();
+
 export async function updatePresenceCurrentRoom(uid: string, roomId: string | null): Promise<void> {
   if (!uid) return;
   const nowTs = getServerNowMs();
@@ -5994,22 +6215,27 @@ export async function updatePresenceCurrentRoom(uid: string, roomId: string | nu
       }).catch(() => {});
     } catch {}
   }
-  if (db) {
-    try {
-      await setDoc(
-        doc(db, 'presence', uid),
-        {
-          userId: uid,
-          id: uid,
-          currentRoom: roomId || null,
-          isOnline: true,
-          lastSeen: serverTimestamp(),
-          lastSeenMs: nowTs,
-          updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      ).catch(() => {});
-    } catch {}
+  if (db && Date.now() >= firestoreWritePausedUntil) {
+    const prev = lastPresenceRoomFsWrite.get(uid);
+    const normalizedRoom = roomId || null;
+    if (!prev || prev.roomId !== normalizedRoom || nowTs - prev.at >= 4 * 60 * 1000) {
+      lastPresenceRoomFsWrite.set(uid, { roomId: normalizedRoom, at: nowTs });
+      try {
+        await setDoc(
+          doc(db, 'presence', uid),
+          {
+            userId: uid,
+            id: uid,
+            currentRoom: normalizedRoom,
+            isOnline: true,
+            lastSeen: serverTimestamp(),
+            lastSeenMs: nowTs,
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        ).catch(() => {});
+      } catch {}
+    }
   }
 }
 
@@ -6165,14 +6391,14 @@ export function subscribeToRegisteredUsersCount(
   return subscribeSharedFirestoreUsers((usersMap, meta) => {
     const users = Array.from(usersMap.values());
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    // Never downgrade a real member count to 0 or 1 from a partial cache/offline snapshot
-    if (users.length === 0 && lastCount > 0 && (meta?.fromCache || !isBrowserOnline)) {
-      return;
+    // Never downgrade from a partial cache/offline snapshot, but accept authoritative server truth
+    if (meta?.fromCache || !isBrowserOnline) {
+      if (users.length === 0 && lastCount > 0) return;
+      if (users.length <= 1 && lastCount > 1) return;
     }
-    if (users.length <= 1 && lastCount > 1 && (meta?.fromCache || !isBrowserOnline)) {
-      return;
-    }
-    const nextCount = meta?.fromCache && lastCount > users.length ? lastCount : users.length;
+    const nextCount = (!meta?.fromCache && isBrowserOnline)
+      ? users.length
+      : Math.max(lastCount, users.length);
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
@@ -6609,6 +6835,22 @@ export function subscribeToStoryComments(
   const initial = readLocal();
   if (initial.length > 0) onUpdate(initial);
 
+  fetch(`/api/stories/${encodeURIComponent(storyId)}/comments`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok && Array.isArray(res.comments) && res.comments.length > 0) {
+        const mergedMap = new Map<string, StoryComment>();
+        readLocal().forEach((c) => c?.id && mergedMap.set(c.id, c));
+        res.comments.forEach((c: StoryComment) => c?.id && mergedMap.set(c.id, c));
+        const next = Array.from(mergedMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        try {
+          localStorage.setItem(localKey, JSON.stringify(next));
+        } catch {}
+        onUpdate(next);
+      }
+    })
+    .catch(() => {});
+
   let unsubFs: (() => void) | null = null;
   if (db) {
     try {
@@ -6712,6 +6954,12 @@ export async function addStoryComment(
       window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORY_COMMENTS_CHANGED', storyId } }));
     }
   } catch {}
+
+  fetch(`/api/stories/${encodeURIComponent(storyId)}/comments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ comment })
+  }).catch(() => {});
 
   if (db) {
     try {
@@ -7522,7 +7770,7 @@ export function subscribeToForumPosts(
             .filter((p) => {
               if (!p.id || deleted.has(p.id)) return false;
               if (isForumPostExpired(p, nowFallback)) {
-                if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(p.id) && cleanupCount < 15) {
+                if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(p.id) && cleanupCount < 4) {
                   cleanedForumIds.add(p.id);
                   cleanupCount++;
                   deleteDoc(doc(db!, 'forum_posts', p.id)).catch(() => {});
@@ -9410,9 +9658,11 @@ export function subscribeToPublicRoomsUnreadCounts(
     return () => {};
   }
 
-  const sessionBaselineMs = getServerNowMs();
+  // Only treat messages older than 24h as already read when a user has never opened a room yet
+  const defaultMissingCursorMs = Math.max(0, getServerNowMs() - 24 * 60 * 60 * 1000);
   const localKey = `shat_masr_room_read_cursors_${userId}`;
   const cursors: Record<string, number> = {};
+  const recentLocalReadBumps: Record<string, { ts: number; at: number }> = {};
   try {
     const raw = localStorage.getItem(localKey);
     if (raw) {
@@ -9433,21 +9683,6 @@ export function subscribeToPublicRoomsUnreadCounts(
   });
   let cursorsReady = !db;
 
-  const finalizeMissingCursors = () => {
-    let updated = false;
-    roomIds.forEach((rId) => {
-      if (!cursors[rId] || cursors[rId] <= 0) {
-        cursors[rId] = sessionBaselineMs;
-        updated = true;
-      }
-    });
-    if (updated) {
-      try {
-        localStorage.setItem(localKey, JSON.stringify(cursors));
-      } catch {}
-    }
-  };
-
   const recomputeAndEmit = () => {
     if (!cursorsReady) return;
     const now = getServerNowMs();
@@ -9457,7 +9692,7 @@ export function subscribeToPublicRoomsUnreadCounts(
         counts[rId] = 0;
         return;
       }
-      const cursorMs = cursors[rId] || sessionBaselineMs;
+      const cursorMs = cursors[rId] && cursors[rId] > 0 ? cursors[rId] : defaultMissingCursorMs;
       const msgs = roomMessagesMap.get(rId) || [];
       const deletedSet = deletedIdsByRoom.get(rId);
       let unread = 0;
@@ -9488,7 +9723,6 @@ export function subscribeToPublicRoomsUnreadCounts(
     fallbackTimer = setTimeout(() => {
       if (!cursorsReady) {
         cursorsReady = true;
-        finalizeMissingCursors();
         recomputeAndEmit();
       }
     }, 1200);
@@ -9497,33 +9731,53 @@ export function subscribeToPublicRoomsUnreadCounts(
       unsubCursors = onSnapshot(
         collection(db, 'users', userId, 'room_read_cursors'),
         (snap) => {
+          const now = getServerNowMs();
+          const serverCursorMap: Record<string, number> = {};
           snap.docs.forEach((d) => {
             const data = d.data({ serverTimestamps: 'estimate' }) || {};
             const rId = String(data.roomId || d.id);
             const serverMs = resolveTimestampMs(data.lastReadAt) ?? 0;
             const localMs = Number(data.lastReadAtMs) || 0;
             const bestMs = Math.max(serverMs, localMs);
-            if (bestMs > (cursors[rId] || 0)) {
-              cursors[rId] = bestMs;
+            if (bestMs > 0) {
+              serverCursorMap[rId] = bestMs;
             }
           });
+          if (!snap.metadata?.fromCache) {
+            // Authoritative server state: honor server cursors + any very recent in-session read bump
+            roomIds.forEach((rId) => {
+              const bump = recentLocalReadBumps[rId];
+              const serverVal = serverCursorMap[rId] || 0;
+              if (bump && Date.now() - bump.at < 15000) {
+                cursors[rId] = Math.max(serverVal, bump.ts);
+              } else if (serverVal > 0) {
+                cursors[rId] = serverVal;
+              } else {
+                delete cursors[rId];
+              }
+            });
+          } else {
+            Object.entries(serverCursorMap).forEach(([rId, bestMs]) => {
+              if (bestMs > (cursors[rId] || 0)) {
+                cursors[rId] = bestMs;
+              }
+            });
+          }
           cursorsReady = true;
-          finalizeMissingCursors();
           try {
             localStorage.setItem(localKey, JSON.stringify(cursors));
           } catch {}
           recomputeAndEmit();
+          void now;
         },
         (err) => {
           cursorsReady = true;
-          finalizeMissingCursors();
           recomputeAndEmit();
           handleFirestoreError(err, OperationType.LIST, `users/${userId}/room_read_cursors`);
         }
       );
     } catch {
       cursorsReady = true;
-      finalizeMissingCursors();
     }
 
     roomIds.forEach((roomId) => {
@@ -9532,7 +9786,7 @@ export function subscribeToPublicRoomsUnreadCounts(
         const q = query(
           collection(db, 'rooms', roomId, 'messages'),
           orderBy('createdAt', 'desc'),
-          limit(40)
+          limit(100)
         );
         const unsubRoom = onSnapshot(
           q,
@@ -9548,8 +9802,6 @@ export function subscribeToPublicRoomsUnreadCounts(
         unsubRooms.push(unsubRoom);
       } catch {}
     });
-  } else {
-    finalizeMissingCursors();
   }
 
   const handleCursorEvent = (detail: any) => {
@@ -9559,7 +9811,9 @@ export function subscribeToPublicRoomsUnreadCounts(
       detail?.roomId &&
       typeof detail?.lastReadAtMs === 'number'
     ) {
-      cursors[detail.roomId] = Math.max(cursors[detail.roomId] || 0, detail.lastReadAtMs);
+      const nextVal = Math.max(cursors[detail.roomId] || 0, detail.lastReadAtMs);
+      cursors[detail.roomId] = nextVal;
+      recentLocalReadBumps[detail.roomId] = { ts: nextVal, at: Date.now() };
       recomputeAndEmit();
     }
   };
@@ -10954,7 +11208,7 @@ export async function callOwnerModerationApi(params: {
 
   try {
     const idToken = await auth.currentUser.getIdToken(true);
-    const res = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/ownerModerationAction`, {
+    const res = await fetch('/api/owner/moderation', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -10964,36 +11218,53 @@ export async function callOwnerModerationApi(params: {
     });
 
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.success) {
+    if (res.ok && data?.success) {
+      if (data.updates && typeof data.updates === 'object') {
+        if (params.action === 'adjust_coins') {
+          const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
+          const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
+          await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser.displayName || 'المالك').catch(() => {});
+        } else {
+          await adminUpdateUser(params.targetUserId, data.updates as Partial<User>).catch(() => {});
+        }
+      }
       return {
-        success: false,
-        error: data?.error || `تعذر تنفيذ الإجراء على السيرفر (${res.status})`,
+        success: true,
+        auditLogId: data.auditLogId,
+        updates: data.updates,
       };
     }
 
-    // Mirror to RTDB/Realtime Socket when server verification succeeds
-    if (data.updates && typeof data.updates === 'object') {
-      if (rtdb) {
-        update(ref(rtdb, `presence/${params.targetUserId}`), data.updates).catch(() => {});
-      }
-      realtimeSocket.sendAdminAction(params.targetUserId, data.updates);
-      liveChatBus?.postMessage({
-        type: 'ADMIN_USER_UPDATED',
-        userId: params.targetUserId,
-        updates: data.updates,
-      });
-    }
-
-    return {
-      success: true,
-      auditLogId: data.auditLogId,
-      updates: data.updates,
-    };
-  } catch (err: any) {
     return {
       success: false,
-      error: err?.message || 'تعذر الاتصال بدالة التحقق على السيرفر (Cloud Function)',
+      error: data?.error || `تعذر تنفيذ الإجراء على السيرفر (${res.status})`,
     };
+  } catch (err: any) {
+    // Fallback to direct Firestore/RTDB/WS moderation if local Express proxy is temporarily unreachable
+    try {
+      const updates: Record<string, unknown> = { updatedAt: getServerNowMs() };
+      if (params.action === 'adjust_coins') {
+        const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
+        const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
+        const res = await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser?.displayName || 'المالك');
+        return { success: res.success, updates: { coins: res.newCoins } };
+      }
+      if (params.action === 'set_role') Object.assign(updates, params.payload);
+      if (params.action === 'set_ban') {
+        updates.isBanned = Boolean(params.payload?.isBanned);
+        updates.bannedUntil = params.payload?.bannedUntil ?? null;
+        updates.banReason = params.payload?.banReason || '';
+      }
+      if (params.action === 'set_mute') updates.isMuted = Boolean(params.payload?.isMuted);
+      if (params.action === 'set_verified') updates.verified = Boolean(params.payload?.verified);
+      await adminUpdateUser(params.targetUserId, updates as Partial<User>);
+      return { success: true, updates };
+    } catch (innerErr: any) {
+      return {
+        success: false,
+        error: innerErr?.message || err?.message || 'تعذر تنفيذ إجراء المالك',
+      };
+    }
   }
 }
 
@@ -11012,13 +11283,13 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
   }
   try {
     const idToken = await auth.currentUser.getIdToken(true);
-    const res = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/awardLudoMatchCoins`, {
+    const res = await fetch('/api/ludo/award-coins', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...params, userId: auth.currentUser.uid }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.success) {
@@ -11038,6 +11309,128 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
       success: false,
       error: err?.message || 'تعذر الاتصال بالسيرفر للتحقق من مكافأة اللودو',
     };
+  }
+}
+
+// ==========================================
+// 27. ADMIN GLOBAL TICKER ANNOUNCEMENTS (Firestore + REST + WS)
+// ==========================================
+export interface AdminTickerPayload {
+  id: string;
+  text: string;
+  category?: 'promotion' | 'announcement' | 'alert';
+  senderName?: string;
+  active: boolean;
+  createdAt: number;
+  expiresAt?: number | null;
+}
+
+const LOCAL_TICKER_KEY = 'shat_masr_admin_ticker_v1';
+
+export function subscribeToAdminTicker(onUpdate: (ticker: AdminTickerPayload | null) => void): () => void {
+  const isTickerValid = (t: AdminTickerPayload | null): t is AdminTickerPayload => {
+    if (!t || !t.active || !t.text || !t.text.trim()) return false;
+    if (typeof t.expiresAt === 'number' && t.expiresAt > 0 && t.expiresAt <= getServerNowMs()) return false;
+    return true;
+  };
+
+  try {
+    const raw = localStorage.getItem(LOCAL_TICKER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AdminTickerPayload;
+      onUpdate(isTickerValid(parsed) ? parsed : null);
+    }
+  } catch {}
+
+  fetch('/api/admin/ticker')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok) {
+        const next = isTickerValid(res.ticker) ? res.ticker : null;
+        try {
+          if (next) localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(next));
+          else localStorage.removeItem(LOCAL_TICKER_KEY);
+        } catch {}
+        onUpdate(next);
+      }
+    })
+    .catch(() => {});
+
+  const unsubSocket = realtimeSocket.subscribeToAdminTicker((ticker) => {
+    const next = isTickerValid(ticker) ? ticker : null;
+    try {
+      if (next) localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(next));
+      else localStorage.removeItem(LOCAL_TICKER_KEY);
+    } catch {}
+    onUpdate(next);
+  });
+
+  let unsubFs: (() => void) | null = null;
+  if (db) {
+    try {
+      unsubFs = onSnapshot(
+        doc(db, 'admin_ticker', 'current'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as AdminTickerPayload;
+          const next = isTickerValid(data) ? data : null;
+          try {
+            if (next) localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(next));
+            else localStorage.removeItem(LOCAL_TICKER_KEY);
+          } catch {}
+          onUpdate(next);
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
+  return () => {
+    unsubSocket();
+    if (unsubFs) unsubFs();
+  };
+}
+
+export async function publishAdminTicker(payload: {
+  text: string;
+  category?: 'promotion' | 'announcement' | 'alert';
+  senderName?: string;
+  durationMinutes?: number;
+}): Promise<AdminTickerPayload> {
+  const now = getServerNowMs();
+  const durMin = Math.max(0, Number(payload.durationMinutes) || 0);
+  const ticker: AdminTickerPayload = {
+    id: `tkr_${now}_${Math.random().toString(36).slice(2, 6)}`,
+    text: payload.text.trim(),
+    category: payload.category || 'announcement',
+    senderName: payload.senderName || 'الإدارة',
+    active: true,
+    createdAt: now,
+    expiresAt: durMin > 0 ? now + durMin * 60_000 : null,
+  };
+  try {
+    localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(ticker));
+  } catch {}
+  realtimeSocket.sendAdminTickerUpdate(ticker);
+  await fetch('/api/admin/ticker', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticker }),
+  }).catch(() => {});
+  if (db) {
+    setDoc(doc(db, 'admin_ticker', 'current'), ticker).catch(() => {});
+  }
+  return ticker;
+}
+
+export async function stopAdminTicker(): Promise<void> {
+  try {
+    localStorage.removeItem(LOCAL_TICKER_KEY);
+  } catch {}
+  realtimeSocket.sendAdminTickerUpdate(null);
+  await fetch('/api/admin/ticker', { method: 'DELETE' }).catch(() => {});
+  if (db) {
+    setDoc(doc(db, 'admin_ticker', 'current'), { active: false, text: '', updatedAt: getServerNowMs() }).catch(() => {});
   }
 }
 

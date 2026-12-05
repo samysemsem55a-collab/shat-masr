@@ -1201,6 +1201,11 @@ html.dark .featured-shimmer-bronze,
   will-change: transform, opacity;
 }
 
+.rank-frame-halo {
+  animation: vipFrameSpin 10s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vip-name-pill,
   .vip-msg-border::before,
@@ -1209,7 +1214,8 @@ html.dark .featured-shimmer-bronze,
   .featured-name-shimmer,
   .auth-modal-float-motion,
   .auth-ambient-sweep,
-  .fresh-frame-aura {
+  .fresh-frame-aura,
+  .rank-frame-halo {
     animation: none !important;
   }
 }
@@ -1682,3 +1688,53 @@ html.dark select option {
   border-color: #fb923c;
   color: #fff7ed !important;
 }
+
+/* Smooth GPU-accelerated left-to-right top admin announcement ticker */
+@keyframes topAdminTickerScroll {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100vw, 0, 0);
+  }
+}
+
+.top-admin-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  white-space: nowrap;
+  will-change: transform;
+  animation: topAdminTickerScroll 16s linear infinite;
+}
+
+.top-admin-ticker-track:hover {
+  animation-play-state: paused;
+}
+
+/* Circular wavy flag emblem animation for room cards and forum header */
+@keyframes flagWaveBadge {
+  0%, 100% {
+    transform: rotate(-3deg) scale(1);
+  }
+  50% {
+    transform: rotate(3.5deg) scale(1.06);
+  }
+}
+
+.flag-wave-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  transform-origin: center center;
+  animation: flagWaveBadge 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-admin-ticker-track,
+  .flag-wave-emblem {
+    animation: none;
+  }
+}
+

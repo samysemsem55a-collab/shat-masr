@@ -1,6 +1,6 @@
 /**
- * Image Compression & Banner Cropping Utilities
- * Compresses images client-side via <canvas> before upload to max 800px width and under 300KB.
+ * Image Compression & Banner / Avatar Cropping Utilities
+ * Fast client-side resize/compression via createImageBitmap & canvas.toBlob.
  */
 
 export interface CompressImageOptions {
@@ -10,76 +10,124 @@ export interface CompressImageOptions {
   initialQuality?: number;
 }
 
-export function compressImageFile(
-  file: File,
-  options: CompressImageOptions = {}
-): Promise<string> {
-  const maxWidth = options.maxWidth ?? 800;
-  const maxHeight = options.maxHeight ?? 800;
-  const maxBytes = options.maxBytes ?? 295 * 1024;
-  let quality = options.initialQuality ?? 0.82;
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('تعذر ضغط الصورة'));
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
 
+function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let width = img.width;
-          let height = img.height;
-
-          const scale = Math.min(1, maxWidth / Math.max(1, width), maxHeight / Math.max(1, height));
-          width = Math.max(1, Math.round(width * scale));
-          height = Math.max(1, Math.round(height * scale));
-
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(String(e.target?.result || ''));
-            return;
-          }
-
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-          let out = canvas.toDataURL('image/jpeg', quality);
-          let attempts = 0;
-          while (estimateDataUrlBytes(out) > maxBytes && attempts < 6) {
-            attempts += 1;
-            if (quality > 0.45) {
-              quality = Math.max(0.4, quality - 0.12);
-            } else {
-              canvas.width = Math.max(320, Math.round(canvas.width * 0.78));
-              canvas.height = Math.max(200, Math.round(canvas.height * 0.78));
-              const resizedCtx = canvas.getContext('2d');
-              if (resizedCtx) {
-                resizedCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              }
-            }
-            out = canvas.toDataURL('image/jpeg', quality);
-          }
-
-          resolve(out);
-        } catch (err) {
-          reject(err);
-        }
-      };
-      img.onerror = () => reject(new Error('تعذر قراءة الصورة المختارة'));
-      img.src = String(e.target?.result || '');
-    };
-    reader.onerror = () => reject(new Error('تعذر تحميل الملف'));
-    reader.readAsDataURL(file);
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذر قراءة الصورة المضغوطة'));
+    reader.readAsDataURL(blob);
   });
+}
+
+async function decodeImageSource(file: File): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; close?: () => void }> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        draw: (ctx, w, h) => ctx.drawImage(bitmap, 0, 0, w, h),
+        close: () => {
+          try { bitmap.close(); } catch {}
+        },
+      };
+    } catch {}
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('تعذر قراءة الصورة المختارة'));
+      el.src = objectUrl;
+    });
+    return {
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+      close: () => {
+        try { URL.revokeObjectURL(objectUrl); } catch {}
+      },
+    };
+  } catch (err) {
+    try { URL.revokeObjectURL(objectUrl); } catch {}
+    throw err;
+  }
 }
 
 export async function compressImageFileToBlob(
   file: File,
   options: CompressImageOptions = {}
 ): Promise<{ blob: Blob; dataUrl: string }> {
-  const dataUrl = await compressImageFile(file, options);
-  const blob = await dataUrlToBlob(dataUrl);
-  return { blob, dataUrl };
+  const maxWidth = options.maxWidth ?? 900;
+  const maxHeight = options.maxHeight ?? 900;
+  const maxBytes = options.maxBytes ?? 240 * 1024;
+  let quality = options.initialQuality ?? 0.78;
+
+  const decoded = await decodeImageSource(file);
+  try {
+    const scale = Math.min(1, maxWidth / Math.max(1, decoded.width), maxHeight / Math.max(1, decoded.height));
+    let targetW = Math.max(1, Math.round(decoded.width * scale));
+    let targetH = Math.max(1, Math.round(decoded.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      const dataUrl = await blobToDataUrl(file);
+      return { blob: file, dataUrl };
+    }
+
+    ctx.drawImage = ctx.drawImage.bind(ctx);
+    decoded.draw(ctx, canvas.width, canvas.height);
+
+    let blob = await canvasToJpegBlob(canvas, quality);
+    let attempts = 0;
+    while (blob.size > maxBytes && attempts < 5) {
+      attempts += 1;
+      if (quality > 0.48) {
+        quality = Math.max(0.42, quality - 0.14);
+      } else {
+        targetW = Math.max(320, Math.round(canvas.width * 0.76));
+        targetH = Math.max(220, Math.round(canvas.height * 0.76));
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const resizedCtx = canvas.getContext('2d');
+        if (resizedCtx) {
+          decoded.draw(resizedCtx, canvas.width, canvas.height);
+        }
+      }
+      blob = await canvasToJpegBlob(canvas, quality);
+    }
+
+    const dataUrl = await blobToDataUrl(blob);
+    return { blob, dataUrl };
+  } finally {
+    decoded.close?.();
+  }
+}
+
+export async function compressImageFile(
+  file: File,
+  options: CompressImageOptions = {}
+): Promise<string> {
+  const { dataUrl } = await compressImageFileToBlob(file, options);
+  return dataUrl;
 }
 
 export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
@@ -154,12 +202,25 @@ export async function cropBannerToDataUrl(
   ctx.fillRect(0, 0, targetWidth, targetHeight);
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
 
-  let quality = 0.86;
-  let out = canvas.toDataURL('image/jpeg', quality);
-  while (estimateDataUrlBytes(out) > 200 * 1024 && quality > 0.48) {
+  let quality = 0.84;
+  let blob = await canvasToJpegBlob(canvas, quality);
+  while (blob.size > 200 * 1024 && quality > 0.48) {
     quality -= 0.1;
-    out = canvas.toDataURL('image/jpeg', quality);
+    blob = await canvasToJpegBlob(canvas, quality);
   }
-  const blob = await dataUrlToBlob(out);
-  return { dataUrl: out, blob };
+  const dataUrl = await blobToDataUrl(blob);
+  return { dataUrl, blob };
+}
+
+/**
+ * Crops an avatar into a crisp square portrait (512x512) with zoom (1..3) and pan (-50..50).
+ */
+export async function cropAvatarToDataUrl(
+  imageSrc: string,
+  zoom: number = 1,
+  offsetXPercent: number = 0,
+  offsetYPercent: number = 0,
+  size: number = 512
+): Promise<{ dataUrl: string; blob: Blob }> {
+  return cropBannerToDataUrl(imageSrc, zoom, offsetXPercent, offsetYPercent, size, size);
 }

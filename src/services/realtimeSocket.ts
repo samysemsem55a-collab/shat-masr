@@ -78,6 +78,8 @@ class RealtimeSocketManager {
   private appUpdateNoticeListeners: Set<(notice: { version: string; message: string; pushedBy: string; timestamp: number }) => void> = new Set();
   private latestAppUpdateNotice: { version: string; message: string; pushedBy: string; timestamp: number } | null = null;
   private ticTacToeSignalListeners: Set<(signal: any) => void> = new Set();
+  private ludoInviteListeners: Set<(invite: any) => void> = new Set();
+  private ludoAcceptListeners: Set<(accept: any) => void> = new Set();
   private liveAudioStageListeners: Map<string, Set<(raisedHandUserIds: string[]) => void>> = new Map();
   private liveAudioSpeakersListeners: Map<string, Set<(speakers: any[]) => void>> = new Map();
   private liveAudioSpeakingListeners: Map<string, Set<(data: { userId: string; speaking: boolean }) => void>> = new Map();
@@ -85,6 +87,10 @@ class RealtimeSocketManager {
   private roomClosedListeners: Set<(data: { roomId: string; closedBy?: string }) => void> = new Set();
   private forumUpdatedListeners: Set<(post: any) => void> = new Set();
   private storiesUpdatedListeners: Set<(story: any) => void> = new Set();
+  private adminTickerListeners: Set<(ticker: any | null) => void> = new Set();
+  private latestAdminTicker: any | null = null;
+  private globalGiftListeners: Set<(data: { gift: any; senderName: string; recipientName: string; roomId?: string | null; timestamp: number }) => void> = new Set();
+  private chatGameListeners: Map<string, Set<(state: any) => void>> = new Map();
   private isConnectedState = false;
   private connectionState: 'connected' | 'reconnecting' | 'disconnected' = 'disconnected';
   private reconnectAttempts = 0;
@@ -833,6 +839,20 @@ class RealtimeSocketManager {
         break;
       }
 
+      case 'LUDO_INVITE': {
+        if (action.invite) {
+          this.ludoInviteListeners.forEach(cb => cb(action.invite));
+        }
+        break;
+      }
+
+      case 'LUDO_ACCEPT': {
+        if (action.accept) {
+          this.ludoAcceptListeners.forEach(cb => cb(action.accept));
+        }
+        break;
+      }
+
       case 'LIVE_AUDIO_STAGE_UPDATE': {
         if (action.roomId && Array.isArray(action.raisedHandUserIds)) {
           this.liveAudioStageListeners.get(action.roomId)?.forEach((cb) => cb(action.raisedHandUserIds));
@@ -880,6 +900,34 @@ class RealtimeSocketManager {
       case 'STORIES_UPDATED': {
         if (action.story) {
           this.storiesUpdatedListeners.forEach(cb => cb(action.story));
+        }
+        break;
+      }
+
+      case 'ADMIN_TICKER_UPDATED': {
+        this.latestAdminTicker = action.ticker || null;
+        this.adminTickerListeners.forEach((cb) => cb(this.latestAdminTicker));
+        break;
+      }
+
+      case 'GLOBAL_GIFT_BROADCAST': {
+        if (action.gift && action.senderName && action.recipientName) {
+          this.globalGiftListeners.forEach((cb) =>
+            cb({
+              gift: action.gift,
+              senderName: action.senderName,
+              recipientName: action.recipientName,
+              roomId: action.roomId || null,
+              timestamp: action.timestamp || Date.now(),
+            })
+          );
+        }
+        break;
+      }
+
+      case 'CHAT_GAME_UPDATED': {
+        if (action.scopeId && action.state) {
+          this.chatGameListeners.get(action.scopeId)?.forEach((cb) => cb(action.state));
         }
         break;
       }
@@ -1618,6 +1666,28 @@ class RealtimeSocketManager {
     };
   }
 
+  sendLudoInvite(targetUserId: string, invite: any) {
+    this.send('LUDO_INVITE', { targetUserId, invite });
+  }
+
+  subscribeToLudoInvites(callback: (invite: any) => void): () => void {
+    this.ludoInviteListeners.add(callback);
+    return () => {
+      this.ludoInviteListeners.delete(callback);
+    };
+  }
+
+  sendLudoAccept(hostId: string, accept: any) {
+    this.send('LUDO_ACCEPT', { hostId, accept });
+  }
+
+  subscribeToLudoAccepts(callback: (accept: any) => void): () => void {
+    this.ludoAcceptListeners.add(callback);
+    return () => {
+      this.ludoAcceptListeners.delete(callback);
+    };
+  }
+
   subscribeToForumUpdates(callback: (post: any) => void): () => void {
     this.forumUpdatedListeners.add(callback);
     return () => {
@@ -1629,6 +1699,47 @@ class RealtimeSocketManager {
     this.storiesUpdatedListeners.add(callback);
     return () => {
       this.storiesUpdatedListeners.delete(callback);
+    };
+  }
+
+  sendAdminTickerUpdate(ticker: any | null) {
+    this.send('ADMIN_TICKER_UPDATE', { ticker });
+  }
+
+  subscribeToAdminTicker(callback: (ticker: any | null) => void): () => void {
+    this.adminTickerListeners.add(callback);
+    if (this.latestAdminTicker !== null) {
+      callback(this.latestAdminTicker);
+    }
+    return () => {
+      this.adminTickerListeners.delete(callback);
+    };
+  }
+
+  sendGlobalGiftBroadcast(data: { gift: any; senderName: string; recipientName: string; roomId?: string | null }) {
+    this.send('GLOBAL_GIFT_BROADCAST', data);
+  }
+
+  subscribeToGlobalGiftBroadcasts(
+    callback: (data: { gift: any; senderName: string; recipientName: string; roomId?: string | null; timestamp: number }) => void
+  ): () => void {
+    this.globalGiftListeners.add(callback);
+    return () => {
+      this.globalGiftListeners.delete(callback);
+    };
+  }
+
+  sendChatGameUpdate(scopeId: string, state: any) {
+    this.send('CHAT_GAME_UPDATE', { scopeId, state });
+  }
+
+  subscribeToChatGameUpdates(scopeId: string, callback: (state: any) => void): () => void {
+    if (!this.chatGameListeners.has(scopeId)) {
+      this.chatGameListeners.set(scopeId, new Set());
+    }
+    this.chatGameListeners.get(scopeId)!.add(callback);
+    return () => {
+      this.chatGameListeners.get(scopeId)?.delete(callback);
     };
   }
 }

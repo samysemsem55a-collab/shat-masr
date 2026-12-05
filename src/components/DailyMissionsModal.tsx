@@ -82,21 +82,21 @@ export const DailyMissionsModal: React.FC<DailyMissionsModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-indigo-50 to-purple-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-amber-600 via-orange-600 to-rose-600 border-b border-amber-400/40 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600">
+            <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 backdrop-blur-xs">
               <Target className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-1.5">
+              <h3 className="text-base font-black text-white flex items-center gap-1.5 drop-shadow-xs">
                 المهام والمكافآت
-                <Sparkles className="w-4 h-4 text-amber-500" />
+                <Sparkles className="w-4 h-4 text-amber-200" />
               </h3>
-              <p className="text-xs text-slate-600">أكمل مهامك واحصل على كوينز مجانية 🪙</p>
+              <p className="text-xs text-amber-50">أكمل مهامك واحصل على كوينز مجانية 🪙</p>
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition">
+          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
             <X className="w-4 h-4" />
           </button>
         </div>

@@ -11,6 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../services/firebase';
+import { realtimeSocket } from '../../services/realtimeSocket';
 import { User } from '../../types/chat';
 import { getServerNowMs, resolveTimestampMs } from '../../utils/presenceStatus';
 import { createInitialTokens, getSeatColorsForCount } from './constants';
@@ -138,6 +139,21 @@ export async function sendLudoInvite(params: {
   if (!db || !matchId || !hostUser?.id || !targetUserId) return;
   const now = getServerNowMs();
   try {
+    realtimeSocket.sendLudoInvite(targetUserId, {
+      id: matchId,
+      matchId,
+      hostId: hostUser.id,
+      hostName: hostUser.name || 'عضو شات مصر',
+      hostAvatar: hostUser.avatar || '',
+      targetId: targetUserId,
+      seatColor: seatColor || 'yellow',
+      playerCount,
+      wager: Number(wager) || 0,
+      status: 'pending',
+      createdAt: now,
+    });
+  } catch {}
+  try {
     await setDoc(doc(db, 'users', targetUserId, 'ludo_invites', matchId), {
       id: matchId,
       matchId,
@@ -230,6 +246,19 @@ export async function respondToLudoInvite(params: {
 
     const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
     const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
+
+    try {
+      realtimeSocket.sendLudoAccept(hostId, {
+        id: matchId,
+        matchId,
+        hostId,
+        acceptorId: acceptorUser.id,
+        acceptorName: acceptorUser.name || 'لاعب',
+        acceptorAvatar: acceptorUser.avatar || '',
+        status: 'unread',
+        createdAt: now,
+      });
+    } catch {}
 
     const [, snap] = await Promise.all([
       setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }),

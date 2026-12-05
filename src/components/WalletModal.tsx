@@ -186,23 +186,23 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       <div className="w-full max-w-lg bg-white border border-amber-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-slate-900">
         
         {/* Header Bar */}
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-white to-indigo-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-amber-600 via-orange-600 to-yellow-600 dark:from-amber-900 dark:via-orange-950 dark:to-slate-950 border-b border-amber-400/50 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-yellow-400 text-slate-950 flex items-center justify-center font-black shadow-md">
+            <div className="w-10 h-10 rounded-2xl bg-white/95 text-amber-600 flex items-center justify-center font-black shadow-md border border-amber-200">
               <Coins className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
+              <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-1.5 drop-shadow-xs">
                 <span>شحن الكوينز والمحفظة الرسمية</span>
-                <Sparkles className="w-4 h-4 text-amber-500" />
+                <Sparkles className="w-4 h-4 text-amber-200" />
               </h3>
-              <p className="text-[11px] text-slate-600">
+              <p className="text-[11px] text-amber-50">
                 التحويل المعتمد عبر InstaPay أو المحفظة الإلكترونية ⚡
               </p>
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition">
+          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
             <X className="w-4 h-4" />
           </button>
         </div>

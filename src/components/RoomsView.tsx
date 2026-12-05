@@ -91,6 +91,24 @@ interface RoomsViewProps {
   onConsumeStoryJump?: () => void;
 }
 
+const CircularEgyptFlagEmblem: React.FC<{ sizeClass?: string }> = ({ sizeClass = 'w-10 h-10 sm:w-11 sm:h-11' }) => (
+  <span
+    aria-label="علم مصر"
+    className={`flag-wave-emblem relative ${sizeClass} rounded-full overflow-hidden border-2 border-amber-200/95 shadow-[0_2px_10px_rgba(0,0,0,0.28)] shrink-0`}
+  >
+    <svg viewBox="0 0 64 64" className="w-full h-full block" xmlns="http://www.w3.org/2000/svg">
+      <rect y="0" width="64" height="21.5" fill="#CE1126" />
+      <rect y="21.5" width="64" height="21" fill="#FFFFFF" />
+      <rect y="42.5" width="64" height="21.5" fill="#111827" />
+      <path
+        d="M32 23.5c-2.2 0-3.6 1.6-3.8 3.6l-2.6 1.4 1.2 4.1 2.7-1.1c.4 1.9 1.5 3.1 2.5 3.5 1-.4 2.1-1.6 2.5-3.5l2.7 1.1 1.2-4.1-2.6-1.4c-.2-2-1.6-3.6-3.8-3.6z"
+        fill="#C09300"
+      />
+      <ellipse cx="32" cy="32" rx="1.6" ry="3.2" fill="#EAB308" />
+    </svg>
+  </span>
+);
+
 
 const ForumCommentsModal: React.FC<{
   post: ForumPost | null;
@@ -1196,18 +1214,18 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             0
           );
           return (
-            <div className="flex items-center justify-between gap-2 mb-2 px-1">
-              <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 dark:text-slate-100">
-                <MessageSquare className="w-3.5 h-3.5 text-[#1E96E8]" />
+            <div className="flex items-center justify-between gap-2 mb-2 px-3 py-2 rounded-xl bg-gradient-to-l from-sky-600 via-blue-600 to-indigo-600 dark:from-sky-900 dark:via-blue-950 dark:to-indigo-950 text-white shadow-xs">
+              <div className="flex items-center gap-1.5 text-xs font-black text-white drop-shadow-xs">
+                <MessageSquare className="w-3.5 h-3.5 text-sky-100" />
                 <span>غرف الدردشة العامة</span>
               </div>
               {totalPublicUnread > 0 ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-2xs tabular-nums">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 border border-white/60 text-white text-[10px] font-black shadow-2xs tabular-nums">
                   <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                   <span>{totalPublicUnread > 99 ? '99+' : totalPublicUnread} رسالة عام جديدة</span>
                 </span>
               ) : (
-                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-bold text-white">
                   مباشر الآن
                 </span>
               )}
@@ -1307,7 +1325,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                         />
                       )}
                       <div
-                        className={`relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
+                        className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
                           isRoomPulsing
                             ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
                             : 'bg-white/20 border-white/40'
@@ -1315,6 +1333,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       >
                         {isLiveAudio ? (
                           <Mic className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
+                        ) : room.id === 'room_egypt' || room.id === 'room_egypt2' ? (
+                          <CircularEgyptFlagEmblem sizeClass="w-9 h-9 sm:w-10 sm:h-10" />
                         ) : isEgypt1 ? (
                           <MessageSquare className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
                         ) : (
@@ -1567,9 +1587,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
               />
               <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/20 backdrop-blur-sm border border-white/40 flex items-center justify-center shrink-0 shadow-sm">
-                    <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                  </div>
+                  <CircularEgyptFlagEmblem sizeClass="w-10 h-10 sm:w-11 sm:h-11" />
                   <div className="min-w-0">
                     <h1 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5 drop-shadow-xs">
                       <span>منتدى التعارف والتواصل الاجتماعي الراقي</span>

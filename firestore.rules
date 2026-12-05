@@ -238,6 +238,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    match /admin_ticker/{docId} {
+      allow read: if true;
+      allow write: if isSignedIn() || isVerifiedOwner();
+    }
+
     match /test/{docId} {
       allow read: if true;
     }

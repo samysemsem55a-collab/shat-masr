@@ -482,16 +482,16 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
 
   return (
     <div dir="rtl" className="mb-1">
-      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl px-2 py-1 sm:px-2.5 sm:py-1.5 shadow-xs">
-        <div className="flex items-center justify-between mb-1 px-0.5">
-          <div className="flex items-center gap-1 min-w-0">
-            <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
-            <span className="text-[10.5px] sm:text-[11.5px] font-black text-slate-900 dark:text-white truncate">قصص الأعضاء (24 ساعة)</span>
+      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-2 sm:p-2.5 shadow-xs">
+        <div className="flex items-center justify-between mb-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-l from-amber-500 via-orange-500 to-rose-500 dark:from-amber-800 dark:via-orange-800 dark:to-rose-900 text-white shadow-2xs">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-amber-100 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11.5px] font-black text-white truncate drop-shadow-xs">قصص الأعضاء (24 ساعة)</span>
             {unreadStoryNotifsCount > 0 && (
               <button
                 type="button"
                 onClick={() => onOpenNotifications?.()}
-                className="px-1.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[9.5px] font-black flex items-center gap-0.5 shadow-2xs tabular-nums cursor-pointer transition shrink-0"
+                className="px-1.5 py-0.5 rounded-full bg-white text-rose-700 hover:bg-rose-50 text-[9.5px] font-black flex items-center gap-0.5 shadow-2xs tabular-nums cursor-pointer transition shrink-0"
                 title="عرض إشعارات القصص غير المقروءة"
               >
                 <span>🔔</span>
@@ -499,12 +499,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               </button>
             )}
             {typeof navigator !== 'undefined' && navigator.onLine === false && socketState !== 'connected' && (
-              <span className="px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[9.5px] font-bold shrink-0 animate-pulse">
+              <span className="px-1.5 py-0.5 rounded-full bg-white/20 border border-white/30 text-white text-[9.5px] font-bold shrink-0 animate-pulse">
                 جاري التحديث...
               </span>
             )}
           </div>
-          <span className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
+          <span className="text-[9.5px] font-black text-amber-50 bg-black/20 border border-white/20 px-2 py-0.5 rounded-full shrink-0">
             {storyGroups.length > 0 ? `${storyGroups.length} عضو نشط` : 'شارك يومك الآن'}
           </span>
         </div>
@@ -604,10 +604,10 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 {/* Dark Scrim for High-Contrast Inside Name Readability */}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/15 pointer-events-none" />
 
-                {/* Top-Right Compact Framed Avatar Badge */}
+                {/* Top-Right Compact Snug Framed Avatar Badge */}
                 <div
-                  className={`absolute top-2 right-2 z-10 rounded-full p-0.5 ${
-                    allViewed ? 'bg-white/75' : 'bg-[#1E96E8] shadow-sm'
+                  className={`absolute top-2 right-2 z-10 rounded-full p-[1.5px] ring-1 inline-flex items-center justify-center ${
+                    allViewed ? 'bg-white/85 ring-white/80' : 'bg-[#1E96E8] ring-sky-300 shadow-sm'
                   }`}
                 >
                   <AvatarWithFrame

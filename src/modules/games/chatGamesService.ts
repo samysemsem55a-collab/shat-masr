@@ -8,6 +8,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../../services/firebase';
+import { realtimeSocket } from '../../services/realtimeSocket';
 import { User } from '../../types/chat';
 
 export type ChatGameMode = 'saraha' | 'would_you_rather';
@@ -124,6 +125,10 @@ export const WYR_DILEMMAS: WouldYouRatherDilemma[] = [
   { id: 'wyr_24', category: 'وقت', optionA: 'تضيف ساعتين إضافيتين لكل يوم للراحة والهوايات', optionB: 'تنام 4 ساعات فقط وتستيقظ بكامل طاقتك ونشاطك' },
 ];
 
+const LOCAL_GAMES_PREFIX = 'shat_masr_chat_game_';
+const localGameMemoryCache = new Map<string, ChatGameSessionState>();
+const localGameListeners = new Map<string, Set<(s: ChatGameSessionState) => void>>();
+
 function pickNextNonRepeatingIndex(total: number, used: number[], excludeIdx?: number): { index: number; nextUsed: number[] } {
   const safeUsed = Array.isArray(used) ? used.filter((n) => typeof n === 'number' && n >= 0 && n < total) : [];
   let candidates = Array.from({ length: total }, (_, i) => i).filter((i) => !safeUsed.includes(i));
@@ -186,35 +191,109 @@ function mapDocToChatGameState(scopeId: string, raw: any): ChatGameSessionState 
   };
 }
 
+function readCachedChatGameState(scopeId: string): ChatGameSessionState {
+  const mem = localGameMemoryCache.get(scopeId);
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(`${LOCAL_GAMES_PREFIX}${scopeId}`);
+    if (raw) {
+      const parsed = mapDocToChatGameState(scopeId, JSON.parse(raw));
+      localGameMemoryCache.set(scopeId, parsed);
+      return parsed;
+    }
+  } catch {}
+  return defaultChatGameState(scopeId);
+}
+
+function persistAndBroadcastChatGameState(scopeId: string, state: ChatGameSessionState, emitRemote: boolean = true) {
+  localGameMemoryCache.set(scopeId, state);
+  try {
+    localStorage.setItem(`${LOCAL_GAMES_PREFIX}${scopeId}`, JSON.stringify(state));
+  } catch {}
+  localGameListeners.get(scopeId)?.forEach((cb) => {
+    try {
+      cb(state);
+    } catch {}
+  });
+  if (emitRemote) {
+    realtimeSocket.sendChatGameUpdate(scopeId, state);
+    fetch(`/api/chat-games/${encodeURIComponent(scopeId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    }).catch(() => {});
+  }
+}
+
 export function subscribeToChatGame(
   scopeId: string,
   onState: (state: ChatGameSessionState | null) => void
 ): () => void {
-  if (!scopeId || !db) {
+  if (!scopeId) {
     onState(null);
     return () => {};
   }
-  const ref = doc(db, 'chat_games', scopeId);
-  let unsub: (() => void) | null = null;
-  try {
-    unsub = onSnapshot(
-      ref,
-      (snap) => {
-        if (!snap.exists()) {
-          onState(defaultChatGameState(scopeId));
-          return;
-        }
-        onState(mapDocToChatGameState(scopeId, snap.data()));
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.GET, `chat_games/${scopeId}`);
-      }
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `chat_games/${scopeId}`);
+
+  let latestUpdatedAt = 0;
+  const emitIfNewer = (nextState: ChatGameSessionState) => {
+    if ((nextState.updatedAt || 0) >= latestUpdatedAt || latestUpdatedAt === 0) {
+      latestUpdatedAt = nextState.updatedAt || Date.now();
+      localGameMemoryCache.set(scopeId, nextState);
+      try {
+        localStorage.setItem(`${LOCAL_GAMES_PREFIX}${scopeId}`, JSON.stringify(nextState));
+      } catch {}
+      onState(nextState);
+    }
+  };
+
+  if (!localGameListeners.has(scopeId)) {
+    localGameListeners.set(scopeId, new Set());
   }
+  const localCb = (s: ChatGameSessionState) => emitIfNewer(s);
+  localGameListeners.get(scopeId)!.add(localCb);
+
+  const initial = readCachedChatGameState(scopeId);
+  emitIfNewer(initial);
+
+  // Seed from Express REST store for instant state across refreshes
+  fetch(`/api/chat-games/${encodeURIComponent(scopeId)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok && res.state) {
+        emitIfNewer(mapDocToChatGameState(scopeId, res.state));
+      }
+    })
+    .catch(() => {});
+
+  // Real-time WebSocket updates (instant even if Firestore quota throttles)
+  const unsubSocket = realtimeSocket.subscribeToChatGameUpdates(scopeId, (rawState) => {
+    emitIfNewer(mapDocToChatGameState(scopeId, rawState));
+  });
+
+  // Live Firestore onSnapshot
+  let unsubFs: (() => void) | null = null;
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      unsubFs = onSnapshot(
+        gameRef,
+        (snap) => {
+          if (!snap.exists()) return;
+          emitIfNewer(mapDocToChatGameState(scopeId, snap.data()));
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.GET, `chat_games/${scopeId}`);
+        }
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `chat_games/${scopeId}`);
+    }
+  }
+
   return () => {
-    if (unsub) unsub();
+    localGameListeners.get(scopeId)?.delete(localCb);
+    unsubSocket();
+    if (unsubFs) unsubFs();
   };
 }
 
@@ -222,47 +301,59 @@ export async function startOrNextSarahaRound(
   scopeId: string,
   starterUser: User
 ): Promise<SarahaRoundState | null> {
-  if (!scopeId || !db) return null;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    const result = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const current = snap.exists() ? mapDocToChatGameState(scopeId, snap.data()) : defaultChatGameState(scopeId);
-      const { index, nextUsed } = pickNextNonRepeatingIndex(
-        SARAHA_QUESTIONS.length,
-        current.sarahaUsedIndices,
-        current.saraha?.questionIndex
-      );
-      const now = Date.now();
-      const round: SarahaRoundState = {
-        roundId: `saraha_${now}_${Math.random().toString(36).slice(2, 6)}`,
-        questionIndex: index,
-        questionText: SARAHA_QUESTIONS[index],
-        startedById: starterUser.id,
-        startedByName: starterUser.name || 'عضو شات مصر',
-        startedAt: now,
-        answers: [],
-      };
-      tx.set(
-        ref,
-        {
-          scopeId,
-          activeMode: 'saraha',
-          sarahaUsedIndices: nextUsed,
-          wyrUsedIndices: current.wyrUsedIndices,
-          saraha: round,
-          wouldYouRather: current.wouldYouRather,
-          updatedAt: now,
-        },
-        { merge: true }
-      );
+  if (!scopeId) return null;
+  const now = Date.now();
+  const buildNext = (current: ChatGameSessionState): { nextState: ChatGameSessionState; round: SarahaRoundState } => {
+    const { index, nextUsed } = pickNextNonRepeatingIndex(
+      SARAHA_QUESTIONS.length,
+      current.sarahaUsedIndices,
+      current.saraha?.questionIndex
+    );
+    const round: SarahaRoundState = {
+      roundId: `saraha_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      questionIndex: index,
+      questionText: SARAHA_QUESTIONS[index],
+      startedById: starterUser.id,
+      startedByName: starterUser.name || 'عضو شات مصر',
+      startedAt: now,
+      answers: [],
+    };
+    const nextState: ChatGameSessionState = {
+      scopeId,
+      activeMode: 'saraha',
+      sarahaUsedIndices: nextUsed,
+      wyrUsedIndices: current.wyrUsedIndices,
+      saraha: round,
+      wouldYouRather: current.wouldYouRather,
+      updatedAt: now,
+    };
+    return { nextState, round };
+  };
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      let chosenState: ChatGameSessionState | null = null;
+      const round = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        const current = snap.exists()
+          ? mapDocToChatGameState(scopeId, snap.data())
+          : readCachedChatGameState(scopeId);
+        const built = buildNext(current);
+        chosenState = built.nextState;
+        tx.set(gameRef, built.nextState, { merge: true });
+        return built.round;
+      });
+      if (chosenState) persistAndBroadcastChatGameState(scopeId, chosenState, true);
       return round;
-    });
-    return result;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_next`);
-    return null;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_next`);
+    }
   }
+
+  const built = buildNext(readCachedChatGameState(scopeId));
+  persistAndBroadcastChatGameState(scopeId, built.nextState, true);
+  return built.round;
 }
 
 export async function submitSarahaAnswer(
@@ -271,55 +362,66 @@ export async function submitSarahaAnswer(
   text: string
 ): Promise<boolean> {
   const cleanText = text.trim();
-  if (!scopeId || !cleanText || !db) return false;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const current = snap.exists() ? mapDocToChatGameState(scopeId, snap.data()) : defaultChatGameState(scopeId);
-      const now = Date.now();
-      let saraha = current.saraha;
-      if (!saraha) {
-        saraha = {
-          roundId: `saraha_${now}`,
-          questionIndex: 0,
-          questionText: SARAHA_QUESTIONS[0],
-          startedById: user.id,
-          startedByName: user.name || 'عضو',
-          startedAt: now,
-          answers: [],
-        };
-      }
-      const nextAnswer: SarahaAnswer = {
-        id: `ans_${now}_${Math.random().toString(36).slice(2, 6)}`,
-        userId: user.id,
-        userName: user.name || 'عضو شات مصر',
-        userAvatar: user.avatar || '',
-        text: cleanText.slice(0, 400),
-        likes: 0,
-        likedBy: [],
-        createdAt: now,
+  if (!scopeId || !cleanText) return false;
+  const now = Date.now();
+  const buildNext = (current: ChatGameSessionState): ChatGameSessionState => {
+    let saraha = current.saraha;
+    if (!saraha) {
+      saraha = {
+        roundId: `saraha_${now}`,
+        questionIndex: 0,
+        questionText: SARAHA_QUESTIONS[0],
+        startedById: user.id,
+        startedByName: user.name || 'عضو',
+        startedAt: now,
+        answers: [],
       };
-      const updatedAnswers = [nextAnswer, ...(saraha.answers || [])].slice(0, 50);
-      tx.set(
-        ref,
-        {
-          scopeId,
-          activeMode: 'saraha',
-          saraha: {
-            ...saraha,
-            answers: updatedAnswers,
-          },
-          updatedAt: now,
-        },
-        { merge: true }
-      );
-    });
-    return true;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_answer`);
-    return false;
+    }
+    const nextAnswer: SarahaAnswer = {
+      id: `ans_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: user.id,
+      userName: user.name || 'عضو شات مصر',
+      userAvatar: user.avatar || '',
+      text: cleanText.slice(0, 400),
+      likes: 0,
+      likedBy: [],
+      createdAt: now,
+    };
+    const updatedAnswers = [nextAnswer, ...(saraha.answers || [])].slice(0, 50);
+    return {
+      ...current,
+      scopeId,
+      activeMode: 'saraha',
+      saraha: {
+        ...saraha,
+        answers: updatedAnswers,
+      },
+      updatedAt: now,
+    };
+  };
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      let chosenState: ChatGameSessionState | null = null;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        const current = snap.exists()
+          ? mapDocToChatGameState(scopeId, snap.data())
+          : readCachedChatGameState(scopeId);
+        chosenState = buildNext(current);
+        tx.set(gameRef, chosenState, { merge: true });
+      });
+      if (chosenState) persistAndBroadcastChatGameState(scopeId, chosenState, true);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_answer`);
+    }
   }
+
+  const next = buildNext(readCachedChatGameState(scopeId));
+  persistAndBroadcastChatGameState(scopeId, next, true);
+  return true;
 }
 
 export async function toggleSarahaAnswerLike(
@@ -327,94 +429,110 @@ export async function toggleSarahaAnswerLike(
   answerId: string,
   userId: string
 ): Promise<void> {
-  if (!scopeId || !answerId || !userId || !db) return;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      const current = mapDocToChatGameState(scopeId, snap.data());
-      if (!current.saraha) return;
-      const nextAnswers = current.saraha.answers.map((ans) => {
-        if (ans.id !== answerId) return ans;
-        const likedSet = new Set(Array.isArray(ans.likedBy) ? ans.likedBy : []);
-        if (likedSet.has(userId)) {
-          likedSet.delete(userId);
-        } else {
-          likedSet.add(userId);
-        }
-        const likedBy = Array.from(likedSet);
-        return {
-          ...ans,
-          likedBy,
-          likes: likedBy.length,
-        };
-      });
-      tx.set(
-        ref,
-        {
-          saraha: {
-            ...current.saraha,
-            answers: nextAnswers,
-          },
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
+  if (!scopeId || !answerId || !userId) return;
+  const applyLike = (current: ChatGameSessionState): ChatGameSessionState | null => {
+    if (!current.saraha) return null;
+    const nextAnswers = current.saraha.answers.map((ans) => {
+      if (ans.id !== answerId) return ans;
+      const likedSet = new Set(Array.isArray(ans.likedBy) ? ans.likedBy : []);
+      if (likedSet.has(userId)) likedSet.delete(userId);
+      else likedSet.add(userId);
+      const likedBy = Array.from(likedSet);
+      return { ...ans, likedBy, likes: likedBy.length };
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_like`);
+    return {
+      ...current,
+      saraha: { ...current.saraha, answers: nextAnswers },
+      updatedAt: Date.now(),
+    };
+  };
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      let chosenState: ChatGameSessionState | null = null;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        const current = snap.exists()
+          ? mapDocToChatGameState(scopeId, snap.data())
+          : readCachedChatGameState(scopeId);
+        chosenState = applyLike(current);
+        if (!chosenState) return;
+        tx.set(gameRef, chosenState, { merge: true });
+      });
+      if (chosenState) persistAndBroadcastChatGameState(scopeId, chosenState, true);
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/saraha_like`);
+    }
   }
+
+  const next = applyLike(readCachedChatGameState(scopeId));
+  if (next) persistAndBroadcastChatGameState(scopeId, next, true);
 }
 
 export async function startOrNextWouldYouRatherRound(
   scopeId: string,
   starterUser: User
 ): Promise<WouldYouRatherRoundState | null> {
-  if (!scopeId || !db) return null;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    const result = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const current = snap.exists() ? mapDocToChatGameState(scopeId, snap.data()) : defaultChatGameState(scopeId);
-      const { index, nextUsed } = pickNextNonRepeatingIndex(
-        WYR_DILEMMAS.length,
-        current.wyrUsedIndices,
-        current.wouldYouRather?.dilemmaIndex
-      );
-      const dilemma = WYR_DILEMMAS[index];
-      const now = Date.now();
-      const round: WouldYouRatherRoundState = {
-        roundId: `wyr_${now}_${Math.random().toString(36).slice(2, 6)}`,
-        dilemmaIndex: index,
-        category: dilemma.category,
-        optionA: dilemma.optionA,
-        optionB: dilemma.optionB,
-        startedById: starterUser.id,
-        startedByName: starterUser.name || 'عضو شات مصر',
-        startedAt: now,
-        votes: {},
-      };
-      tx.set(
-        ref,
-        {
-          scopeId,
-          activeMode: 'would_you_rather',
-          sarahaUsedIndices: current.sarahaUsedIndices,
-          wyrUsedIndices: nextUsed,
-          saraha: current.saraha,
-          wouldYouRather: round,
-          updatedAt: now,
-        },
-        { merge: true }
-      );
+  if (!scopeId) return null;
+  const now = Date.now();
+  const buildNext = (
+    current: ChatGameSessionState
+  ): { nextState: ChatGameSessionState; round: WouldYouRatherRoundState } => {
+    const { index, nextUsed } = pickNextNonRepeatingIndex(
+      WYR_DILEMMAS.length,
+      current.wyrUsedIndices,
+      current.wouldYouRather?.dilemmaIndex
+    );
+    const dilemma = WYR_DILEMMAS[index];
+    const round: WouldYouRatherRoundState = {
+      roundId: `wyr_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      dilemmaIndex: index,
+      category: dilemma.category,
+      optionA: dilemma.optionA,
+      optionB: dilemma.optionB,
+      startedById: starterUser.id,
+      startedByName: starterUser.name || 'عضو شات مصر',
+      startedAt: now,
+      votes: {},
+    };
+    const nextState: ChatGameSessionState = {
+      scopeId,
+      activeMode: 'would_you_rather',
+      sarahaUsedIndices: current.sarahaUsedIndices,
+      wyrUsedIndices: nextUsed,
+      saraha: current.saraha,
+      wouldYouRather: round,
+      updatedAt: now,
+    };
+    return { nextState, round };
+  };
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      let chosenState: ChatGameSessionState | null = null;
+      const round = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        const current = snap.exists()
+          ? mapDocToChatGameState(scopeId, snap.data())
+          : readCachedChatGameState(scopeId);
+        const built = buildNext(current);
+        chosenState = built.nextState;
+        tx.set(gameRef, built.nextState, { merge: true });
+        return built.round;
+      });
+      if (chosenState) persistAndBroadcastChatGameState(scopeId, chosenState, true);
       return round;
-    });
-    return result;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/wyr_next`);
-    return null;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/wyr_next`);
+    }
   }
+
+  const built = buildNext(readCachedChatGameState(scopeId));
+  persistAndBroadcastChatGameState(scopeId, built.nextState, true);
+  return built.round;
 }
 
 export async function castWouldYouRatherVote(
@@ -422,74 +540,95 @@ export async function castWouldYouRatherVote(
   user: User,
   choice: 'A' | 'B'
 ): Promise<boolean> {
-  if (!scopeId || !user?.id || !db) return false;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      const current = snap.exists() ? mapDocToChatGameState(scopeId, snap.data()) : defaultChatGameState(scopeId);
-      const now = Date.now();
-      let round = current.wouldYouRather;
-      if (!round) {
-        const d = WYR_DILEMMAS[0];
-        round = {
-          roundId: `wyr_${now}`,
-          dilemmaIndex: 0,
-          category: d.category,
-          optionA: d.optionA,
-          optionB: d.optionB,
-          startedById: user.id,
-          startedByName: user.name || 'عضو',
-          startedAt: now,
-          votes: {},
-        };
-      }
-      const nextVotes = {
-        ...(round.votes || {}),
-        [user.id]: {
-          choice,
-          name: user.name || 'عضو',
-          votedAt: now,
-        },
+  if (!scopeId || !user?.id) return false;
+  const now = Date.now();
+  const buildNext = (current: ChatGameSessionState): ChatGameSessionState => {
+    let round = current.wouldYouRather;
+    if (!round) {
+      const d = WYR_DILEMMAS[0];
+      round = {
+        roundId: `wyr_${now}`,
+        dilemmaIndex: 0,
+        category: d.category,
+        optionA: d.optionA,
+        optionB: d.optionB,
+        startedById: user.id,
+        startedByName: user.name || 'عضو',
+        startedAt: now,
+        votes: {},
       };
-      tx.set(
-        ref,
-        {
-          scopeId,
-          activeMode: 'would_you_rather',
-          wouldYouRather: {
-            ...round,
-            votes: nextVotes,
-          },
-          updatedAt: now,
-        },
-        { merge: true }
-      );
-    });
-    return true;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/wyr_vote`);
-    return false;
+    }
+    const nextVotes = {
+      ...(round.votes || {}),
+      [user.id]: {
+        choice,
+        name: user.name || 'عضو',
+        votedAt: now,
+      },
+    };
+    return {
+      ...current,
+      scopeId,
+      activeMode: 'would_you_rather',
+      wouldYouRather: {
+        ...round,
+        votes: nextVotes,
+      },
+      updatedAt: now,
+    };
+  };
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      let chosenState: ChatGameSessionState | null = null;
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        const current = snap.exists()
+          ? mapDocToChatGameState(scopeId, snap.data())
+          : readCachedChatGameState(scopeId);
+        chosenState = buildNext(current);
+        tx.set(gameRef, chosenState, { merge: true });
+      });
+      if (chosenState) persistAndBroadcastChatGameState(scopeId, chosenState, true);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/wyr_vote`);
+    }
   }
+
+  const next = buildNext(readCachedChatGameState(scopeId));
+  persistAndBroadcastChatGameState(scopeId, next, true);
+  return true;
 }
 
 export async function dismissActiveRoomChatGame(scopeId: string): Promise<void> {
-  if (!scopeId || !db) return;
-  const ref = doc(db, 'chat_games', scopeId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      tx.set(
-        ref,
-        {
-          activeMode: null,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/dismiss`);
+  if (!scopeId) return;
+  const current = readCachedChatGameState(scopeId);
+  const dismissed: ChatGameSessionState = {
+    ...current,
+    activeMode: null,
+    updatedAt: Date.now(),
+  };
+  persistAndBroadcastChatGameState(scopeId, dismissed, true);
+
+  if (db) {
+    const gameRef = doc(db, 'chat_games', scopeId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(gameRef);
+        if (!snap.exists()) return;
+        tx.set(
+          gameRef,
+          {
+            activeMode: null,
+            updatedAt: dismissed.updatedAt,
+          },
+          { merge: true }
+        );
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_games/${scopeId}/dismiss`);
+    }
   }
 }

@@ -1,0 +1,15 @@
+{
+  "current": null,
+  "queue": [
+    {
+      "id": "smoke_t1",
+      "text": "إعلان تجريبي",
+      "category": "promotion",
+      "active": true,
+      "createdAt": 9999999999999,
+      "expiresAt": null,
+      "createdBy": "الإدارة",
+      "senderName": "الإدارة"
+    }
+  ]
+}

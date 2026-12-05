@@ -33,6 +33,7 @@ import {
   Upload,
   Users,
   Maximize2,
+  Radio,
 } from 'lucide-react';
 import { User, UserRole, UserReport, Message, BackupSnapshot } from '../types/chat';
 import {
@@ -59,6 +60,10 @@ import {
   createDailyBackupSnapshot,
   subscribeToBackups,
   restoreDailyBackupSnapshot,
+  AdminTickerPayload,
+  publishAdminTicker,
+  stopAdminTicker,
+  subscribeToAdminTicker,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
@@ -314,6 +319,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   const [userFilter, setUserFilter] = useState<'all' | 'online' | 'privileged' | 'restricted'>('all');
   const [broadcastText, setBroadcastText] = useState('');
   const [appUpdateMsg, setAppUpdateMsg] = useState('');
+  const [tickerText, setTickerText] = useState('');
+  const [tickerCategory, setTickerCategory] = useState<'promotion' | 'announcement' | 'alert'>('promotion');
+  const [tickerDurationMin, setTickerDurationMin] = useState<number>(60);
+  const [activeAdminTicker, setActiveAdminTicker] = useState<AdminTickerPayload | null>(null);
+  const [isPublishingTicker, setIsPublishingTicker] = useState(false);
   const [remoteNotifsEnabled, setRemoteNotifsEnabled] = useState(true);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [usersList, setUsersList] = useState<User[]>(allUsers);
@@ -417,9 +427,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       setRemoteNotifsEnabled(cfg.notificationsEnabled);
     });
 
+    const unsubTicker = subscribeToAdminTicker((t) => {
+      setActiveAdminTicker(t);
+    });
+
     return () => {
       unsubHealth();
       unsubRemoteVer();
+      unsubTicker();
     };
   }, [isOpen, isAdminOrOwner, runHealthChecks]);
 
@@ -961,24 +976,24 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             className="w-full max-w-4xl bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-slate-900"
           >
         {/* Header + Live Health Strip */}
-        <div className="p-3.5 sm:p-4 bg-gradient-to-l from-amber-50 via-white to-indigo-50 border-b border-slate-200 flex flex-col gap-2.5 shrink-0">
-          <div className="flex items-center justify-between gap-2">
+        <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
+          <div className="p-3.5 sm:p-4 bg-gradient-to-l from-slate-900 via-rose-800 to-amber-700 text-white flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-rose-600 flex items-center justify-center text-white shadow-md shrink-0">
+              <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 shadow-md shrink-0 backdrop-blur-xs">
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-sm sm:text-base font-black text-slate-900 truncate">
+                  <h3 className="text-sm sm:text-base font-black text-white truncate drop-shadow-xs">
                     لوحة تحكم الإدارة والمالك
                   </h3>
                   {isPrimaryOwner && (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black">
+                    <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 border border-amber-200 text-[10px] font-black shadow-2xs">
                       👑 المالك الحصري (God Mode)
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600 truncate">
+                <p className="text-[11px] text-rose-50/90 truncate">
                   إدارة الأعضاء، مراجعة البلاغات الواردة، شحنات InstaPay، ومراقبة صحة النظام
                 </p>
               </div>
@@ -986,11 +1001,12 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-2 rounded-full text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition-colors shrink-0"
+              className="p-2 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition-colors shrink-0 cursor-pointer backdrop-blur-xs"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
+          <div className="px-3.5 sm:px-4 py-2">
 
           {/* Live Health Status Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px]">
@@ -1062,6 +1078,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               <span className="font-bold text-amber-800">إجمالي الزوار</span>
               <span className="font-black tabular-nums">{Math.max(cumulativeVisitorsCount ?? 0, registeredUsersCount ?? 0, usersList.length).toLocaleString()}</span>
             </div>
+          </div>
           </div>
         </div>
 
@@ -1727,6 +1744,119 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* Global Animated Admin News Ticker Control (All Admins & Owner) */}
+                <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-black text-indigo-800">
+                      <Radio className="w-4 h-4 text-indigo-600" />
+                      <span>شريط الأخبار المتحرك (أعلى الشاشة للجميع):</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTickerCategory('promotion');
+                          setTickerText('🎉 تهانينا! تم ترقية [اسم العضو] إلى رتبة [الرتبة] في شات مصر 👑✨');
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-black cursor-pointer"
+                      >
+                        قالب ترقية 👑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTickerCategory('announcement');
+                          setTickerText('📢 إعلان إداري: نرحب بجميع أعضاء وزوار شات مصر، نتمنى لكم وقتاً ممتعاً!');
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-black cursor-pointer"
+                      >
+                        قالب إعلان 📢
+                      </button>
+                      {activeAdminTicker && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await stopAdminTicker();
+                            setActiveAdminTicker(null);
+                            showNotification('تم إيقاف شريط الأخبار المتحرك ⏹️');
+                          }}
+                          className="px-2.5 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-black cursor-pointer"
+                        >
+                          إيقاف الشريط ⏹️
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {activeAdminTicker && (
+                    <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] font-bold text-indigo-900 flex items-center justify-between gap-2">
+                      <span className="truncate">الشريط النشط حالياً: {activeAdminTicker.text}</span>
+                      <span className="text-[10px] text-indigo-600 shrink-0">بواسطة {activeAdminTicker.senderName || 'الإدارة'}</span>
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!tickerText.trim() || isPublishingTicker) return;
+                      setIsPublishingTicker(true);
+                      try {
+                        const created = await publishAdminTicker({
+                          text: tickerText.trim(),
+                          category: tickerCategory,
+                          senderName: currentUser.name,
+                          durationMinutes: tickerDurationMin,
+                        });
+                        setActiveAdminTicker(created);
+                        setTickerText('');
+                        showNotification('تم نشر شريط الأخبار المتحرك لجميع المتواجدين ✨');
+                      } finally {
+                        setIsPublishingTicker(false);
+                      }
+                    }}
+                    className="flex flex-col sm:flex-row gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={tickerText}
+                      onChange={(e) => setTickerText(e.target.value)}
+                      placeholder="اكتب نص الخبر أو الترقية ليتحرك من اليسار لليمين أعلى التطبيق..."
+                      className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <select
+                        value={tickerCategory}
+                        onChange={(e) => setTickerCategory(e.target.value as 'promotion' | 'announcement' | 'alert')}
+                        aria-label="تصنيف الشريط"
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                      >
+                        <option value="promotion">ترقية 👑</option>
+                        <option value="announcement">إعلان 📢</option>
+                        <option value="alert">تنبيه ⚠️</option>
+                      </select>
+                      <select
+                        value={tickerDurationMin}
+                        onChange={(e) => setTickerDurationMin(Number(e.target.value))}
+                        aria-label="مدة الشريط"
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                      >
+                        <option value={15}>15 دقيقة</option>
+                        <option value={60}>ساعة واحدة</option>
+                        <option value={360}>6 ساعات</option>
+                        <option value={1440}>24 ساعة</option>
+                        <option value={0}>دائم</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={!tickerText.trim() || isPublishingTicker}
+                        className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 disabled:opacity-50 text-white text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer shrink-0"
+                      >
+                        نشر الشريط ✨
+                      </button>
+                    </div>
+                  </form>
+                </div>
               </div>
 
               {/* Search Bar + Filter Pills */}

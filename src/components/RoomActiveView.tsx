@@ -91,7 +91,8 @@ import {
   adminUpdateUser,
   sendFriendRequest,
   uploadPrivateChatMedia,
-  sendRoomInvitation
+  sendRoomInvitation,
+  subscribeToRoomPublicMessageCount
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { formatArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
@@ -358,7 +359,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-0.5 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -500,7 +501,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         )}
 
         {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Anchored Directly at Far-Left End */}
-        <div className="min-h-[42px] flex items-end justify-between gap-1.5">
+        <div className="min-h-[38px] flex items-end justify-between gap-1.5">
           <div className="flex-1 min-w-0 text-right leading-[1.45] self-center">
             <button
               type="button"
@@ -571,6 +572,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               type="button"
               data-flag-action="true"
               onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onMouseUp={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
@@ -623,6 +625,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               src={msg.mediaUrl || msg.imageUrl || ''}
               alt="صورة مرسلة في الغرفة"
               autoReveal={false}
+              uploadProgress={msg.uploadProgress}
               onOpenFull={(url) => onOpenLightbox(url)}
               className="max-h-56 w-full object-cover rounded-xl"
             />
@@ -798,6 +801,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const headerToolsRef = useRef<HTMLDivElement>(null);
   const roomImageInputRef = useRef<HTMLInputElement>(null);
   const [isUploadingRoomImage, setIsUploadingRoomImage] = useState(false);
+  const [optimisticRoomImages, setOptimisticRoomImages] = useState<Message[]>([]);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1286,6 +1290,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [floatingHearts, setFloatingHearts] = useState<{ id: string; x: number; y: number }[]>([]);
 
   const handleMessageDoubleTap = useCallback((msg: Message, e: React.MouseEvent | React.TouchEvent) => {
+    if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
     const alreadyLiked = msg.userReactions?.[currentUser.id] === '❤️';
     toggleMessageReaction(room.id, msg.id, '❤️', currentUser.id, currentUser.name, msg);
 
@@ -1479,7 +1484,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     });
   }, [messages, currentUser.id]);
 
-  // Hide join bubbles from UI state after 4000ms from arrival (without deleting from DB)
+  // Keep join bubbles visible for 20s from arrival so everyone in the room sees the entry notice reliably
   useEffect(() => {
     messages.forEach((m) => {
       if (m.type === 'join' && m.id && !scheduledJoinDismissRef.current.has(m.id)) {
@@ -1491,13 +1496,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             ? m.createdAt
             : Date.now();
         const ageMs = Date.now() - msgTs;
-        if (ageMs >= 8000) {
+        if (ageMs >= 60000) {
           setDismissedJoinMsgIds((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]));
         } else {
+          const remainingMs = Math.max(4000, 20000 - Math.max(0, ageMs));
           const t = setTimeout(() => {
             joinDismissTimersRef.current.delete(m.id);
             setDismissedJoinMsgIds((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]));
-          }, 4000);
+          }, remainingMs);
           joinDismissTimersRef.current.set(m.id, t);
         }
       }
@@ -1523,10 +1529,16 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       setLiveIsLocked(Boolean(remoteLocked));
     });
 
+    setTrueRoomPublicMsgCount(null);
+    const unsubRoomPublicCount = subscribeToRoomPublicMessageCount(room.id, (count) => {
+      setTrueRoomPublicMsgCount(count);
+    });
+
     return () => {
       unsubPinned();
       unsubBg();
       unsubLock();
+      unsubRoomPublicCount();
     };
   }, [room.id]);
 
@@ -1734,16 +1746,30 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isEmojiPickerOpen]);
 
-  // Deduplicate messages by ID and content fingerprint
+  const [trueRoomPublicMsgCount, setTrueRoomPublicMsgCount] = useState<number | null>(null);
+
+  // Deduplicate messages by ID and content fingerprint + merge optimistic room image previews
   const uniqueMessages = React.useMemo(() => {
     const seen = new Set<string>();
-    return messages.filter((msg) => {
+    const combined = [...messages, ...optimisticRoomImages];
+    return combined.filter((msg) => {
       const key = msg.id || `${msg.senderId}_${msg.content}_${Math.floor((msg.timestamp || 0) / 3000)}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [messages]);
+  }, [messages, optimisticRoomImages]);
+
+  const activeRoomPublicMsgCount = React.useMemo(() => {
+    const loadedPublicCount =
+      uniqueMessages.filter(
+        (m) => m.type !== 'system_welcome' && m.type !== 'join' && !m.id?.startsWith('room_img_')
+      ).length + optimisticRoomImages.length;
+    if (trueRoomPublicMsgCount !== null) {
+      return Math.max(trueRoomPublicMsgCount + optimisticRoomImages.length, loadedPublicCount);
+    }
+    return loadedPublicCount;
+  }, [trueRoomPublicMsgCount, uniqueMessages, optimisticRoomImages.length]);
 
   // Filter messages by type (All, Text only, Images only, Gifts only) + Search query
   const displayedMessages = React.useMemo(() => {
@@ -2055,17 +2081,58 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     }
 
     setIsUploadingRoomImage(true);
+    const now = Date.now();
+    const tempId = `room_img_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const previewUrl = URL.createObjectURL(file);
+    const optimisticImgMsg: Message = {
+      id: tempId,
+      tempId,
+      clientId: tempId,
+      roomId: room.id,
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      senderAvatar: currentUser.avatar,
+      senderRole: currentUser.role,
+      senderVipBadge: currentUser.vipBadge,
+      badges: currentUser.badges || ['عضو نشط'],
+      type: 'image',
+      mediaUrl: previewUrl,
+      imageUrl: previewUrl,
+      mediaType: 'image',
+      content: '🖼️ صورة مرفقة',
+      text: '🖼️ صورة مرفقة',
+      uploadProgress: 12,
+      replyTo: replyingTo ? {
+        id: replyingTo.id,
+        senderName: replyingTo.senderName,
+        content: replyingTo.content || replyingTo.text || '',
+        type: replyingTo.type
+      } : undefined,
+      createdAt: now,
+      timestamp: now,
+      status: 'sent',
+    };
+    isNearBottomRef.current = true;
+    setOptimisticRoomImages((prev) => [...prev, optimisticImgMsg]);
+
     try {
       const { blob } = await compressImageFileToBlob(file, {
         maxWidth: 800,
         maxBytes: 295 * 1024,
       });
+      setOptimisticRoomImages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, uploadProgress: 32 } : m))
+      );
       const baseName = file.name.replace(/\.[^.]+$/, '') || 'room_photo';
       const uploadFile = new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
-      const { url } = await uploadPrivateChatMedia(uploadFile, `room_${room.id}`);
+      const { url } = await uploadPrivateChatMedia(uploadFile, `room_${room.id}`, (pct) => {
+        const scaled = Math.min(98, Math.max(32, 32 + Math.round(pct * 0.66)));
+        setOptimisticRoomImages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, uploadProgress: scaled } : m))
+        );
+      });
       sounds.playMessageSent();
-      const now = Date.now();
-      const tempId = `room_img_${now}_${Math.random().toString(36).slice(2, 7)}`;
+      setOptimisticRoomImages((prev) => prev.filter((m) => m.id !== tempId));
       onSendMessage({
         id: tempId,
         tempId,
@@ -2094,8 +2161,13 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         status: navigator.onLine === false ? 'pending_offline' : 'sent',
       });
       updateReplyingTo(null);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(previewUrl); } catch {}
+      }, 1200);
       toast.success('تم إرسال الصورة في الغرفة بنجاح 🖼️');
     } catch (err: any) {
+      setOptimisticRoomImages((prev) => prev.filter((m) => m.id !== tempId));
+      try { URL.revokeObjectURL(previewUrl); } catch {}
       toast.error(err?.message || 'تعذر رفع الصورة، حاول مرة أخرى');
     } finally {
       setIsUploadingRoomImage(false);
@@ -2219,10 +2291,11 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       mediaRecorder.start();
       sounds.playMicToggle(true);
       setIsRecordingVoice(true);
-    } catch (err) {
-      console.warn("Mic access notice:", err);
-      sounds.playMicToggle(true);
-      setIsRecordingVoice(true);
+    } catch (err: any) {
+      console.warn('Mic access notice:', err);
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+      toast.error('تعذر تشغيل الميكروفون — يرجى السماح بصلاحية المايك من إعدادات المتصفح 🎙️');
     }
   };
 
@@ -2571,14 +2644,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   return (
     <div style={getRoomContainerStyle(room.id, currentUser.chatWallpaper, effectiveRoomBackground, effectiveDarkMode)} className={`relative flex flex-col h-full w-full bg-[#f6f8fc] dark:bg-slate-950 overflow-hidden overscroll-none select-none transition-all duration-500 ${isDarkRoomBg ? 'text-white' : 'text-slate-900'}`}>
       
-      {/* 1. COMPACT SOFT MINT-PEARL PINNED PUBLIC ROOM HEADER */}
-      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-0.5 pt-[calc(env(safe-area-inset-top,0px)+0.15rem)] flex items-center justify-between gap-1 shrink-0 shadow-xs z-30 bg-gradient-to-l from-[#EFFBF6]/95 via-[#F4FCFA]/95 to-[#EBF7F4]/95 dark:from-slate-900/95 dark:via-slate-900/95 dark:to-slate-900/95 border-emerald-200/75 dark:border-slate-800">
+      {/* 1. COMPACT HARMONIZED PINNED PUBLIC ROOM HEADER */}
+      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.2rem)] flex items-center justify-between gap-1 shrink-0 shadow-md z-30 bg-gradient-to-l from-emerald-700 via-teal-600 to-cyan-700 dark:from-emerald-950 dark:via-teal-950 dark:to-slate-950 border-emerald-400/45 dark:border-teal-800/70 text-white">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
         <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
           <button
             type="button"
             onClick={onBack}
-            className="w-7 h-7 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer backdrop-blur-xs"
             title="الرجوع للغرف"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -2596,40 +2669,48 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1 min-w-0">
-              <h2 className="text-[11.5px] sm:text-[13px] font-black text-slate-900 dark:text-slate-100 truncate leading-tight">
+              <h2 className="text-[11.5px] sm:text-[13px] font-black text-white truncate leading-tight drop-shadow-xs">
                 {room.title}
               </h2>
               {liveIsLocked ? (
                 <span
-                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-700 text-[9px] font-black shrink-0"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600/90 border border-rose-200/70 text-white text-[9px] font-black shrink-0"
                   title="الغرفة مقفلة — يمنع دخول أعضاء جدد"
                 >
                   <Lock className="w-2.5 h-2.5" />
                   <span className="hidden sm:inline">مقفلة</span>
                 </span>
               ) : room.isPrivate ? (
-                <Lock className="w-3 h-3 text-[#1E96E8] shrink-0" />
+                <Lock className="w-3 h-3 text-amber-200 shrink-0" />
               ) : null}
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse shrink-0" />
             </div>
 
             <div className="flex items-center gap-1.5 mt-0.5">
               <button
                 type="button"
                 onClick={onOpenOnlineUsers}
-                className="px-1.5 py-0 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[9px] font-black flex items-center gap-1 active:scale-95 shrink-0 tabular-nums cursor-pointer transition-colors"
+                className="px-1.5 py-0 rounded-lg bg-white/95 hover:bg-white border border-emerald-200 text-emerald-800 text-[9px] font-black flex items-center gap-1 active:scale-95 shrink-0 tabular-nums cursor-pointer transition-colors shadow-2xs"
                 title="عرض قائمة المتصلين الآن"
               >
-                <Users className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" />
+                <Users className="w-2.5 h-2.5 text-emerald-600" />
                 <span>{Math.max(1, Number(room.activeUsers) || 0)} متصل</span>
               </button>
 
               <span
-                className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-white/80 dark:bg-slate-800 border border-sky-200 dark:border-slate-700 text-sky-900 dark:text-sky-300 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums"
+                className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-white/20 backdrop-blur-xs border border-white/30 text-white text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums"
                 title="زوار المنصة"
               >
-                <Eye className="w-2.5 h-2.5 text-[#1E96E8]" />
+                <Eye className="w-2.5 h-2.5 text-amber-200" />
                 <span>{room.visitorsCount ?? '0'}</span>
+              </span>
+
+              <span
+                className="inline-flex px-1.5 py-0.2 rounded bg-white/95 border border-white/80 text-teal-900 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums shadow-2xs"
+                title={`رسائل ${room.title}`}
+              >
+                <MessageCircle className="w-2.5 h-2.5 text-teal-700" />
+                <span>{activeRoomPublicMsgCount.toLocaleString()}</span>
               </span>
             </div>
           </div>
@@ -2647,8 +2728,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               }}
               className={`h-7.5 w-7.5 rounded-xl flex items-center justify-center active:scale-95 shrink-0 transition cursor-pointer ${
                 isSearchOpen
-                  ? 'bg-[#1E96E8] text-white'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-sky-100/80'
+                  ? 'bg-white text-teal-700 shadow-xs'
+                  : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
               }`}
               title="بحث في رسائل الغرفة"
             >
@@ -2667,8 +2748,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               }}
               className={`h-7.5 w-7.5 rounded-xl flex items-center justify-center active:scale-95 shrink-0 transition cursor-pointer ${
                 muteJoinNotices
-                  ? 'text-rose-600'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-sky-100/80'
+                  ? 'bg-rose-500/90 text-white border border-rose-300/70'
+                  : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
               }`}
               title={muteJoinNotices ? 'تفعيل إشعارات الدخول' : 'كتم إشعارات الدخول'}
             >
@@ -2681,10 +2762,10 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 setWallpapersModalMode('room');
                 setIsWallpapersModalOpen(true);
               }}
-              className="h-7.5 px-2 rounded-xl text-amber-700 hover:bg-sky-100/70 text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+              className="h-7.5 px-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
               title="خلفيات الغرفة"
             >
-              <Palette className="w-3.5 h-3.5" />
+              <Palette className="w-3.5 h-3.5 text-amber-200" />
               <span>خلفيات</span>
             </button>
 
@@ -2692,7 +2773,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsJoinRequestsOpen(true)}
-                className="h-8 px-2 rounded-xl bg-sky-100/90 text-[#1E96E8] text-[10.5px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                className="h-8 px-2 rounded-xl bg-white/90 hover:bg-white text-teal-800 text-[10.5px] font-bold flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
                 title="طلبات الانضمام"
               >
                 <span>طلبات ({pendingJoinRequests.length})</span>
@@ -2705,12 +2786,12 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 onClick={() => setIsModeratorPanelOpen(true)}
                 className={`relative h-8 px-2 rounded-xl text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer ${
                   liveIsLocked
-                    ? 'text-rose-700 hover:bg-rose-50'
-                    : 'text-amber-800 hover:bg-sky-100/70'
+                    ? 'bg-rose-600/90 text-white border border-rose-300/80'
+                    : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
                 }`}
                 title="إعدادات الغرفة ولوحة المشرف"
               >
-                <SlidersHorizontal className={`w-3.5 h-3.5 ${liveIsLocked ? 'text-rose-600' : 'text-amber-600'}`} />
+                <SlidersHorizontal className={`w-3.5 h-3.5 ${liveIsLocked ? 'text-white' : 'text-amber-200'}`} />
                 <span className="hidden lg:inline">الإعدادات</span>
               </button>
             )}
@@ -2722,7 +2803,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsCloseRoomConfirmOpen(true)}
-                  className="h-8 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer shadow-xs"
+                  className="h-8 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer shadow-xs border border-rose-300/60"
                   title="إغلاق الغرفة نهائياً"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -2734,7 +2815,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowTasbeeh(!showTasbeeh)}
-                className="h-8 px-2 rounded-xl text-emerald-700 hover:bg-sky-100/70 text-[10.5px] font-bold flex items-center gap-1 shrink-0 tabular-nums cursor-pointer"
+                className="h-8 px-2 rounded-xl bg-white/90 hover:bg-white text-emerald-800 text-[10.5px] font-bold flex items-center gap-1 shrink-0 tabular-nums cursor-pointer shadow-2xs"
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>({tasbeehCount})</span>
@@ -2747,14 +2828,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <button
               type="button"
               onClick={onOpenMessagesDrawer}
-              className="relative h-7.5 w-7.5 sm:h-8 sm:w-auto sm:px-2 rounded-xl bg-[#E1F1FD] dark:bg-sky-950/60 hover:bg-[#D0E9FC] border border-sky-300 dark:border-sky-800 text-[#1565C0] dark:text-sky-300 text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+              className="relative h-7.5 w-7.5 sm:h-8 sm:w-auto sm:px-2 rounded-xl bg-white/90 hover:bg-white border border-white/80 text-[#0F5AA8] text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer shadow-2xs"
               title="الرسائل الخاصة"
               aria-label="الرسائل الخاصة"
             >
               <MessageCircle className="w-3.5 h-3.5" />
               <span className="hidden md:inline">الخاص</span>
               {unreadPrivateCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#1E96E8] text-white text-[9px] font-black flex items-center justify-center border border-white tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center border border-white tabular-nums">
                   {unreadPrivateCount > 99 ? '99+' : unreadPrivateCount}
                 </span>
               )}
@@ -2766,7 +2847,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <button
               type="button"
               onClick={onOpenFriendRequests}
-              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-300 flex items-center justify-center active:scale-95 shrink-0 cursor-pointer"
+              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-white/90 hover:bg-white border border-white/80 text-indigo-700 flex items-center justify-center active:scale-95 shrink-0 cursor-pointer shadow-2xs"
               title="طلبات الصداقة"
               aria-label="طلبات الصداقة"
             >
@@ -2784,7 +2865,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center active:scale-95 shrink-0 cursor-pointer"
+              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs"
               title="الإشعارات"
               aria-label="الإشعارات"
             >
@@ -2801,7 +2882,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           <button
             type="button"
             onClick={handleShareRoom}
-            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-[#1E96E8]/12 hover:bg-[#1E96E8]/20 text-[#1E96E8] text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs"
             title="مشاركة رابط الغرفة"
             aria-label="مشاركة رابط الغرفة"
           >
@@ -3636,7 +3717,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         <div
           ref={messagesScrollRef}
           onScroll={handleMessagesScroll}
-          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1.5 pl-2.5 sm:pr-2 sm:pl-3.5 py-2.5 space-y-1.5 text-right"
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1.5 pl-2.5 sm:pr-2 sm:pl-3.5 py-2 space-y-0.5 text-right"
         >
         {hasMoreOlderMessages && onLoadOlderMessages && (
           <div className="flex justify-center py-1">

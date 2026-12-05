@@ -102,21 +102,22 @@ export const CoinsTransferModal: React.FC<CoinsTransferModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm animate-in fade-in select-none" dir="rtl">
-      <div className="relative w-full max-w-sm bg-white border-2 border-amber-300 rounded-3xl p-5 shadow-2xl text-right space-y-4">
+      <div className="relative w-full max-w-sm bg-white border-2 border-amber-300 rounded-3xl overflow-hidden shadow-2xl text-right">
         
         {/* Top Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 text-amber-600">
-            <Coins className="w-5 h-5 text-amber-500" />
-            <h3 className="text-sm font-black text-slate-900">تحويل كوينز فوري 🪙</h3>
+        <div className="p-4 bg-gradient-to-l from-amber-500 via-orange-500 to-yellow-600 text-white border-b border-amber-400/50 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-white">
+            <Coins className="w-5 h-5 text-amber-100" />
+            <h3 className="text-sm font-black text-white drop-shadow-xs">تحويل كوينز فوري 🪙</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full bg-slate-100 text-slate-500 hover:text-slate-900 transition"
+            className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+        <div className="p-5 space-y-4">
 
         {/* Recipient Profile Info */}
         <div className="flex items-center justify-between p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
@@ -216,6 +217,7 @@ export const CoinsTransferModal: React.FC<CoinsTransferModalProps> = ({
             <span>{isSubmitting ? 'جاري التحويل الآمن...' : `تأكيد تحويل ${numAmount.toLocaleString()} كوينز الآن 🚀`}</span>
           </button>
         </form>
+        </div>
 
       </div>
     </div>

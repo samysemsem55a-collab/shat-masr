@@ -41,100 +41,151 @@ const renderCrestBadge = (
   crestKind: 'crown' | 'star' | 'shield' | 'diamond' | 'laurel' | 'moon' | 'flame',
   gradId: string,
   highlight: string,
-  gemColor: string
+  gemColor: string,
+  deepShade: string
 ) => {
   switch (crestKind) {
     case 'crown':
       return (
-        <g transform="translate(50 9.5)">
+        <g transform="translate(50 9)">
           <path
-            d="M-12 5 L-14 -4 L-6 1 L0 -7 L6 1 L14 -4 L12 5 Z"
+            d="M-13 5.5 L-15.5 -4.5 L-7 0.5 L0 -8.5 L7 0.5 L15.5 -4.5 L13 5.5 Z"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.2"
+            stroke={deepShade}
+            strokeWidth="1.6"
             strokeLinejoin="round"
           />
-          <circle cx="0" cy="-7" r="2" fill={gemColor} stroke={highlight} strokeWidth="0.7" />
-          <circle cx="-14" cy="-4" r="1.4" fill={highlight} />
-          <circle cx="14" cy="-4" r="1.4" fill={highlight} />
-          <circle cx="0" cy="2" r="1.7" fill={gemColor} />
+          <path
+            d="M-12.5 5 L-14.8 -4 L-6.8 0.8 L0 -8 L6.8 0.8 L14.8 -4 L12.5 5 Z"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="1"
+            strokeLinejoin="round"
+          />
+          <polygon points="0,-10.2 2.4,-7.5 0,-4.8 -2.4,-7.5" fill={gemColor} stroke={highlight} strokeWidth="0.7" />
+          <circle cx="-15" cy="-4.5" r="1.6" fill={highlight} />
+          <circle cx="15" cy="-4.5" r="1.6" fill={highlight} />
+          <circle cx="-7" cy="1.6" r="1.3" fill={gemColor} />
+          <circle cx="7" cy="1.6" r="1.3" fill={gemColor} />
+          <circle cx="0" cy="2" r="2" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
     case 'star':
       return (
         <g transform="translate(50 9)">
           <path
-            d="M0 -7 L2.5 -1.8 L8.5 -1.2 L3.8 2.4 L5.5 7.5 L0 4.5 L-5.5 7.5 L-3.8 2.4 L-8.5 -1.2 L-2.5 -1.8 Z"
+            d="M0 -8.5 L2.8 -2.2 L9.5 -1.4 L4.4 2.8 L6.2 8.5 L0 5 L-6.2 8.5 L-4.4 2.8 L-9.5 -1.4 L-2.8 -2.2 Z"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.1"
+            stroke={deepShade}
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
-          <circle cx="0" cy="0.5" r="1.6" fill={gemColor} />
+          <path
+            d="M0 -8 L2.6 -2 L9 -1.3 L4.2 2.6 L5.8 8 L0 4.7 L-5.8 8 L-4.2 2.6 L-9 -1.3 L-2.6 -2 Z"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="0.95"
+            strokeLinejoin="round"
+          />
+          <circle cx="0" cy="0.6" r="2" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
     case 'shield':
       return (
         <g transform="translate(50 9.5)">
           <path
-            d="M-8 -5.5 L0 -7.5 L8 -5.5 L7.5 1.5 C7.2 5 0 7.5 0 7.5 C0 7.5 -7.2 5 -7.5 1.5 Z"
+            d="M-9 -6 L0 -8.5 L9 -6 L8.4 1.8 C8 5.6 0 8.5 0 8.5 C0 8.5 -8 5.6 -8.4 1.8 Z"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.2"
+            stroke={deepShade}
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
-          <circle cx="0" cy="-0.2" r="1.9" fill={gemColor} />
+          <path
+            d="M-8.5 -5.6 L0 -8 L8.5 -5.6 L8 1.7 C7.6 5.3 0 8 0 8 C0 8 -7.6 5.3 -8 1.7 Z"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="0.95"
+            strokeLinejoin="round"
+          />
+          <polygon points="0,-3.5 2.7,0 0,3.5 -2.7,0" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
     case 'diamond':
       return (
         <g transform="translate(50 9)">
           <polygon
-            points="0,-7 7.5,0 0,7 -7.5,0"
+            points="0,-8.5 8.8,0 0,8.5 -8.8,0"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.2"
+            stroke={deepShade}
+            strokeWidth="1.5"
             strokeLinejoin="round"
           />
-          <polygon points="0,-4 4,0 0,4 -4,0" fill={gemColor} opacity="0.85" />
+          <polygon
+            points="0,-8 8.2,0 0,8 -8.2,0"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="0.95"
+            strokeLinejoin="round"
+          />
+          <polygon points="0,-4.4 4.4,0 0,4.4 -4.4,0" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
     case 'laurel':
       return (
         <g transform="translate(50 9.5)">
           <path
-            d="M-10 3.5 C-11 -2 -5 -6 0 -6 C5 -6 11 -2 10 3.5 L6 4.5 L0 1.8 L-6 4.5 Z"
+            d="M-11.5 3.8 C-12.5 -2.2 -5.5 -6.8 0 -6.8 C5.5 -6.8 12.5 -2.2 11.5 3.8 L6.5 5 L0 2 L-6.5 5 Z"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.1"
+            stroke={deepShade}
+            strokeWidth="1.4"
             strokeLinejoin="round"
           />
-          <circle cx="0" cy="-1.5" r="2.1" fill={gemColor} stroke={highlight} strokeWidth="0.7" />
+          <path
+            d="M-11 3.5 C-11.8 -2 -5.2 -6.3 0 -6.3 C5.2 -6.3 11.8 -2 11 3.5 L6.2 4.6 L0 1.8 L-6.2 4.6 Z"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="0.95"
+            strokeLinejoin="round"
+          />
+          <polygon points="0,-4.5 2.6,-1.6 0,1.3 -2.6,-1.6" fill={gemColor} stroke={highlight} strokeWidth="0.65" />
         </g>
       );
     case 'moon':
       return (
         <g transform="translate(50 9)">
           <polygon
-            points="0,-6.5 6,0 0,6.5 -6,0"
+            points="0,-7.5 7.2,0 0,7.5 -7.2,0"
+            fill={`url(#${gradId})`}
+            stroke={deepShade}
+            strokeWidth="1.4"
+          />
+          <polygon
+            points="0,-7 6.6,0 0,7 -6.6,0"
             fill={`url(#${gradId})`}
             stroke={highlight}
-            strokeWidth="1.1"
+            strokeWidth="0.9"
           />
-          <circle cx="0" cy="0" r="1.8" fill={gemColor} />
+          <circle cx="0" cy="0" r="2.2" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
     case 'flame':
       return (
         <g transform="translate(50 9.5)">
           <path
-            d="M0 -7 C4 -2.5 6.5 0.5 5 4.2 C3.8 6.8 -3.8 6.8 -5 4.2 C-6.5 0.5 -4 -2.5 0 -7 Z"
+            d="M0 -8 C4.5 -2.8 7.5 0.5 5.8 4.8 C4.2 7.5 -4.2 7.5 -5.8 4.8 C-7.5 0.5 -4.5 -2.8 0 -8 Z"
             fill={`url(#${gradId})`}
-            stroke={highlight}
-            strokeWidth="1.1"
+            stroke={deepShade}
+            strokeWidth="1.4"
             strokeLinejoin="round"
           />
-          <circle cx="0" cy="1.8" r="1.7" fill={gemColor} />
+          <path
+            d="M0 -7.5 C4.2 -2.6 7 0.5 5.4 4.5 C3.9 7 -3.9 7 -5.4 4.5 C-7 0.5 -4.2 -2.6 0 -7.5 Z"
+            fill={`url(#${gradId})`}
+            stroke={highlight}
+            strokeWidth="0.9"
+            strokeLinejoin="round"
+          />
+          <circle cx="0" cy="2" r="2" fill={gemColor} stroke={highlight} strokeWidth="0.6" />
         </g>
       );
   }
@@ -186,29 +237,45 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
   if (frameTheme) {
     const gradId = `shatFrameGrad_${uid}`;
     const accentGradId = `shatFrameAccent_${uid}`;
+    const bevelGradId = `shatFrameBevel_${uid}`;
+    const isRoyalTier =
+      tierKey === 'owner' ||
+      tierKey === 'super_admin' ||
+      tierKey === 'admin' ||
+      tierKey === 'vip_diamond' ||
+      tierKey === 'vip_gold';
     return (
       <div
         onClick={onClick}
         title={title}
         className={`relative inline-flex items-center justify-center shrink-0 select-none ${framedDims.box} ${onClick ? 'cursor-pointer' : ''} ${className}`}
       >
-        {/* Subtle aura glow strictly behind privileged frames */}
+        {/* Subtle luminous aura & soft rotating conic sheen strictly behind privileged frames */}
         <span
           aria-hidden="true"
-          className="fresh-frame-aura absolute inset-[10%] rounded-full pointer-events-none"
+          className="fresh-frame-aura absolute inset-[8%] rounded-full pointer-events-none"
           style={{
-            boxShadow: `0 0 14px ${frameTheme.auraRgba}, 0 0 4px ${frameTheme.auraRgba}`,
+            boxShadow: `0 0 16px ${frameTheme.auraRgba}, 0 0 5px ${frameTheme.auraRgba}`,
+          }}
+        />
+        <span
+          aria-hidden="true"
+          className="rank-frame-halo absolute inset-[9%] rounded-full pointer-events-none opacity-65"
+          style={{
+            background: rankMeta.frameGradient,
+            WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
+            mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px))',
           }}
         />
 
         {/* Circular avatar cleanly centered inside frame inner aperture (zero face clipping) */}
         <div
-          className={`absolute ${framedDims.innerInset} rounded-full overflow-hidden bg-white dark:bg-slate-900 ring-1 ring-white/80 z-[1]`}
+          className={`absolute ${framedDims.innerInset} rounded-full overflow-hidden bg-white dark:bg-slate-900 ring-1 ring-white/85 z-[1]`}
         >
           {renderInnerImage(framedDims.text)}
         </div>
 
-        {/* Bespoke Crisp Geometric Vector Frame per Rank Tier */}
+        {/* Bespoke Jewel-Grade Geometric Vector Frame per Rank Tier */}
         <svg
           viewBox="0 0 100 100"
           aria-hidden="true"
@@ -217,8 +284,8 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
           <defs>
             <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor={frameTheme.highlight} />
-              <stop offset="35%" stopColor={frameTheme.secondary} />
-              <stop offset="72%" stopColor={frameTheme.primary} />
+              <stop offset="28%" stopColor={frameTheme.secondary} />
+              <stop offset="68%" stopColor={frameTheme.primary} />
               <stop offset="100%" stopColor={frameTheme.highlight} />
             </linearGradient>
             <linearGradient id={accentGradId} x1="100%" y1="0%" x2="0%" y2="100%">
@@ -226,18 +293,34 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
               <stop offset="50%" stopColor={frameTheme.highlight} />
               <stop offset="100%" stopColor={frameTheme.primary} />
             </linearGradient>
+            <linearGradient id={bevelGradId} x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor={frameTheme.deepShade} />
+              <stop offset="50%" stopColor={frameTheme.primary} />
+              <stop offset="100%" stopColor={frameTheme.secondary} />
+            </linearGradient>
           </defs>
 
           {/* Outer faceted ornamental arc notches */}
           <circle
             cx="50"
             cy="52"
-            r="41.5"
+            r="43"
             fill="none"
             stroke={`url(#${accentGradId})`}
-            strokeWidth="2.2"
-            strokeDasharray="10 5"
-            opacity="0.9"
+            strokeWidth="1.9"
+            strokeDasharray="9 4 2 4"
+            opacity="0.92"
+          />
+
+          {/* Sculpted shadow bevel under main rim */}
+          <circle
+            cx="50"
+            cy="52"
+            r="39.5"
+            fill="none"
+            stroke={`url(#${bevelGradId})`}
+            strokeWidth="6.4"
+            opacity="0.55"
           />
 
           {/* Primary metallic bevel bezel */}
@@ -247,35 +330,67 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
             r="38"
             fill="none"
             stroke={`url(#${gradId})`}
-            strokeWidth="5.2"
+            strokeWidth="5.4"
           />
 
-          {/* Crisp specular inner rim */}
+          {/* Crisp specular inner & outer bevel hairlines */}
           <circle
             cx="50"
             cy="52"
-            r="35.3"
+            r="40.6"
             fill="none"
             stroke={frameTheme.highlight}
-            strokeWidth="1"
-            opacity="0.88"
+            strokeWidth="0.75"
+            opacity="0.72"
+          />
+          <circle
+            cx="50"
+            cy="52"
+            r="35.1"
+            fill="none"
+            stroke={frameTheme.highlight}
+            strokeWidth="1.15"
+            opacity="0.92"
           />
 
-          {/* Cardinal jewel accents on sides & bottom */}
-          <circle cx="11.5" cy="52" r="2.4" fill={frameTheme.gemColor} stroke={frameTheme.highlight} strokeWidth="0.8" />
-          <circle cx="88.5" cy="52" r="2.4" fill={frameTheme.gemColor} stroke={frameTheme.highlight} strokeWidth="0.8" />
-          <circle cx="50" cy="90.5" r="2.4" fill={frameTheme.gemColor} stroke={frameTheme.highlight} strokeWidth="0.8" />
+          {/* Diagonal diamond spark accents (45° axes) */}
+          <polygon points="21,23 23.2,24.2 22,26.4 19.8,25.2" fill={frameTheme.highlight} opacity="0.9" />
+          <polygon points="79,23 80.2,25.2 78,26.4 76.8,24.2" fill={frameTheme.highlight} opacity="0.9" />
+          <polygon points="21,81 23.2,79.8 22,77.6 19.8,78.8" fill={frameTheme.highlight} opacity="0.9" />
+          <polygon points="79,81 80.2,78.8 78,77.6 76.8,79.8" fill={frameTheme.highlight} opacity="0.9" />
 
-          {/* Side filigree wings for leadership & gold/diamond */}
-          {(tierKey === 'owner' || tierKey === 'super_admin' || tierKey === 'admin' || tierKey === 'vip_diamond' || tierKey === 'vip_gold') && (
-            <g fill="none" stroke={`url(#${gradId})`} strokeWidth="1.6" strokeLinecap="round">
-              <path d="M9 44 C5.5 48 5.5 56 9 60" />
-              <path d="M91 44 C94.5 48 94.5 56 91 60" />
+          {/* Faceted diamond-cut gemstones on sides & bottom */}
+          <polygon
+            points="11.5,48.6 14.5,52 11.5,55.4 8.5,52"
+            fill={frameTheme.gemColor}
+            stroke={frameTheme.highlight}
+            strokeWidth="0.9"
+          />
+          <polygon
+            points="88.5,48.6 91.5,52 88.5,55.4 85.5,52"
+            fill={frameTheme.gemColor}
+            stroke={frameTheme.highlight}
+            strokeWidth="0.9"
+          />
+          <polygon
+            points="50,87.4 53.6,90.8 50,94.2 46.4,90.8"
+            fill={frameTheme.gemColor}
+            stroke={frameTheme.highlight}
+            strokeWidth="0.9"
+          />
+
+          {/* Royal side filigree wings for leadership & gold/diamond */}
+          {isRoyalTier && (
+            <g fill="none" stroke={`url(#${gradId})`} strokeWidth="1.8" strokeLinecap="round">
+              <path d="M9.5 41.5 C4.2 47 4.2 57 9.5 62.5" />
+              <path d="M12.5 44.5 C8.8 48.5 8.8 55.5 12.5 59.5" opacity="0.82" />
+              <path d="M90.5 41.5 C95.8 47 95.8 57 90.5 62.5" />
+              <path d="M87.5 44.5 C91.2 48.5 91.2 55.5 87.5 59.5" opacity="0.82" />
             </g>
           )}
 
           {/* Top Rank Crest */}
-          {renderCrestBadge(frameTheme.crestKind, gradId, frameTheme.highlight, frameTheme.gemColor)}
+          {renderCrestBadge(frameTheme.crestKind, gradId, frameTheme.highlight, frameTheme.gemColor, frameTheme.deepShade)}
         </svg>
 
         {showOnlineDot && isUserTrulyOnline(user) && (

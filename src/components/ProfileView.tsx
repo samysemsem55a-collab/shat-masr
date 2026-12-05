@@ -39,6 +39,7 @@ import {
   resolveBannerStyle,
 } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
+import { AvatarCropModal } from './AvatarCropModal';
 import {
   updateUserActivityStatus,
   subscribeToProfileVisitors,
@@ -178,6 +179,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [avatarModalMode, setAvatarModalMode] = useState<'choose' | 'anime'>('choose');
+  const [avatarCropSrc, setAvatarCropSrc] = useState<string | null>(null);
 
   // Real-time Profile Visitors list & live visits count state
   const [profileVisitors, setProfileVisitors] = useState<ProfileVisitorItem[]>([]);
@@ -336,29 +338,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       toast.error('يرجى اختيار ملف صورة صالح');
       return;
     }
-    try {
-      const compressed = await compressImageFile(file, {
-        maxWidth: 420,
-        maxHeight: 420,
-        maxBytes: 140 * 1024,
-      });
-      setAvatarUrl(compressed);
-      onUpdateUser({ avatar: compressed, hasCustomAvatar: true });
-      setShowAvatarModal(false);
-      toast.success('تم تحديث صورتك الشخصية من الهاتف بنجاح 📸');
-    } catch {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          const newUrl = event.target.result as string;
-          setAvatarUrl(newUrl);
-          onUpdateUser({ avatar: newUrl, hasCustomAvatar: true });
-          setShowAvatarModal(false);
-          toast.success('تم تحديث صورتك الشخصية بنجاح 📸');
-        }
-      };
-      reader.readAsDataURL(file);
-    }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (typeof event.target?.result === 'string') {
+        setShowAvatarModal(false);
+        setAvatarCropSrc(event.target.result);
+      }
+    };
+    reader.onerror = () => {
+      toast.error('تعذر قراءة الصورة المختارة');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSelectAvatarPreset = (url: string) => {
@@ -546,7 +536,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="w-full h-full object-cover"
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-white dark:from-slate-900 via-white/25 dark:via-slate-900/40 to-black/15" />
+          <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-white/90 dark:from-slate-900/90 to-transparent pointer-events-none" />
 
           <button
             type="button"
@@ -570,11 +560,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
 
-        {/* Profile Info Row: Avatar stacked cleanly above full-width display name & details */}
-        <div className="px-4 sm:px-5 pb-3 pt-0 relative -mt-12 flex flex-col gap-3">
-          <div className="flex flex-col items-start gap-2.5 w-full min-w-0">
+        {/* Profile Info Row: Cleanly Centered Avatar, Name, Rank & Bio */}
+        <div className="px-4 sm:px-6 pb-5 pt-0 relative -mt-14 flex flex-col items-center text-center gap-3.5">
+          <div className="flex flex-col items-center justify-center gap-2.5 w-full max-w-md mx-auto min-w-0">
             <div
-              className="relative group cursor-pointer shrink-0 w-fit"
+              className="relative group cursor-pointer shrink-0 mx-auto w-fit p-1 rounded-full bg-white dark:bg-slate-900 ring-2 ring-amber-300/65 shadow-lg"
               onClick={() => {
                 setShowAvatarModal(true);
                 setAvatarModalMode('choose');
@@ -595,10 +585,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
 
-            <div className="w-full space-y-1.5 min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap w-full min-w-0">
+            <div className="w-full flex flex-col items-center text-center space-y-2 min-w-0">
+              <div className="flex items-center justify-center gap-1.5 flex-wrap w-full min-w-0">
                 <h2
-                  className={`text-lg sm:text-xl font-black leading-snug break-words ${
+                  className={`text-lg sm:text-xl font-black leading-snug break-words text-center ${
                     rankMeta.isPrivileged
                       ? `${rankMeta.nameColorClass} py-[1px]`
                       : 'text-slate-900 dark:text-slate-100'
@@ -613,30 +603,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span className="text-base shrink-0">{countryFlag}</span>
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs flex-wrap w-full">
+              {/* Rank Badge + Username Row Centered */}
+              <div className="flex items-center justify-center gap-2 text-xs flex-wrap w-full">
                 {rankMeta.isPrivileged ? (
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-black border flex items-center gap-1 ${rankMeta.badgeClass}`}
+                    className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-black border inline-flex items-center justify-center gap-1 ${rankMeta.badgeClass}`}
                   >
                     <span>{rankMeta.label}</span>
                   </span>
                 ) : (
-                  <span className="text-slate-600 dark:text-slate-300 font-bold text-[11px]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[11px]">
                     {rankMeta.label}
                   </span>
                 )}
                 <span className="text-slate-400">•</span>
-                <span className="text-slate-500 dark:text-slate-400 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400 text-[11px] font-semibold" dir="ltr">
                   @{currentUser.username}
                 </span>
+              </div>
+
+              {/* Status + Zodiac + VIP Duration Row Centered */}
+              <div className="flex items-center justify-center gap-1.5 flex-wrap w-full">
                 <span
-                  className={`text-[10px] font-bold border px-2 py-0.5 rounded-full flex items-center gap-1 ${currentStatusMeta.badgeClass}`}
+                  className={`text-[10px] font-bold border px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 ${currentStatusMeta.badgeClass}`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${currentStatusMeta.dotClass}`} />
                   <span>{currentStatusMeta.label}</span>
                 </span>
                 {zodiacSign && (
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                  <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
                     {zodiacSign}
                   </span>
                 )}
@@ -644,7 +639,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   const vipInfo = getVipDurationInfo(currentUser);
                   if (!vipInfo.isVipTier || vipInfo.isExpired) return null;
                   return (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                       ⏳ VIP: {vipInfo.remainingLabel}
                       {vipInfo.expiresAt ? ` (حتى ${formatArabicDate(vipInfo.expiresAt)})` : ''}
                     </span>
@@ -655,12 +650,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           {/* Action Pills Directly Above Bio: المحفظة + ترقية VIP + المظهر والتخصيص */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2 w-full">
             {!isStrictOwner && (
               <button
                 type="button"
                 onClick={onOpenWallet}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm transition-colors cursor-pointer"
               >
                 المحفظة 🪙
               </button>
@@ -669,7 +664,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenVip}
-                className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"
               >
                 ترقية VIP 👑
               </button>
@@ -678,7 +673,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
               >
                 <Palette className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                 <span>المظهر والتخصيص</span>
@@ -687,10 +682,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Bio Display directly beneath pills */}
+        {/* Bio Display centered cleanly beneath pills */}
         {bio.trim() && (
-          <div className="px-4 sm:px-5 pb-4 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          <div className="px-4 sm:px-6 pb-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-center">
+            <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
               {bio}
             </p>
           </div>
@@ -1535,6 +1530,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Interactive Circular Avatar Crop Modal */}
+      <AvatarCropModal
+        isOpen={Boolean(avatarCropSrc)}
+        imageSrc={avatarCropSrc || ''}
+        onCancel={() => setAvatarCropSrc(null)}
+        onConfirm={({ dataUrl }) => {
+          setAvatarUrl(dataUrl);
+          onUpdateUser({ avatar: dataUrl, hasCustomAvatar: true });
+          setAvatarCropSrc(null);
+          toast.success('تم قص وحفظ صورتك الشخصية بنجاح 📸');
+        }}
+      />
     </div>
   );
 };

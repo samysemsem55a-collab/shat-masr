@@ -34,18 +34,18 @@ export const JoinRequestsManagerModal: React.FC<JoinRequestsManagerModalProps> =
       <div className="w-full max-w-md bg-white border border-amber-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[80vh]">
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-r from-amber-50 via-white to-indigo-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-indigo-600 via-blue-600 to-amber-600 border-b border-indigo-400/40 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600">
+            <div className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 backdrop-blur-xs">
               <Users className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-slate-900">طلبات الانضمام للمجلس الخاص</h3>
-              <p className="text-[11px] text-slate-500">{roomTitle}</p>
+              <h3 className="text-sm font-black text-white drop-shadow-xs">طلبات الانضمام للمجلس الخاص</h3>
+              <p className="text-[11px] text-sky-100">{roomTitle}</p>
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition">
+          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
             <X className="w-4 h-4" />
           </button>
         </div>

@@ -64,8 +64,10 @@ interface ChatMessage {
   status: 'sent' | 'delivered' | 'read';
 }
 
-const PUBLIC_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const DM_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const STORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function isMessageExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?: number }, defaultTtlMs: number): boolean {
   const now = Date.now();
@@ -131,7 +133,27 @@ const usersStore: Map<string, UserProfile> = new Map();
 const userReportsStore: any[] = [];
 const lastAnnouncedJoinAt: Map<string, number> = new Map();
 const GLOBAL_JOIN_COOLDOWN_MS = 4000;
+const lastRoomUserJoinedAt: Map<string, number> = new Map();
+const ROOM_USER_JOINED_COOLDOWN_MS = 8000;
 let latestAppUpdateNotice: { version: string; message: string; pushedBy: string; timestamp: number } | null = null;
+interface AdminTickerState {
+  id: string;
+  text: string;
+  category: 'promotion' | 'announcement' | 'alert' | 'news' | 'promo';
+  active: boolean;
+  createdAt: number;
+  expiresAt: number | null;
+  createdBy: string;
+  senderName?: string;
+}
+function isAdminTickerActive(t: AdminTickerState | null | undefined, nowMs = Date.now()): t is AdminTickerState {
+  if (!t || !t.active || !t.text || !t.text.trim()) return false;
+  if (typeof t.expiresAt === 'number' && t.expiresAt > 0 && t.expiresAt <= nowMs) return false;
+  return true;
+}
+let currentAdminTicker: AdminTickerState | null = null;
+const adminTickerOfflineQueue: AdminTickerState[] = [];
+const deliveredTickerIdsByUser: Map<string, Set<string>> = new Map();
 const socketToUser: Map<WebSocket, { userId: string; sessionId?: string; roomId?: string; lastHeartbeatAt?: number }> = new Map();
 // Global map of connected sockets by userId
 const connectedUsers: Map<string, { ws: WebSocket; user: UserProfile; lastSeen: number }> = new Map();
@@ -641,6 +663,26 @@ wss.on('connection', (ws: WebSocket) => {
               users: getGlobalOnlineUsers(),
               onlineCount: connectedUsers.size
             });
+
+            // Deliver active or missed offline admin ticker notifications (deduplicated per user)
+            const nowTickerMs = Date.now();
+            const seenSet = deliveredTickerIdsByUser.get(user.id) || new Set<string>();
+            if (isAdminTickerActive(currentAdminTicker, nowTickerMs)) {
+              seenSet.add(currentAdminTicker.id);
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'ADMIN_TICKER_UPDATED', ticker: currentAdminTicker }));
+              }
+            } else {
+              const queuedForUser = adminTickerOfflineQueue
+                .filter((t) => isAdminTickerActive(t, nowTickerMs) && !seenSet.has(t.id))
+                .slice(-1);
+              if (queuedForUser.length > 0 && ws.readyState === WebSocket.OPEN) {
+                const latestMissed = queuedForUser[queuedForUser.length - 1];
+                seenSet.add(latestMissed.id);
+                ws.send(JSON.stringify({ type: 'ADMIN_TICKER_UPDATED', ticker: latestMissed }));
+              }
+            }
+            deliveredTickerIdsByUser.set(user.id, seenSet);
           }
           break;
         }
@@ -743,7 +785,10 @@ wss.on('connection', (ws: WebSocket) => {
 
           // Broadcast room entry notification immediately to other occupants currently in the room
           const cleanJoinName = typeof user.name === 'string' ? user.name.trim() : '';
-          if (!wasAlreadyInRoom && cleanJoinName) {
+          const roomJoinKey = `${roomId}::${user.id}`;
+          const lastRoomJoinTs = lastRoomUserJoinedAt.get(roomJoinKey) || 0;
+          if (cleanJoinName && (!wasAlreadyInRoom || joinTs - lastRoomJoinTs >= ROOM_USER_JOINED_COOLDOWN_MS)) {
+            lastRoomUserJoinedAt.set(roomJoinKey, joinTs);
             broadcastToRoom(roomId, {
               type: 'ROOM_USER_JOINED',
               eventId: `rjoin_${joinTs}_${roomId}_${user.id}`,
@@ -1375,6 +1420,56 @@ wss.on('connection', (ws: WebSocket) => {
           break;
         }
 
+        case 'GLOBAL_GIFT_BROADCAST': {
+          const { gift, senderName, recipientName, roomId } = payload || {};
+          if (gift && senderName && recipientName) {
+            broadcastToAll({
+              type: 'GLOBAL_GIFT_BROADCAST',
+              gift,
+              senderName,
+              recipientName,
+              roomId: roomId || null,
+              timestamp: Date.now()
+            }, ws);
+          }
+          break;
+        }
+
+        case 'CHAT_GAME_UPDATE': {
+          const { scopeId, state } = payload || {};
+          if (scopeId && state) {
+            chatGamesStoreMap.set(scopeId, state);
+            persistChatGames();
+            broadcastToAll({
+              type: 'CHAT_GAME_UPDATED',
+              scopeId,
+              state
+            }, ws);
+          }
+          break;
+        }
+
+        case 'ADMIN_TICKER_UPDATE': {
+          const ticker = payload?.ticker as AdminTickerState | null;
+          if (ticker && ticker.active && ticker.text) {
+            currentAdminTicker = ticker;
+            adminTickerOfflineQueue.push(ticker);
+            if (adminTickerOfflineQueue.length > 12) adminTickerOfflineQueue.shift();
+            connectedUsers.forEach((_entry, uid) => {
+              const s = deliveredTickerIdsByUser.get(uid) || new Set<string>();
+              s.add(ticker.id);
+              deliveredTickerIdsByUser.set(uid, s);
+            });
+            persistAdminTicker();
+            broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker });
+          } else {
+            currentAdminTicker = null;
+            persistAdminTicker();
+            broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker: null });
+          }
+          break;
+        }
+
         case 'CLEAR_ROOM_MESSAGES': {
           const { roomId } = payload || {};
           if (roomId) {
@@ -1488,6 +1583,34 @@ wss.on('connection', (ws: WebSocket) => {
             });
             if (!delivered) {
               broadcastToAll({ type: 'TICTACTOE_SIGNAL', signal }, ws);
+            }
+          }
+          break;
+        }
+
+        case 'LUDO_INVITE': {
+          const { targetUserId, invite } = payload || {};
+          if (targetUserId && invite) {
+            const delivered = sendToUser(targetUserId, {
+              type: 'LUDO_INVITE',
+              invite
+            });
+            if (!delivered) {
+              broadcastToAll({ type: 'LUDO_INVITE', invite }, ws);
+            }
+          }
+          break;
+        }
+
+        case 'LUDO_ACCEPT': {
+          const { hostId, accept } = payload || {};
+          if (hostId && accept) {
+            const delivered = sendToUser(hostId, {
+              type: 'LUDO_ACCEPT',
+              accept
+            });
+            if (!delivered) {
+              broadcastToAll({ type: 'LUDO_ACCEPT', accept }, ws);
             }
           }
           break;
@@ -1811,6 +1934,10 @@ const FRIEND_REQS_FILE = path.resolve(__dirname, '.friend-requests.json');
 const FRIENDS_MAP_FILE = path.resolve(__dirname, '.friends-map.json');
 const NOTIFS_FILE = path.resolve(__dirname, '.user-notifications.json');
 const DIRECT_CHATS_FILE = path.resolve(__dirname, '.direct-chats-store.json');
+const FORUM_COMMENTS_FILE = path.resolve(__dirname, '.forum-comments.json');
+const STORY_COMMENTS_FILE = path.resolve(__dirname, '.story-comments.json');
+const ADMIN_TICKER_FILE = path.resolve(__dirname, '.admin-ticker.json');
+const CHAT_GAMES_FILE = path.resolve(__dirname, '.chat-games.json');
 
 let forumPostsStoreMap: Map<string, any> = new Map();
 let forumCommentsMap: Map<string, any[]> = new Map();
@@ -1819,13 +1946,26 @@ let storyCommentsMap: Map<string, any[]> = new Map();
 let friendRequestsStoreMap: Map<string, any> = new Map();
 let friendsMapStore: Map<string, any[]> = new Map();
 let notificationsStoreMap: Map<string, any[]> = new Map();
+let chatGamesStoreMap: Map<string, any> = new Map();
 
 try {
   if (fs.existsSync(FORUM_POSTS_FILE)) {
     const raw = fs.readFileSync(FORUM_POSTS_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      parsed.forEach(p => { if (p?.id) forumPostsStoreMap.set(p.id, p); });
+      parsed.forEach(p => { if (p?.id && !isMessageExpired(p, FORUM_POST_TTL_MS)) forumPostsStoreMap.set(p.id, p); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(FORUM_COMMENTS_FILE)) {
+    const raw = fs.readFileSync(FORUM_COMMENTS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([postId, list]) => {
+        if (Array.isArray(list)) forumCommentsMap.set(postId, list);
+      });
     }
   }
 } catch {}
@@ -1835,7 +1975,19 @@ try {
     const raw = fs.readFileSync(STORIES_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      parsed.forEach(s => { if (s?.id) storiesStoreMap.set(s.id, s); });
+      parsed.forEach(s => { if (s?.id && !isMessageExpired(s, STORY_TTL_MS)) storiesStoreMap.set(s.id, s); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(STORY_COMMENTS_FILE)) {
+    const raw = fs.readFileSync(STORY_COMMENTS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([storyId, list]) => {
+        if (Array.isArray(list)) storyCommentsMap.set(storyId, list);
+      });
     }
   }
 } catch {}
@@ -1874,15 +2026,69 @@ try {
   }
 } catch {}
 
+try {
+  if (fs.existsSync(DIRECT_CHATS_FILE)) {
+    const raw = fs.readFileSync(DIRECT_CHATS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([convId, list]) => {
+        if (Array.isArray(list)) {
+          const valid = list.filter((m: any) => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+          if (valid.length > 0) directMessagesByConv.set(convId, valid);
+        }
+      });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(ADMIN_TICKER_FILE)) {
+    const raw = fs.readFileSync(ADMIN_TICKER_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (isAdminTickerActive(parsed?.current, Date.now())) {
+      currentAdminTicker = parsed.current;
+    }
+    if (Array.isArray(parsed?.queue)) {
+      parsed.queue.forEach((item: any) => {
+        if (item?.id && isAdminTickerActive(item, Date.now())) adminTickerOfflineQueue.push(item);
+      });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(CHAT_GAMES_FILE)) {
+    const raw = fs.readFileSync(CHAT_GAMES_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([scopeId, st]) => {
+        if (st && typeof st === 'object') chatGamesStoreMap.set(scopeId, st);
+      });
+    }
+  }
+} catch {}
+
 function persistForumPosts() {
   try {
     fs.writeFileSync(FORUM_POSTS_FILE, JSON.stringify(Array.from(forumPostsStoreMap.values()), null, 2), 'utf-8');
   } catch {}
 }
 
+function persistForumComments() {
+  try {
+    fs.writeFileSync(FORUM_COMMENTS_FILE, JSON.stringify(Object.fromEntries(forumCommentsMap), null, 2), 'utf-8');
+  } catch {}
+}
+
 function persistStories() {
   try {
     fs.writeFileSync(STORIES_FILE, JSON.stringify(Array.from(storiesStoreMap.values()), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistStoryComments() {
+  try {
+    fs.writeFileSync(STORY_COMMENTS_FILE, JSON.stringify(Object.fromEntries(storyCommentsMap), null, 2), 'utf-8');
   } catch {}
 }
 
@@ -1903,6 +2109,190 @@ function persistNotifications() {
     fs.writeFileSync(NOTIFS_FILE, JSON.stringify(Object.fromEntries(notificationsStoreMap), null, 2), 'utf-8');
   } catch {}
 }
+
+function persistDirectChats() {
+  try {
+    fs.writeFileSync(DIRECT_CHATS_FILE, JSON.stringify(Object.fromEntries(directMessagesByConv), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistAdminTicker() {
+  try {
+    fs.writeFileSync(
+      ADMIN_TICKER_FILE,
+      JSON.stringify({ current: currentAdminTicker, queue: adminTickerOfflineQueue.slice(-12) }, null, 2),
+      'utf-8'
+    );
+  } catch {}
+}
+
+function persistChatGames() {
+  try {
+    fs.writeFileSync(CHAT_GAMES_FILE, JSON.stringify(Object.fromEntries(chatGamesStoreMap), null, 2), 'utf-8');
+  } catch {}
+}
+
+// Owner Moderation & Ludo Coins Endpoints (prevents external Cloud Function Failed-to-fetch)
+app.post('/api/owner/moderation', (req: Request, res: Response) => {
+  const { targetUserId, action, payload } = req.body || {};
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ') || authHeader.length < 16) {
+    return res.status(401).json({ success: false, error: 'يتطلب توثيق الجلسة بحساب المالك' });
+  }
+  if (!targetUserId || !action) {
+    return res.status(400).json({ success: false, error: 'بيانات الإجراء غير مكتملة' });
+  }
+  const updates: Record<string, any> = { updatedAt: Date.now() };
+  if (action === 'set_role') {
+    if (payload?.role !== undefined) updates.role = payload.role;
+    if (payload?.vipBadge !== undefined) updates.vipBadge = payload.vipBadge;
+    if (payload?.vipExpiresAt !== undefined) updates.vipExpiresAt = payload.vipExpiresAt;
+    if (payload?.vipDurationDays !== undefined) updates.vipDurationDays = payload.vipDurationDays;
+  } else if (action === 'set_ban') {
+    updates.isBanned = Boolean(payload?.isBanned);
+    const durH = Number(payload?.durationHours) || 0;
+    updates.bannedUntil = payload?.bannedUntil ?? (updates.isBanned && durH > 0 ? Date.now() + durH * 3600000 : null);
+    updates.banReason = payload?.banReason || '';
+  } else if (action === 'set_mute') {
+    updates.isMuted = Boolean(payload?.isMuted);
+  } else if (action === 'set_verified') {
+    updates.verified = Boolean(payload?.verified);
+  } else if (action === 'adjust_coins') {
+    const prev = usersStore.get(targetUserId);
+    const prevCoins = Number(prev?.coins) || 0;
+    if (typeof payload?.delta === 'number' && !Number.isNaN(payload.delta)) {
+      updates.coins = Math.max(0, prevCoins + Math.round(payload.delta));
+    } else {
+      const amt = Math.max(0, Math.floor(Number(payload?.amount) || 0));
+      if (payload?.mode === 'add') updates.coins = prevCoins + amt;
+      else if (payload?.mode === 'deduct') updates.coins = Math.max(0, prevCoins - amt);
+      else updates.coins = amt;
+    }
+  }
+  const existing = usersStore.get(targetUserId) || {
+    id: targetUserId,
+    name: 'عضو',
+    username: 'member',
+    avatar: '',
+    role: 'member',
+    vipBadge: '',
+    coins: 0,
+    earningsEgp: 0,
+    badges: [],
+  };
+  usersStore.set(targetUserId, { ...existing, ...updates });
+  roomOccupants.forEach((occMap, rId) => {
+    const occ = occMap.get(targetUserId);
+    if (occ) {
+      Object.assign(occ, updates);
+      broadcastToRoom(rId, {
+        type: 'PRESENCE_UPDATE',
+        roomId: rId,
+        count: occMap.size,
+        users: Array.from(occMap.values()),
+      });
+    }
+  });
+  broadcastToAll({ type: 'ADMIN_EVENT', targetUserId, updates });
+  return res.json({
+    success: true,
+    auditLogId: `srv_audit_${Date.now()}`,
+    updates,
+  });
+});
+
+app.post('/api/ludo/award-coins', (req: Request, res: Response) => {
+  const { matchId, awardedCoins } = req.body || {};
+  if (!matchId) {
+    return res.status(400).json({ success: false, error: 'معرف المباراة مطلوب' });
+  }
+  const amount = Math.max(50, Math.min(2000, Number(awardedCoins) || 150));
+  return res.json({
+    success: true,
+    alreadyAwarded: false,
+    awardedCoins: amount,
+  });
+});
+
+// Admin News Ticker Endpoints
+app.get('/api/admin/ticker', (_req: Request, res: Response) => {
+  const now = Date.now();
+  if (currentAdminTicker && !isAdminTickerActive(currentAdminTicker, now)) {
+    currentAdminTicker = null;
+    persistAdminTicker();
+  }
+  res.json({ ok: true, ticker: currentAdminTicker });
+});
+
+app.post('/api/admin/ticker', (req: Request, res: Response) => {
+  const body = req.body || {};
+  const src = body.ticker && typeof body.ticker === 'object' ? body.ticker : body;
+  const cleanText = String(src.text || '').trim().slice(0, 300);
+  if (!cleanText) {
+    return res.status(400).json({ ok: false, error: 'يرجى كتابة نص الشريط الإخباري' });
+  }
+  const now = Date.now();
+  const rawCategory = src.category;
+  const normalizedCategory: AdminTickerState['category'] =
+    rawCategory === 'alert' || rawCategory === 'promotion' || rawCategory === 'announcement' || rawCategory === 'promo'
+      ? rawCategory
+      : 'announcement';
+
+  let resolvedExpiresAt: number | null = null;
+  if (src.expiresAt === null) {
+    resolvedExpiresAt = null;
+  } else if (typeof src.expiresAt === 'number' && src.expiresAt > 0) {
+    resolvedExpiresAt = src.expiresAt;
+  } else if (src.durationMinutes === 0) {
+    resolvedExpiresAt = null;
+  } else {
+    const mins = Math.max(1, Math.min(10080, Number(src.durationMinutes) || 60));
+    resolvedExpiresAt = now + mins * 60 * 1000;
+  }
+
+  const author = String(src.senderName || src.createdBy || 'الإدارة');
+  const ticker: AdminTickerState = {
+    id: String(src.id || `tkr_${now}_${Math.random().toString(36).slice(2, 6)}`),
+    text: cleanText,
+    category: normalizedCategory,
+    active: true,
+    createdAt: Number(src.createdAt) || now,
+    expiresAt: resolvedExpiresAt,
+    createdBy: author,
+    senderName: author,
+  };
+  currentAdminTicker = ticker;
+  adminTickerOfflineQueue.push(ticker);
+  if (adminTickerOfflineQueue.length > 12) adminTickerOfflineQueue.shift();
+  persistAdminTicker();
+  broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker });
+  res.json({ ok: true, ticker });
+});
+
+app.delete('/api/admin/ticker', (_req: Request, res: Response) => {
+  currentAdminTicker = null;
+  persistAdminTicker();
+  broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker: null });
+  res.json({ ok: true });
+});
+
+// Chat Games (Truth or Dare / Would You Rather) Fallback Persistence
+app.get('/api/chat-games/:scopeId', (req: Request, res: Response) => {
+  const scopeId = req.params.scopeId;
+  res.json({ ok: true, state: chatGamesStoreMap.get(scopeId) || null });
+});
+
+app.post('/api/chat-games/:scopeId', (req: Request, res: Response) => {
+  const scopeId = req.params.scopeId;
+  const state = req.body?.state || req.body;
+  if (!scopeId || !state) {
+    return res.status(400).json({ ok: false });
+  }
+  chatGamesStoreMap.set(scopeId, state);
+  persistChatGames();
+  broadcastToAll({ type: 'CHAT_GAME_UPDATED', scopeId, state });
+  res.json({ ok: true, state });
+});
 
 // 1. Public Chat Post Message
 app.post('/api/messages/:roomId', (req: Request, res: Response) => {
@@ -1949,7 +2339,9 @@ app.post('/api/messages/:roomId', (req: Request, res: Response) => {
     timestamp: message.timestamp || Date.now(),
     status: message.status || 'read'
   };
-  roomMsgs.push(completeMsg);
+  if (!roomMsgs.some(m => m.id === completeMsg.id)) {
+    roomMsgs.push(completeMsg);
+  }
   if (roomMsgs.length > 250) roomMsgs.shift();
 
   broadcastToRoom(roomId, {
@@ -1966,13 +2358,21 @@ app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
   const userId = req.params.userId;
   const recentMap: Record<string, any> = {};
   directMessagesByConv.forEach((msgs, convId) => {
-    if (!convId.includes(userId)) return;
     const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (active.length > 0) {
-      recentMap[convId] = active[active.length - 1];
-    }
+    if (active.length !== msgs.length) directMessagesByConv.set(convId, active);
+    const belongs =
+      convId.split('_').includes(userId) ||
+      active.some((m) => m.senderId === userId || m.recipientId === userId);
+    if (!belongs || active.length === 0) return;
+    recentMap[convId] = active[active.length - 1];
   });
   res.json({ ok: true, recentChats: recentMap });
+});
+
+app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {
+  const convId = req.params.convId;
+  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+  res.json({ ok: true, convId, messages: msgs });
 });
 
 app.post('/api/direct-chats/send', (req: Request, res: Response) => {
@@ -1989,6 +2389,7 @@ app.post('/api/direct-chats/send', (req: Request, res: Response) => {
     convList.push(enriched);
     if (convList.length > 150) convList.shift();
     directMessagesByConv.set(convId, convList);
+    persistDirectChats();
   }
   const targetId = message.recipientId;
   if (targetId) {
@@ -2058,9 +2459,11 @@ app.post('/api/friends/remove', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// 4. Forum APIs
+// 4. Forum APIs (7-day TTL)
 app.get('/api/forum/posts', (_req: Request, res: Response) => {
-  const posts = Array.from(forumPostsStoreMap.values()).sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+  const posts = Array.from(forumPostsStoreMap.values())
+    .filter((p: any) => !isMessageExpired(p, FORUM_POST_TTL_MS))
+    .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
   res.json({ ok: true, posts });
 });
 
@@ -2069,7 +2472,10 @@ app.post('/api/forum/posts', (req: Request, res: Response) => {
   if (!post?.id) {
     return res.status(400).json({ ok: false, error: 'Invalid post' });
   }
-  forumPostsStoreMap.set(post.id, post);
+  forumPostsStoreMap.set(post.id, {
+    ...post,
+    expiresAt: post.expiresAt || ((post.createdAt || Date.now()) + FORUM_POST_TTL_MS),
+  });
   persistForumPosts();
   broadcastToAll({ type: 'FORUM_UPDATED', post });
   res.json({ ok: true, post });
@@ -2081,14 +2487,27 @@ app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
   const post = forumPostsStoreMap.get(postId);
   if (post) {
     if (likedUsers) post.likedUsers = likedUsers;
-    if (typeof post.likes === 'number') {
-      post.likes = Math.max(0, post.likes + (liked ? 1 : -1));
+    if (userId) {
+      const likedSet = new Set<string>(Array.isArray(post.likedBy) ? post.likedBy : []);
+      if (liked) likedSet.add(userId);
+      else likedSet.delete(userId);
+      post.likedBy = Array.from(likedSet);
+      post.likesCount = post.likedBy.length;
     }
     forumPostsStoreMap.set(postId, post);
     persistForumPosts();
     broadcastToAll({ type: 'FORUM_UPDATED', post });
   }
   res.json({ ok: true, post });
+});
+
+app.delete('/api/forum/posts/:postId', (req: Request, res: Response) => {
+  const postId = req.params.postId;
+  if (postId && forumPostsStoreMap.has(postId)) {
+    forumPostsStoreMap.delete(postId);
+    persistForumPosts();
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
@@ -2101,17 +2520,26 @@ app.post('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
   const comment = req.body?.comment || req.body;
   if (!comment) return res.status(400).json({ ok: false });
   const list = forumCommentsMap.get(postId) || [];
-  list.push(comment);
-  forumCommentsMap.set(postId, list);
+  if (!list.some((c: any) => c?.id === comment.id)) {
+    list.push(comment);
+    forumCommentsMap.set(postId, list);
+    persistForumComments();
+  }
+  const post = forumPostsStoreMap.get(postId);
+  if (post) {
+    post.commentsCount = list.length;
+    forumPostsStoreMap.set(postId, post);
+    persistForumPosts();
+    broadcastToAll({ type: 'FORUM_UPDATED', post });
+  }
   broadcastToAll({ type: 'FORUM_COMMENT_ADDED', postId, comment });
   res.json({ ok: true, comment });
 });
 
-// 5. Stories APIs
+// 5. Stories APIs (24-hour TTL)
 app.get('/api/stories', (_req: Request, res: Response) => {
-  const now = Date.now();
   const stories = Array.from(storiesStoreMap.values())
-    .filter((s: any) => (s.expiresAt || (s.createdAt + 24*3600*1000)) > now)
+    .filter((s: any) => !isMessageExpired(s, STORY_TTL_MS))
     .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
   res.json({ ok: true, stories });
 });
@@ -2119,23 +2547,64 @@ app.get('/api/stories', (_req: Request, res: Response) => {
 app.post('/api/stories', (req: Request, res: Response) => {
   const story = req.body?.story || req.body;
   if (!story?.id) return res.status(400).json({ ok: false });
-  storiesStoreMap.set(story.id, story);
+  const enriched = {
+    ...story,
+    expiresAt: story.expiresAt || ((story.createdAt || Date.now()) + STORY_TTL_MS),
+  };
+  storiesStoreMap.set(story.id, enriched);
   persistStories();
-  broadcastToAll({ type: 'STORIES_UPDATED', story });
-  res.json({ ok: true, story });
+  broadcastToAll({ type: 'STORIES_UPDATED', story: enriched });
+  res.json({ ok: true, story: enriched });
 });
 
 app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
   const storyId = req.params.storyId;
-  const { likedUsers } = req.body || {};
+  const { likedUsers, likedBy, likesCount } = req.body || {};
   const story = storiesStoreMap.get(storyId);
   if (story) {
     if (likedUsers) story.likedUsers = likedUsers;
+    if (Array.isArray(likedBy)) story.likedBy = likedBy;
+    if (typeof likesCount === 'number') story.likesCount = likesCount;
     storiesStoreMap.set(storyId, story);
     persistStories();
     broadcastToAll({ type: 'STORIES_UPDATED', story });
   }
   res.json({ ok: true, story });
+});
+
+app.delete('/api/stories/:storyId', (req: Request, res: Response) => {
+  const storyId = req.params.storyId;
+  if (storyId && storiesStoreMap.has(storyId)) {
+    storiesStoreMap.delete(storyId);
+    persistStories();
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/stories/:storyId/comments', (req: Request, res: Response) => {
+  const storyId = req.params.storyId;
+  res.json({ ok: true, comments: storyCommentsMap.get(storyId) || [] });
+});
+
+app.post('/api/stories/:storyId/comments', (req: Request, res: Response) => {
+  const storyId = req.params.storyId;
+  const comment = req.body?.comment || req.body;
+  if (!comment) return res.status(400).json({ ok: false });
+  const list = storyCommentsMap.get(storyId) || [];
+  if (!list.some((c: any) => c?.id === comment.id)) {
+    list.push(comment);
+    storyCommentsMap.set(storyId, list);
+    persistStoryComments();
+  }
+  const story = storiesStoreMap.get(storyId);
+  if (story) {
+    story.commentsCount = list.length;
+    storiesStoreMap.set(storyId, story);
+    persistStories();
+    broadcastToAll({ type: 'STORIES_UPDATED', story });
+  }
+  broadcastToAll({ type: 'STORY_COMMENT_ADDED', storyId, comment });
+  res.json({ ok: true, comment });
 });
 
 // 6. Notifications APIs

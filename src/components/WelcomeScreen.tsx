@@ -3,8 +3,6 @@ import { X, CheckCircle2, User as UserIcon } from 'lucide-react';
 import { User } from '../types/chat';
 import { signInWithGoogle, syncUserProfileToFirebase } from '../services/firebase';
 import { getDefaultAvatarForGender, isLegacyDicebearAvatar } from '../data/seedData';
-import { HumanVerificationWidget } from './HumanVerificationWidget';
-import { toast } from '../utils/appToast';
 import officialBrandIcon from '../assets/images/shat_masr_official_icon.png';
 
 interface WelcomeScreenProps {
@@ -19,7 +17,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [entering, setEntering] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isHumanVerified, setIsHumanVerified] = useState(false);
 
   // Guest Form Modal State (Name + Gender + Age required before entering)
   const [isGuestModalOpen, setIsGuestModalOpen] = useState(false);
@@ -45,17 +42,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const isGuestAgeValid = !isNaN(parsedGuestAge) && parsedGuestAge >= 13 && parsedGuestAge <= 99;
   const isGuestFormValid = isGuestNameValid && isGuestGenderValid && isGuestAgeValid;
 
-  const ensureHumanVerified = (): boolean => {
-    if (isHumanVerified) return true;
-    const notice = 'يرجى إتمام التحقق البشري البسيط أولاً قبل الدخول إلى الغرف 🛡️';
-    setErrorMsg(notice);
-    toast.info(notice);
-    return false;
-  };
-
   const handleOpenGuestModal = () => {
     if (entering || googleLoading) return;
-    if (!ensureHumanVerified()) return;
     setGuestFormError(null);
     setErrorMsg(null);
     setIsGuestModalOpen(true);
@@ -63,11 +51,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleGuestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isHumanVerified) {
-      setGuestFormError('يرجى إتمام التحقق البشري البسيط أولاً للمتابعة.');
-      toast.info('يرجى إتمام التحقق البشري البسيط أولاً 🛡️');
-      return;
-    }
     if (!isGuestFormValid) {
       setGuestFormError('يرجى كتابة الاسم واختيار النوع وتحديد السن (من 13 إلى 99) أولاً.');
       return;
@@ -126,7 +109,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleGoogleLogin = async () => {
     if (entering || googleLoading) return;
-    if (!ensureHumanVerified()) return;
     setGoogleLoading(true);
     setErrorMsg(null);
     try {
@@ -223,16 +205,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           ))}
         </div>
 
-        {/* Bottom Section: Human Verification + Guest Login + Google Sign-In */}
+        {/* Bottom Section: Guest Login + Google Sign-In */}
         <div className="w-full space-y-2.5 mb-1">
-          <HumanVerificationWidget
-            verified={isHumanVerified}
-            onVerifyChange={(ok) => {
-              setIsHumanVerified(ok);
-              if (ok) setErrorMsg(null);
-            }}
-            variant="dark"
-          />
 
           {errorMsg && (
             <div className="p-2.5 rounded-2xl bg-amber-950/85 border border-amber-400/50 text-amber-100 text-xs font-bold">

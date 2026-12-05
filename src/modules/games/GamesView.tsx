@@ -720,13 +720,13 @@ export const GamesView: React.FC<GamesViewProps> = ({
         </div>
       )}
 
-      <div className="flex items-center justify-between bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm">
-        <div>
-          <h1 className="text-base sm:text-xl font-black text-slate-900 flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3 bg-gradient-to-l from-violet-700 via-indigo-700 to-purple-700 dark:from-violet-950 dark:via-indigo-950 dark:to-purple-950 border border-indigo-400/40 dark:border-indigo-800/70 rounded-2xl p-3.5 shadow-md text-white">
+        <div className="min-w-0">
+          <h1 className="text-base sm:text-xl font-black text-white flex items-center gap-2 drop-shadow-xs">
             <span>الألعاب ولوحة الصدارة</span>
-            <Gamepad2 className="w-5 h-5 text-indigo-600" />
+            <Gamepad2 className="w-5 h-5 text-amber-300 shrink-0" />
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-indigo-100/95">
             تحدي اللودو الملكي وإكس أو (XO) أونلاين أو ضد الذكاء الاصطناعي، وجوائز كوينز فورية
           </p>
         </div>
@@ -735,9 +735,9 @@ export const GamesView: React.FC<GamesViewProps> = ({
           <button
             type="button"
             onClick={onOpenWallet}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-black transition cursor-pointer shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 border border-amber-200 text-slate-950 text-xs font-black transition cursor-pointer shrink-0 shadow-xs"
           >
-            <Coins className="w-3.5 h-3.5 text-amber-600" />
+            <Coins className="w-3.5 h-3.5 text-amber-900" />
             <span>{currentUser.coins.toLocaleString()} 🪙</span>
           </button>
         )}

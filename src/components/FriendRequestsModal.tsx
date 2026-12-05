@@ -38,21 +38,21 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-r from-indigo-50 to-white dark:from-slate-900 dark:to-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-emerald-600 via-teal-600 to-cyan-700 dark:from-emerald-950 dark:via-teal-950 dark:to-slate-950 border-b border-emerald-400/40 dark:border-slate-700 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-2xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center backdrop-blur-xs">
               <UserPlus className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-slate-900 dark:text-white">طلبات الصداقة الواردة</h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <h3 className="text-sm font-black text-white drop-shadow-xs">طلبات الصداقة الواردة</h3>
+              <p className="text-[11px] text-emerald-50">
                 لديك {requests.length} طلبات جديدة
               </p>
             </div>
           </div>
           <button 
             onClick={onClose} 
-            className="p-1.5 rounded-full text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 active:scale-90 transition-transform"
+            className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 active:scale-90 transition-all cursor-pointer backdrop-blur-xs"
           >
             <X className="w-4 h-4" />
           </button>

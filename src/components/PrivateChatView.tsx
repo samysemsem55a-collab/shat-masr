@@ -206,6 +206,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const prevLastDmIdRef = useRef<string | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
   const [unreadBelowCount, setUnreadBelowCount] = useState(0);
+  const [unreadDividerBeforeMsgId, setUnreadDividerBeforeMsgId] = useState<string | null>(null);
+  const unreadDividerCapturedConvRef = useRef<string | null>(null);
+  const initialUnreadCountOnOpenRef = useRef<number>(0);
 
   const scrollToMessage = (msgId?: string) => {
     if (!msgId) return;
@@ -411,6 +414,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       pendingScrollRestoreRef.current = null;
       loadingOlderDmGuardRef.current = false;
       noMoreOlderDmRef.current = false;
+      unreadDividerCapturedConvRef.current = null;
+      initialUnreadCountOnOpenRef.current = unreadBySender[activeContact.id] || 0;
+      setUnreadDividerBeforeMsgId(null);
       setLiveMessages([]);
       setHasMoreOlderDm(false);
       setIsLoadingOlderDm(false);
@@ -428,6 +434,21 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       (loadedMsgs, meta) => {
         if (activeContactIdRef.current !== subscribedPeerId) return;
         const next = loadedMsgs || [];
+        if (unreadDividerCapturedConvRef.current !== convId && next.length > 0) {
+          unreadDividerCapturedConvRef.current = convId;
+          const firstUnreadIncoming = next.find(
+            (m) => m.senderId !== currentUser.id && m.status !== 'seen' && m.status !== 'read'
+          );
+          if (firstUnreadIncoming?.id) {
+            setUnreadDividerBeforeMsgId(firstUnreadIncoming.id);
+          } else if (initialUnreadCountOnOpenRef.current > 0) {
+            const incomingOnly = next.filter((m) => m.senderId !== currentUser.id);
+            const startIdx = Math.max(0, incomingOnly.length - initialUnreadCountOnOpenRef.current);
+            if (incomingOnly[startIdx]?.id) {
+              setUnreadDividerBeforeMsgId(incomingOnly[startIdx].id);
+            }
+          }
+        }
         setLiveMessages(next);
 
         if (meta?.fromFirestore && !meta.fromCache) {
@@ -1259,15 +1280,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           
           {/* Header */}
           {isDrawer ? (
-            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 text-slate-900 border-b border-indigo-200/75 flex items-center justify-between gap-2 shrink-0">
+            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-gradient-to-l from-[#0284c7] via-[#0ea5e9] to-[#2563eb] dark:from-slate-900 dark:via-[#0c356a] dark:to-slate-950 text-white border-b border-sky-400/40 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 shadow-sm">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-sky-100 border border-sky-200 text-[#1E96E8] flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0 backdrop-blur-xs">
                   <MessageCircle className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-black text-slate-900 truncate">الرسائل الخاصة والأصدقاء</h2>
-                  <p className="text-[10px] text-slate-600 flex items-center gap-1 truncate">
-                    <Lock className="w-2.5 h-2.5 text-[#1E96E8] shrink-0" />
+                  <h2 className="text-sm font-black text-white truncate drop-shadow-xs">الرسائل الخاصة والأصدقاء</h2>
+                  <p className="text-[10px] text-sky-100 flex items-center gap-1 truncate">
+                    <Lock className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
                     <span>مشفرة وآمنة بين الطرفين</span>
                   </p>
                 </div>
@@ -1276,7 +1297,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 <button
                   type="button"
                   onClick={onCloseDrawer}
-                  className="p-1.5 rounded-full text-slate-600 hover:text-slate-900 bg-white/80 hover:bg-white transition shrink-0"
+                  className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition shrink-0 cursor-pointer"
                   title="إغلاق القائمة الجانبية"
                 >
                   <X className="w-4 h-4" />
@@ -1284,12 +1305,12 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-2.5 py-2 rounded-2xl bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 border border-indigo-200/70">
-              <h1 className="text-base sm:text-xl font-black text-slate-900 flex items-center gap-2 min-w-0 truncate">
-                <MessageCircle className="w-5 h-5 text-[#1E96E8] shrink-0" />
+            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-[#0284c7] via-[#0ea5e9] to-[#2563eb] dark:from-slate-900 dark:via-[#0c356a] dark:to-slate-950 text-white border border-sky-400/40 dark:border-slate-800 shadow-sm">
+              <h1 className="text-base sm:text-xl font-black text-white flex items-center gap-2 min-w-0 truncate drop-shadow-xs">
+                <MessageCircle className="w-5 h-5 text-sky-100 shrink-0" />
                 <span className="truncate">الرسائل الخاصة والأصدقاء</span>
               </h1>
-              <span className="text-[10.5px] sm:text-[11px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <span className="text-[10.5px] sm:text-[11px] text-emerald-900 font-bold bg-white/95 border border-emerald-200 px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 whitespace-nowrap shadow-2xs">
                 <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
                 <span>مشفرة وآمنة</span>
               </span>
@@ -1517,19 +1538,20 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         />
 
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <h4 className="text-sm font-black text-slate-900 dark:text-white truncate flex items-center gap-1">
-                              <span className="truncate">{livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر'}</span>
-                              <VerifiedBadge verified={(livePeer || regPeer)?.verified} role={(livePeer || regPeer)?.role} size="xs" />
-                            </h4>
+                          <h4 className="text-sm font-black text-slate-900 dark:text-white truncate flex items-center gap-1">
+                            <span className="truncate">{livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر'}</span>
+                            <VerifiedBadge verified={(livePeer || regPeer)?.verified} role={(livePeer || regPeer)?.role} size="xs" />
+                          </h4>
+                          <div className="mt-0.5 flex items-center gap-1">
                             <span
-                              className={`text-[9.5px] font-bold px-1.5 py-[1px] rounded-full border shrink-0 ${
+                              className={`text-[10px] font-bold inline-flex items-center gap-1 ${
                                 peerOnline
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-50 text-slate-500 border-slate-200'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-slate-400'
                               }`}
                             >
-                              {peerPresenceLabel}
+                              {peerOnline && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />}
+                              <span className="truncate">{peerPresenceLabel}</span>
                             </span>
                           </div>
                           {typingPeersMap[chat.peerId] ? (
@@ -1720,7 +1742,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             const peerRankMeta = getRankDisplayMeta(resolvedPeerUser.role, resolvedPeerUser.vipBadge);
 
             return (
-              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-gradient-to-l from-[#F5F3FF]/95 via-[#F8F7FF]/95 to-[#EEF2FF]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-indigo-200/75 dark:border-slate-800 shadow-xs flex items-center justify-between gap-1.5 shrink-0">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-gradient-to-l from-[#0369a1] via-[#0284c7] to-[#1d4ed8] dark:from-slate-900 dark:via-[#0c2d5c] dark:to-slate-950 backdrop-blur-md border-b border-sky-400/45 dark:border-slate-800 shadow-md flex items-center justify-between gap-1.5 shrink-0 text-white">
                 {/* Zone 1: Back + Peer Avatar & Status */}
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
@@ -1729,7 +1751,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       setActiveContact(null);
                       if (onClearTargetUser) onClearTargetUser();
                     }}
-                    className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 active:scale-95 border border-sky-200/80 dark:border-slate-700 transition cursor-pointer"
+                    className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 active:scale-95 border border-white/25 transition cursor-pointer backdrop-blur-xs"
                     title="الرجوع إلى القائمة"
                   >
                     <ArrowRight className="w-4 h-4" />
@@ -1738,7 +1760,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenUserProfile?.(resolvedPeerUser)}
-                    className="flex items-center gap-2 min-w-0 flex-1 text-right cursor-pointer group"
+                    className="flex items-center gap-2 min-w-0 flex-1 text-right cursor-pointer group bg-white/95 dark:bg-slate-800/95 hover:bg-white border border-white/75 dark:border-slate-700 rounded-2xl px-2 py-1 shadow-xs transition"
                     title="عرض الملف الشخصي"
                   >
                     <AvatarWithFrame
@@ -1765,12 +1787,12 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                           </span>
                         </span>
                       ) : isPeerTrulyOnline ? (
-                        <span className="text-[9.5px] sm:text-[10px] text-emerald-600 font-bold flex items-center gap-1 truncate">
+                        <span className="text-[9.5px] sm:text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 truncate">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
                           <span className="truncate">متصل الآن • خاص مشفر</span>
                         </span>
                       ) : (
-                        <span className="text-[9.5px] sm:text-[10px] text-slate-600 font-medium block truncate">
+                        <span className="text-[9.5px] sm:text-[10px] text-slate-600 dark:text-slate-300 font-medium block truncate">
                           {formatLastSeenArabic(effectiveLastSeen)} • خاص مشفر
                         </span>
                       )}
@@ -1783,7 +1805,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   <button 
                     type="button"
                     onClick={() => handleRequestCall('audio')}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/85 hover:bg-white text-[#1E96E8] border border-sky-200/80 flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/95 hover:bg-white text-[#1E96E8] border border-white/80 flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer shadow-xs"
                     title="بدء مكالمة صوتية"
                   >
                     <Phone className="w-4 h-4" />
@@ -1792,7 +1814,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   <button 
                     type="button"
                     onClick={() => handleRequestCall('video')}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#1E96E8] hover:bg-[#1982CC] text-white border border-[#1E96E8] flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer shadow-xs"
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white border border-emerald-300/80 flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer shadow-xs"
                     title="بدء مكالمة فيديو"
                   >
                     <Video className="w-4 h-4" />
@@ -1802,7 +1824,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsActionsMenuOpen(prev => !prev)}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/85 hover:bg-white text-slate-700 border border-sky-200/80 flex items-center justify-center active:scale-95 transition cursor-pointer"
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs"
                       title="المزيد من الخيارات"
                     >
                       <MoreVertical className="w-4 h-4" />
@@ -2063,19 +2085,30 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 const isSwipingThis = swipeState?.msgId === msg.id;
                 const dragOffset = isSwipingThis ? swipeState.offsetX : 0;
 
+                const showUnreadDivider = Boolean(unreadDividerBeforeMsgId && msg.id === unreadDividerBeforeMsgId);
+
                 return (
-                  <motion.div
-                    key={`${msg.id || 'pm'}_${idx}`}
-                    ref={(el) => {
-                      if (msg.id) messageRefs.current[msg.id] = el;
-                    }}
-                    initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.18, ease: 'easeOut' }}
-                    className={`relative flex items-center ${isMe ? 'justify-start' : 'justify-end'} ${
-                      highlightedMsgId === msg.id ? 'bg-amber-200/45 rounded-2xl ring-2 ring-amber-400 p-1 transition-all' : ''
-                    }`}
-                  >
+                  <React.Fragment key={`${msg.id || 'pm'}_${idx}`}>
+                    {showUnreadDivider && (
+                      <div className="flex items-center gap-2 my-2 px-2">
+                        <div className="flex-1 h-px bg-sky-300/80 dark:bg-sky-700/70" />
+                        <span className="px-3 py-0.5 rounded-full bg-white/95 dark:bg-slate-800 border border-sky-200 dark:border-sky-700 text-[#1565C0] dark:text-sky-300 text-[10.5px] font-black shadow-2xs">
+                          رسائل غير مقروءة
+                        </span>
+                        <div className="flex-1 h-px bg-sky-300/80 dark:bg-sky-700/70" />
+                      </div>
+                    )}
+                    <motion.div
+                      ref={(el) => {
+                        if (msg.id) messageRefs.current[msg.id] = el;
+                      }}
+                      initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
+                      className={`relative flex items-center ${isMe ? 'justify-start' : 'justify-end'} ${
+                        highlightedMsgId === msg.id ? 'bg-amber-200/45 rounded-2xl ring-2 ring-amber-400 p-1 transition-all' : ''
+                      }`}
+                    >
                     {dragOffset > 12 && (
                       <div
                         className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-md pointer-events-none z-10 transition-transform"
@@ -2306,6 +2339,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     </div>
                   </div>
                 </motion.div>
+                </React.Fragment>
               );
             });
             })()}
@@ -2474,40 +2508,21 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               </div>
             ) : (
               <>
-                {/* Media Sharing Button (Unrestricted Image / Video) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!activeContact) return;
-                    mediaFileInputRef.current?.click();
-                  }}
-                  disabled={isUploadingMedia}
-                  className="p-2 rounded-2xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#1E96E8] min-h-[42px] min-w-[40px] flex items-center justify-center active:scale-95 transition-all shadow-xs shrink-0 disabled:opacity-50 cursor-pointer"
-                  title="إرسال صورة أو فيديو"
-                >
-                  {isUploadingMedia ? (
-                    <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
-                  ) : (
-                    <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />
-                  )}
-                </button>
+                {/* WhatsApp-Style Unified Pill (Emoji + Textarea + Attachment inside pill) + Circular Send/Mic FAB */}
+                <div className="flex-1 min-w-0 flex items-center gap-1 bg-slate-100/95 dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 focus-within:bg-white dark:focus-within:bg-slate-800 focus-within:border-[#1E96E8] rounded-full px-1.5 py-0.5 shadow-inner transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => setIsEmojiStickerOpen(prev => !prev)}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center active:scale-95 transition shrink-0 cursor-pointer ${
+                      isEmojiStickerOpen
+                        ? 'bg-sky-100 text-[#1565C0]'
+                        : 'text-slate-500 hover:text-[#1E96E8] hover:bg-slate-200/60'
+                    }`}
+                    title="الرموز التعبيرية"
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
 
-                {/* Emoji & Stickers Picker Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setIsEmojiStickerOpen(prev => !prev)}
-                  className={`p-2 rounded-2xl border min-h-[42px] min-w-[40px] flex items-center justify-center active:scale-95 transition-all shadow-xs shrink-0 ${
-                    isEmojiStickerOpen
-                      ? 'bg-sky-100 border-[#1E96E8] text-[#1565C0]'
-                      : 'bg-slate-50 hover:bg-sky-50 border-slate-200 text-slate-600 hover:text-[#1E96E8]'
-                  }`}
-                  title="الرموز التعبيرية والملصقات"
-                >
-                  <Smile className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
-
-                {/* Message Composer (No <form>/<input> so Android Chrome hides the black autofill bar) */}
-                <div className="flex-1 min-w-0 flex items-center">
                   <textarea
                     ref={chatInputRef}
                     rows={1}
@@ -2540,26 +2555,43 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         handleSendMessage();
                       }
                     }}
-                    placeholder="اكتب رسالة خاصة هنا..."
-                    className="w-full min-w-0 bg-slate-100/90 hover:bg-slate-100 focus:bg-white text-slate-900 placeholder:text-slate-400 border border-slate-200 focus:border-[#1E96E8] rounded-2xl px-3.5 py-2 text-xs sm:text-sm focus:outline-none min-h-[42px] max-h-24 leading-[1.45] resize-none overflow-y-auto transition-all shadow-inner"
+                    placeholder="رسالة..."
+                    className="flex-1 min-w-0 bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 px-1.5 py-2 text-xs sm:text-sm focus:outline-none min-h-[38px] max-h-24 leading-[1.4] resize-none overflow-y-auto"
                   />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!activeContact) return;
+                      mediaFileInputRef.current?.click();
+                    }}
+                    disabled={isUploadingMedia}
+                    className="w-9 h-9 rounded-full text-slate-500 hover:text-[#1E96E8] hover:bg-slate-200/60 flex items-center justify-center active:scale-95 transition shrink-0 disabled:opacity-50 cursor-pointer"
+                    title="إرسال صورة أو فيديو"
+                  >
+                    {isUploadingMedia ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#1E96E8]" />
+                    ) : (
+                      <ImageIcon className="w-5 h-5" />
+                    )}
+                  </button>
                 </div>
 
-                {/* Single Dynamic Mic ↔ Send Button */}
+                {/* Circular WhatsApp-style Send / Mic FAB */}
                 {inputText.trim().length > 0 ? (
                   <button
                     type="button"
                     onClick={() => handleSendMessage()}
-                    className="p-2.5 rounded-2xl bg-gradient-to-r from-[#1E96E8] to-[#2196F3] hover:brightness-105 text-white font-black shadow-md shadow-sky-500/25 active:scale-95 min-h-[42px] min-w-[42px] flex items-center justify-center transition-all cursor-pointer shrink-0"
+                    className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#1E96E8] to-[#2196F3] hover:brightness-105 text-white font-black shadow-md shadow-sky-500/25 active:scale-95 flex items-center justify-center transition-all cursor-pointer shrink-0"
                     title="إرسال الرسالة"
                   >
-                    <ArrowUp className="w-5 h-5" />
+                    <Send className="w-4 h-4" />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={startVoiceRecording}
-                    className="p-2.5 rounded-2xl bg-sky-50 hover:bg-sky-100 text-[#1E96E8] border border-sky-200 active:scale-95 min-h-[42px] min-w-[42px] flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0"
+                    className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#1E96E8] to-[#0284C7] hover:brightness-105 text-white active:scale-95 flex items-center justify-center transition-all shadow-md shadow-sky-500/25 cursor-pointer shrink-0"
                     title="بدء تسجيل صوتي"
                   >
                     <Mic className="w-5 h-5" />

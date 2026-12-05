@@ -2226,13 +2226,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         {invitePickerModal}
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl bg-gradient-to-l from-[#FFFBEB] via-[#FEF9E7] to-[#FFFDF5] dark:from-slate-800 dark:to-slate-800 border border-amber-200/80 dark:border-slate-700 p-3">
+          <div className="flex items-start justify-between gap-3 rounded-2xl bg-gradient-to-l from-[#0b2f75] via-[#1346a8] to-[#b45309] text-white border border-amber-300/60 p-3 shadow-sm">
             <div>
-              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2.5">
+              <h2 className="text-base sm:text-lg font-black text-amber-200 flex items-center gap-2.5 drop-shadow-xs">
                 <LudoRoyalLogo className="w-10 h-10" />
                 <span>لعبة اللودو الملكية (2 – 4 لاعبين)</span>
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+              <p className="text-xs text-sky-100 mt-0.5">
                 نرد ثلاثي الأبعاد، حركة فائقة السلاسة {adaptiveTiming.hz}Hz، ومفاجأة الرقم الذهبي 7!
               </p>
             </div>
@@ -2240,7 +2240,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setExitConfirmMode('close_window')}
-                className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-slate-700 text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95"
+                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/30 text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95 backdrop-blur-xs"
               >
                 <ArrowRight className="w-3.5 h-3.5" />
                 <span>رجوع</span>
@@ -2702,7 +2702,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       {exitConfirmModal}
 
       <div className="w-full max-w-[450px] mx-auto space-y-1 shrink-0 relative z-40">
-        <div className="flex items-center justify-between gap-1.5 bg-gradient-to-l from-[#FFFBEB]/96 via-[#FEF9E7]/96 to-[#FFFDF5]/96 border border-amber-300/80 rounded-xl px-1.5 py-1 shadow-md text-slate-900">
+        <div className="flex items-center justify-between gap-1.5 bg-gradient-to-l from-[#0a2b6e] via-[#13429c] to-[#92400e] border border-amber-300/60 rounded-xl px-1.5 py-1 shadow-md text-white">
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -2718,7 +2718,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               type="button"
               onClick={handleNativeSocialShare}
               title="مشاركة رابط اللودو"
-              className="px-2 py-1 rounded-lg bg-white/90 hover:bg-white text-slate-800 border border-amber-300/80 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+              className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/25 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
             >
               <Share2 className="w-3 h-3 shrink-0" />
               <span>مشاركة</span>
@@ -2732,7 +2732,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   setShowInvitePicker(true);
                 }}
                 title="دعوة أصدقاء"
-                className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
+                className="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10.5px] font-black flex items-center gap-1 cursor-pointer transition active:scale-95"
               >
                 <UserPlus className="w-3 h-3 shrink-0" />
                 <span>دعوة</span>
@@ -2751,14 +2751,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               title={isLudoSoundMuted ? 'تشغيل مؤثرات اللودو' : 'كتم مؤثرات اللودو'}
               className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition active:scale-95 ${
                 isLudoSoundMuted
-                  ? 'bg-rose-500 text-white border-rose-400'
-                  : 'bg-white/90 hover:bg-white text-slate-800 border-amber-300/80'
+                  ? 'bg-rose-500 text-white border-rose-300'
+                  : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
               }`}
             >
               {isLudoSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
           </div>
-          <span className="text-[10px] font-black text-amber-900 px-1.5 truncate">
+          <span className="text-[10px] font-black text-amber-100 px-1.5 truncate">
             {activeMatch.lastActionText || `طاولة اللودو (${activeMatch.playerCount} لاعبين)`}
           </span>
         </div>

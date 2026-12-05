@@ -134,16 +134,16 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-3.5 bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+        <div className="p-3.5 bg-gradient-to-l from-indigo-600 via-purple-600 to-fuchsia-600 dark:from-indigo-950 dark:via-purple-950 dark:to-slate-950 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 flex items-center justify-center text-lg">
+            <div className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-lg backdrop-blur-xs">
               {roomMode === 'live_audio' ? '🎙️' : '✨'}
             </div>
             <div>
-              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+              <h3 className="text-sm font-black text-white flex items-center gap-1.5 drop-shadow-xs">
                 {roomMode === 'live_audio' ? 'إنشاء غرفة صوتية مباشرة 🎙️' : 'إنشاء غرفة دردشة جديدة'}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-purple-100">
                 {roomMode === 'live_audio'
                   ? 'مسرح متحدثين + طلب المايك (رفع اليد) + دردشة كتابية'
                   : 'دردشة سريعة ومريحة بالرسائل النصية'}
@@ -151,7 +151,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 cursor-pointer backdrop-blur-xs">
             <X className="w-4 h-4" />
           </button>
         </div>

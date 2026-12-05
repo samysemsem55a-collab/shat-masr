@@ -194,16 +194,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         className="w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh] text-right"
       >
         {/* Header */}
-        <div className="p-4 bg-gradient-to-r from-sky-50 via-white to-indigo-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 shrink-0">
+        <div className="p-4 bg-gradient-to-l from-slate-800 via-indigo-800 to-blue-800 dark:from-slate-950 dark:via-indigo-950 dark:to-slate-900 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0 backdrop-blur-xs">
               <SlidersHorizontal className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+              <h3 className="text-sm font-black text-white truncate drop-shadow-xs">
                 إعدادات التطبيق والخصوصية
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-sky-100/90 truncate">
                 المظهر، الخطوط، الإشعارات، الأمان والدعم الفني
               </p>
             </div>
@@ -211,7 +211,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer shrink-0"
+            className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer shrink-0 backdrop-blur-xs"
             aria-label="إغلاق الإعدادات"
           >
             <X className="w-4 h-4" />

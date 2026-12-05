@@ -92,26 +92,26 @@ export const FriendsList: React.FC<FriendsListProps> = ({
   return (
     <div className="space-y-3 animate-in fade-in">
       {/* Header Stats */}
-      <div className="flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-[#EAF5FD] via-white to-sky-50 border border-sky-200/80 shadow-sm">
+      <div className="flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-l from-teal-600 via-emerald-600 to-cyan-600 border border-emerald-400/50 text-white shadow-sm">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-sky-100 text-[#1E96E8] flex items-center justify-center border border-sky-200">
+          <div className="w-10 h-10 rounded-xl bg-white/15 text-white flex items-center justify-center border border-white/25 backdrop-blur-xs">
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+            <h3 className="text-sm font-black text-white flex items-center gap-1.5 drop-shadow-xs">
               قائمة أصدقائي
-              <span className="text-xs px-2 py-0.5 rounded-full bg-sky-100 text-[#1565C0] font-bold">
+              <span className="text-xs px-2 py-0.5 rounded-full bg-white text-teal-800 font-black">
                 {friends.length}
               </span>
             </h3>
-            <p className="text-[11px] text-slate-500">
-              متصلون الآن: <span className="text-emerald-600 font-bold">{onlineFriendsCount}</span> من أصل {friends.length}
+            <p className="text-[11px] text-emerald-50">
+              متصلون الآن: <span className="text-amber-200 font-black">{onlineFriendsCount}</span> من أصل {friends.length}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-bold">
-          <UserCheck className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-1 text-[11px] text-emerald-900 bg-white/95 border border-emerald-200 px-2.5 py-1 rounded-full font-bold shadow-2xs">
+          <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
           <span>مزامنة لحظية</span>
         </div>
       </div>

@@ -144,14 +144,14 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-r from-indigo-50 via-white to-purple-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+        <div className="p-4 bg-gradient-to-l from-indigo-600 via-purple-600 to-violet-700 dark:from-indigo-950 dark:via-purple-950 dark:to-slate-950 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-200 dark:border-indigo-800 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-white/15 text-white flex items-center justify-center border border-white/25 shrink-0 backdrop-blur-xs">
               <Bell className="w-4 h-4" />
             </div>
-            <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">إشعارات المنتدى والقصص</h3>
+            <h3 className="text-sm font-black text-white truncate drop-shadow-xs">إشعارات المنتدى والقصص</h3>
             {badgeCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums shrink-0">
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 border border-white/60 text-white text-[10px] font-black tabular-nums shrink-0">
                 {badgeCount > 99 ? '99+' : badgeCount}
               </span>
             )}
@@ -161,7 +161,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               <button
                 type="button"
                 onClick={onMarkAllAsRead}
-                className="px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950/60 hover:bg-indigo-200 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold transition cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-white/95 hover:bg-white text-indigo-800 text-[11px] font-bold transition cursor-pointer shadow-2xs"
               >
                 قراءة الكل
               </button>
@@ -170,12 +170,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               <button
                 type="button"
                 onClick={onClearAllNotifications}
-                className="px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-bold transition cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-300/60 text-[11px] font-bold transition cursor-pointer shadow-2xs"
               >
                 مسح الكل
               </button>
             )}
-            <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
               <X className="w-4 h-4" />
             </button>
           </div>

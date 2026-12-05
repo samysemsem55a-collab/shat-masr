@@ -106,17 +106,17 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
         className="w-full sm:max-w-2xl bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-[#1E293B]"
       >
         {/* Modal Header */}
-        <div className="p-4 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div className="p-4 bg-gradient-to-l from-purple-700 via-fuchsia-700 to-amber-600 dark:from-purple-950 dark:via-fuchsia-950 dark:to-slate-950 border-b border-purple-400/40 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-50 to-purple-50 border border-purple-200 flex items-center justify-center text-purple-700 shrink-0 shadow-2xs">
-              <Crown className="w-5 h-5 text-purple-600" />
+            <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 shrink-0 shadow-2xs backdrop-blur-xs">
+              <Crown className="w-5 h-5 text-amber-300" />
             </div>
             <div>
-              <h3 className="text-base font-black text-[#1E293B] flex items-center gap-1.5">
+              <h3 className="text-base font-black text-white flex items-center gap-1.5 drop-shadow-xs">
                 <span>ترقية الرتب وعضويات VIP</span>
-                <Sparkles className="w-4 h-4 text-emerald-600" />
+                <Sparkles className="w-4 h-4 text-amber-200" />
               </h3>
-              <p className="text-xs text-slate-500 font-medium">دفع فوري عبر InstaPay أو المحفظة الإلكترونية 🛡️</p>
+              <p className="text-xs text-purple-100 font-medium">دفع فوري عبر InstaPay أو المحفظة الإلكترونية 🛡️</p>
             </div>
           </div>
 
@@ -124,7 +124,7 @@ export const VipUpgradeModal: React.FC<VipUpgradeModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-9 h-9 rounded-full text-slate-500 hover:text-[#1E293B] bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center transition-colors cursor-pointer backdrop-blur-xs"
           >
             <X className="w-4 h-4" />
           </button>

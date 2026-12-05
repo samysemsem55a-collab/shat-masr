@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { AnimatePresence, motion } from 'framer-motion';
 import { Toaster } from 'sonner';
 import { toast, TOASTER_ICONS, getToasterOptions } from './utils/appToast';
-import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices, Volume2, VolumeX } from 'lucide-react';
+import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices, Volume2, VolumeX, Megaphone } from 'lucide-react';
 import { Header } from './components/Header';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
@@ -143,7 +143,9 @@ import {
   RealtimeUserNotification,
   RoomInvitation,
   OwnerRoomJoinRequest,
-  AppUpdateNotice
+  AppUpdateNotice,
+  subscribeToAdminTicker,
+  AdminTickerPayload,
 } from './services/firebase';
 import { isUserTrulyOnline, getServerNowMs, resolveTimestampMs } from './utils/presenceStatus';
 import { formatArabicDateTime, getVipDurationInfo } from './utils/dateFormat';
@@ -661,6 +663,9 @@ export default function App() {
   const [appUpdateNotice, setAppUpdateNotice] = useState<AppUpdateNotice | null>(null);
   const [remoteVersionInfo, setRemoteVersionInfo] = useState<{ version: string; forceUpdate: boolean; notificationsEnabled: boolean; message?: string } | null>(null);
   const [isRemoteBannerDismissed, setIsRemoteBannerDismissed] = useState(false);
+  const [activeAdminTicker, setActiveAdminTicker] = useState<AdminTickerPayload | null>(null);
+  const [dismissedTickerId, setDismissedTickerId] = useState<string | null>(null);
+  const processedGlobalGiftKeysRef = useRef<Set<string>>(new Set());
   const [privateChatDraft, setPrivateChatDraft] = useState<string | null>(null);
   const [openSupportRequested, setOpenSupportRequested] = useState(false);
 
@@ -1600,12 +1605,11 @@ export default function App() {
         cumulativeVisitorsCount,
         (highestCount) => {
           setCumulativeVisitorsCount((prev) => {
-            const next = Math.max(prev, highestCount);
-            if (next === prev) return prev;
+            if (highestCount === prev) return prev;
             try {
-              localStorage.setItem('shat_masr_cumulative_visitors', String(next));
+              localStorage.setItem('shat_masr_cumulative_visitors', String(highestCount));
             } catch {}
-            return next;
+            return highestCount;
           });
         }
       );
@@ -1690,7 +1694,8 @@ export default function App() {
       const me = currentUserRef.current;
       const isForMe =
         rawMsg.recipientId === me.id ||
-        (!!me.sessionId && rawMsg.recipientId === me.sessionId);
+        rawMsg.receiverId === me.id ||
+        (!!me.sessionId && (rawMsg.recipientId === me.sessionId || rawMsg.receiverId === me.sessionId));
 
       if (rawMsg.senderId !== me.id && isForMe) {
         if (rawMsg.id && rawMsg.senderId) {
@@ -2123,6 +2128,28 @@ export default function App() {
     );
     useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts);
 
+    useEffect(() => {
+      if (!isProfileReady || !currentUser.id) return;
+      const unsubWsInvite = realtimeSocket.subscribeToLudoInvites((rawInv) => {
+        if (!rawInv || rawInv.targetId !== currentUser.id || rawInv.hostId === currentUser.id) return;
+        if (dismissedLudoInviteIdsRef.current.has(rawInv.matchId)) return;
+        setIncomingLudoInvite((prev) => {
+          if (prev?.matchId !== rawInv.matchId) {
+            sounds.playNotificationChime();
+          }
+          return rawInv;
+        });
+      });
+      const unsubWsAccept = realtimeSocket.subscribeToLudoAccepts((rawAcc) => {
+        if (!rawAcc || rawAcc.hostId !== currentUser.id || !rawAcc.matchId) return;
+        handleLudoAccepts([rawAcc]);
+      });
+      return () => {
+        unsubWsInvite();
+        unsubWsAccept();
+      };
+    }, [isProfileReady, currentUser.id, handleLudoAccepts]);
+
     // Real-time social notifications (3 isolated listeners: general, forum likes/comments, story likes/comments)
     const [generalNotifications, setGeneralNotifications] = useState<RealtimeUserNotification[]>([]);
     const [forumNotifications, setForumNotifications] = useState<RealtimeUserNotification[]>([]);
@@ -2359,7 +2386,6 @@ export default function App() {
 
   useEffect(() => {
     if (!isProfileReady || !currentUser.id || !friendsListLoadedRef.current) return;
-    if (trulyOnlineUsers.length === 0) return;
 
     const friendMap = new Map<string, Friend>();
     liveFriendsList.forEach((f) => {
@@ -2375,22 +2401,30 @@ export default function App() {
         onlineUserLookup.set(u.id, u);
       }
     });
-
-    if (!friendOnlineHydratedRef.current) {
-      prevOnlineFriendIdsRef.current = onlineFriendsNow;
-      friendOnlineHydratedRef.current = true;
-      return;
-    }
+    liveFriendsList.forEach((f) => {
+      const fid = f?.friendId || f?.id;
+      if (fid && fid !== currentUser.id && f.isOnline && !onlineFriendsNow.has(fid)) {
+        onlineFriendsNow.add(fid);
+      }
+    });
 
     const now = Date.now();
+    const isInitialHydration = !friendOnlineHydratedRef.current;
+    if (isInitialHydration) {
+      friendOnlineHydratedRef.current = true;
+    }
+
     onlineFriendsNow.forEach((fid) => {
+      const onlineUser = onlineUserLookup.get(fid);
+      const friendRec = friendMap.get(fid);
+      const lastSeenMs = onlineUser?.lastSeen ?? (friendRec as any)?.lastSeen ?? 0;
+      const enteredJustNow = lastSeenMs > 0 && now - lastSeenMs <= 12000;
+      if (isInitialHydration && !enteredJustNow) return;
       if (prevOnlineFriendIdsRef.current.has(fid)) return;
       const lastAlerted = friendOnlineCooldownRef.current.get(fid) || 0;
       if (now - lastAlerted < 120000) return;
       friendOnlineCooldownRef.current.set(fid, now);
 
-      const friendRec = friendMap.get(fid);
-      const onlineUser = onlineUserLookup.get(fid);
       const friendName = onlineUser?.name || friendRec?.name || 'صديقك';
       const friendAvatar = onlineUser?.avatar || friendRec?.avatar || '';
 
@@ -2764,12 +2798,60 @@ export default function App() {
     return () => unsub();
   }, [currentUser.id, isProfileReady]);
 
+  // Subscribe to Admin Global Animated Ticker (real-time + offline recovery)
+  useEffect(() => {
+    if (!isProfileReady) return;
+    const unsubTicker = subscribeToAdminTicker((ticker) => {
+      setActiveAdminTicker(ticker);
+    });
+    return () => unsubTicker();
+  }, [isProfileReady]);
+
+  // Client-side auto-hide when Admin Ticker expires
+  useEffect(() => {
+    if (!activeAdminTicker?.expiresAt) return;
+    const delay = Math.max(0, activeAdminTicker.expiresAt - getServerNowMs());
+    if (delay === 0) {
+      setActiveAdminTicker(null);
+      return;
+    }
+    const timer = setTimeout(() => setActiveAdminTicker(null), Math.min(delay + 250, 2147483647));
+    return () => clearTimeout(timer);
+  }, [activeAdminTicker]);
+
+  // Global Luxury Gift Celebration listener across ALL online users (all rooms, home, private chats, games)
+  useEffect(() => {
+    if (!isProfileReady) return;
+    const unsubGlobalGifts = realtimeSocket.subscribeToGlobalGiftBroadcasts((giftData) => {
+      if (!giftData?.gift) return;
+      const dedupKey = `${giftData.gift.id || giftData.gift.name}_${giftData.senderName}_${giftData.recipientName}_${Math.floor((giftData.timestamp || Date.now()) / 2500)}`;
+      if (processedGlobalGiftKeysRef.current.has(dedupKey)) return;
+      processedGlobalGiftKeysRef.current.add(dedupKey);
+      if (processedGlobalGiftKeysRef.current.size > 120) {
+        const first = processedGlobalGiftKeysRef.current.values().next().value;
+        if (first) processedGlobalGiftKeysRef.current.delete(first);
+      }
+      if (giftData.senderName === currentUserRef.current.name) return;
+      setActiveFullscreenGift({
+        gift: giftData.gift,
+        senderName: giftData.senderName || 'عضو',
+        recipientName: giftData.recipientName || 'شات مصر',
+        replayKey: Date.now() + Math.random(),
+      });
+      sounds.playGiftFanfare();
+    });
+    return () => unsubGlobalGifts();
+  }, [isProfileReady]);
+
   // Listen for real-time WebSocket Luxury & Interactive Fullscreen Gift broadcasts in active room
   useEffect(() => {
     if (!activeRoom?.id) return;
     const unsub = realtimeSocket.subscribeToLuxuryGiftBroadcasts(activeRoom.id, (giftData) => {
       if (!giftData?.gift) return;
       if (giftData.senderId === currentUserRef.current.id) return;
+      const dedupKey = `${giftData.gift.id || giftData.gift.name}_${giftData.senderName}_${giftData.recipientName}_${Math.floor(Date.now() / 2500)}`;
+      if (processedGlobalGiftKeysRef.current.has(dedupKey)) return;
+      processedGlobalGiftKeysRef.current.add(dedupKey);
       setActiveFullscreenGift({
         gift: giftData.gift,
         senderName: giftData.senderName || 'عضو',
@@ -2945,10 +3027,8 @@ export default function App() {
     }
   };
 
-  // Send Luxury Gift Handler (Admin/Owner bypass + recipient stats update)
+  // Send Luxury Gift Handler (Admin/Owner bypass + recipient stats + global online celebration)
   const handleSendGift = async (gift: GiftItem, recipientName: string, recipientId?: string) => {
-    if (!activeRoom) return;
-
     const isOwner = isUserAdminOrOwner(currentUser);
 
     // Bypass coin requirement and recharge modal if Owner or Admin
@@ -2971,7 +3051,7 @@ export default function App() {
     setCurrentUser(updatedUser);
     syncUserProfileToFirebase(updatedUser);
 
-    const resolvedRecipientId = recipientId || activeRoom.hostId || activeRoom.ownerId;
+    const resolvedRecipientId = recipientId || activeRoom?.hostId || activeRoom?.ownerId;
     if (resolvedRecipientId && resolvedRecipientId !== currentUser.id) {
       recordGiftRecipientStats(resolvedRecipientId, gift.cost).catch(() => {});
     }
@@ -2994,14 +3074,22 @@ export default function App() {
       description: `خصم ${isOwner ? 0 : gift.cost} كوينز من رصيدك`
     });
 
-    // Broadcast room-wide across all connected WebSocket clients + tabs
-    realtimeSocket.sendLuxuryGiftBroadcast(activeRoom.id, {
+    // Broadcast globally to ALL online users across all rooms/screens + active room
+    realtimeSocket.sendGlobalGiftBroadcast({
       gift,
-      senderId: currentUser.id,
       senderName: currentUser.name,
       recipientName,
-      recipientId,
+      roomId: activeRoom?.id || null,
     });
+    if (activeRoom) {
+      realtimeSocket.sendLuxuryGiftBroadcast(activeRoom.id, {
+        gift,
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        recipientName,
+        recipientId,
+      });
+    }
     try {
       const channel = new BroadcastChannel('arab_egypt_chat_bus');
       channel.postMessage({
@@ -3011,24 +3099,26 @@ export default function App() {
       channel.close();
     } catch {}
 
-    // Save gift message to Firestore
-    await sendFirestoreMessage(activeRoom.id, {
-      senderId: currentUser.id,
-      senderName: currentUser.name,
-      senderAvatar: currentUser.avatar,
-      senderRole: currentUser.role,
-      senderVipBadge: currentUser.vipBadge,
-      badges: updatedUser.badges,
-      type: 'gift',
-      content: `أرسل هدية ${gift.name} إلى ${recipientName} بقيمة ${gift.cost} كوينز!`,
-      gift: {
-        giftId: gift.id,
-        name: gift.name,
-        icon: gift.icon,
-        cost: gift.cost,
-        recipientName,
-      }
-    });
+    // Save gift message to Firestore if inside a room
+    if (activeRoom) {
+      await sendFirestoreMessage(activeRoom.id, {
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        senderAvatar: currentUser.avatar,
+        senderRole: currentUser.role,
+        senderVipBadge: currentUser.vipBadge,
+        badges: updatedUser.badges,
+        type: 'gift',
+        content: `أرسل هدية ${gift.name} إلى ${recipientName} بقيمة ${gift.cost} كوينز!`,
+        gift: {
+          giftId: gift.id,
+          name: gift.name,
+          icon: gift.icon,
+          cost: gift.cost,
+          recipientName,
+        }
+      });
+    }
   };
 
   // Modal Hygiene: Close all Modals, Overlays, and Radio Player on screen navigation
@@ -4284,6 +4374,47 @@ export default function App() {
         </AnimatePresence>
       </div>
 
+      {/* 0. Global Admin Animated News Ticker Bar (scrolls left-to-right above header) */}
+      {activeAdminTicker &&
+        activeAdminTicker.active &&
+        activeAdminTicker.text &&
+        activeAdminTicker.id !== dismissedTickerId &&
+        (!activeAdminTicker.expiresAt || activeAdminTicker.expiresAt > Date.now()) && (
+          <div
+            dir="ltr"
+            className={`relative w-full h-7 overflow-hidden flex items-center border-b shrink-0 z-[190] select-none ${
+              activeAdminTicker.category === 'promotion'
+                ? 'bg-gradient-to-r from-[#231F20] via-[#451a03] to-[#231F20] border-amber-400/50 text-amber-100'
+                : activeAdminTicker.category === 'alert'
+                  ? 'bg-gradient-to-r from-rose-950 via-red-900 to-rose-950 border-rose-400/50 text-rose-50'
+                  : 'bg-gradient-to-r from-[#0F2744] via-[#1565C0] to-[#0F2744] border-sky-400/50 text-sky-50'
+            }`}
+          >
+            <div className="top-admin-ticker-track">
+              <span
+                dir="rtl"
+                className="inline-flex items-center gap-1.5 text-[11.5px] font-black tracking-normal"
+              >
+                <Megaphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>{activeAdminTicker.text}</span>
+                {activeAdminTicker.senderName && (
+                  <span className="text-[10px] opacity-80 font-bold">
+                    — {activeAdminTicker.senderName}
+                  </span>
+                )}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedTickerId(activeAdminTicker.id)}
+              aria-label="إغلاق شريط الأخبار"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-black/45 hover:bg-black/70 text-white flex items-center justify-center z-10 cursor-pointer transition"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
       {/* 1. Top Header Bar: Unified compact mobile-responsive header - ONLY shown on main screen, hidden inside active room */}
       {!activeRoom && (
         <Header
@@ -4405,7 +4536,7 @@ export default function App() {
                 room={{
                   ...activeRoom,
                   activeUsers: roomActiveCount,
-                  visitorsCount: Math.max(cumulativeVisitorsCount, authoritativeRegisteredCount).toLocaleString()
+                  visitorsCount: (cumulativeVisitorsCount > 0 ? cumulativeVisitorsCount : authoritativeRegisteredCount).toLocaleString()
                 }}
               currentUser={currentUser}
               messages={activeRoomMessages}

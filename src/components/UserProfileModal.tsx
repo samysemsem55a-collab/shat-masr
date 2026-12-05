@@ -28,6 +28,7 @@ import {
 import { User, Friend } from '../types/chat';
 import { getRankDisplayMeta, hasPrivilegedRank, resolveBannerStyle } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
+import { AvatarCropModal } from './AvatarCropModal';
 import {
   auth,
   sendFriendRequest,
@@ -81,6 +82,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [hasRated, setHasRated] = useState(false);
   const [userRating, setUserRating] = useState(user?.ratingPoints || 0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [avatarCropSrc, setAvatarCropSrc] = useState<string | null>(null);
 
   // Report User State
   const [isReportOpen, setIsReportOpen] = useState(false);
@@ -341,15 +343,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file && onAvatarChanged) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          onAvatarChanged(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file || !onAvatarChanged) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('يرجى اختيار ملف صورة صالح');
+      return;
     }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarCropSrc(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -369,18 +375,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         onChange={handleFileChange}
       />
 
-      {/* Pinned Top Light Profile Header */}
-      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-[#F7FAFC]/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+      {/* Pinned Top Colored Profile Header */}
+      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-gradient-to-l from-indigo-700 via-blue-700 to-slate-800 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-950 text-white border-b border-indigo-400/40 dark:border-slate-800 shadow-sm flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="h-9 px-3 rounded-xl bg-white/85 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-100 text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer"
+          className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer backdrop-blur-xs"
         >
-          <ArrowRight className="w-4 h-4 text-[#1E96E8]" />
+          <ArrowRight className="w-4 h-4 text-sky-200" />
           <span>رجوع</span>
         </button>
 
-        <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
+        <h2 className="text-sm sm:text-base font-black text-white truncate drop-shadow-xs">
           الملف الشخصي
         </h2>
 
@@ -388,7 +394,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="w-9 h-9 rounded-xl bg-white/85 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center active:scale-95 transition cursor-pointer"
+          className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs"
         >
           <X className="w-4 h-4" />
         </button>
@@ -397,24 +403,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       {/* Scrollable Body */}
       <div className={`flex-1 overflow-y-auto overscroll-contain ${customWallpaperStyle ? 'bg-white/82 dark:bg-slate-950/82' : ''}`}>
         <div className="max-w-xl mx-auto pb-8">
-          {/* Top Banner (crisp banner image when configured, clean subtle slate-sky gradient fallback without blur) */}
+          {/* Top Banner (crisp banner image when configured, refined indigo-slate gradient fallback) */}
           <div
             className={`h-32 sm:h-40 relative overflow-hidden ${
-              bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-slate-200 via-sky-100 to-indigo-100 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900'
+              bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-indigo-200 via-sky-100 to-slate-200 dark:from-slate-800 dark:via-indigo-950/60 dark:to-slate-900'
             }`}
             style={bannerStyle}
           />
 
-          {/* Main Profile Card Content: Centered Avatar & Name Directly Beneath Banner */}
-          <div className="px-4 pt-4 space-y-3.5 text-center">
+          {/* Main Profile Card Content: Centered Avatar, Name, Rank & Bio Directly Beneath Banner */}
+          <div className="px-4 pt-3 space-y-3.5 text-center flex flex-col items-center">
             {/* Centered Circular Avatar Directly Below Banner */}
-            <div className="flex justify-center">
-              <div className="relative inline-block">
+            <div className="flex justify-center -mt-14 relative z-10 w-full">
+              <div className="relative inline-flex items-center justify-center mx-auto">
                 <div
                   className={
                     hasPrivilegedRank(mergedUser.role)
-                      ? ''
-                      : 'rounded-full p-1 bg-white dark:bg-slate-900 shadow-md'
+                      ? 'rounded-full p-1 bg-white dark:bg-slate-900 ring-2 ring-amber-300/65 shadow-lg'
+                      : 'rounded-full p-1 bg-white dark:bg-slate-900 ring-2 ring-sky-200/70 shadow-lg'
                   }
                 >
                   <AvatarWithFrame
@@ -437,20 +443,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             {/* Centered Name + Rank Badge + Status + Bio Directly Underneath */}
-            <div className="space-y-2 text-center">
-              <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                <h3 className="text-lg font-black inline-flex items-center gap-1">
+            <div className="w-full max-w-md mx-auto flex flex-col items-center text-center space-y-2">
+              <div className="flex items-center justify-center gap-1.5 flex-wrap w-full">
+                <h3 className="text-lg sm:text-xl font-black inline-flex items-center justify-center gap-1 text-center">
                   <span className={mergedRankMeta.isPrivileged ? mergedRankMeta.nameColorClass : 'text-slate-900 dark:text-white'}>
                     {mergedUser.name}
                   </span>
                 </h3>
                 <VerifiedBadge verified={mergedUser.verified} role={mergedUser.role} size="sm" />
-                <span className="text-lg">{mergedUser.countryFlag || '🇪🇬'}</span>
+                <span className="text-lg shrink-0">{mergedUser.countryFlag || '🇪🇬'}</span>
               </div>
 
-              <div className="flex items-center justify-center gap-2 flex-wrap">
+              <div className="flex items-center justify-center gap-2 flex-wrap w-full">
                 {mergedRankMeta.isPrivileged ? (
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${mergedRankMeta.badgeClass}`}>
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border inline-flex items-center justify-center ${mergedRankMeta.badgeClass}`}>
                     {mergedRankMeta.label}
                   </span>
                 ) : (
@@ -471,7 +477,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </span>
               </div>
 
-              <p className="text-xs text-slate-600 dark:text-slate-300 font-semibold leading-relaxed max-w-md mx-auto px-2 pt-0.5">
+              <p className="text-xs text-slate-600 dark:text-slate-300 font-semibold leading-relaxed max-w-md mx-auto px-2 pt-0.5 text-center">
                 {mergedUser.bio?.trim() || 'عضو في مجتمع شات مصر'}
               </p>
             </div>
@@ -701,7 +707,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       const amt = Math.max(1, parseInt(customCoinsDelta || '500', 10) || 500);
                       runOwnerModeration(
                         'adjust_coins',
-                        { delta: amt },
+                        { amount: amt, mode: 'add', delta: amt },
                         `تم شحن +${amt} كوينز لحساب ${mergedUser.name} 🪙`,
                         { coins: (mergedUser.coins || 0) + amt }
                       );
@@ -730,7 +736,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       const amt = Math.max(1, parseInt(customCoinsDelta || '500', 10) || 500);
                       runOwnerModeration(
                         'adjust_coins',
-                        { delta: -amt },
+                        { amount: amt, mode: 'deduct', delta: -amt },
                         `تم خصم ${amt} كوينز من حساب ${mergedUser.name}`,
                         { coins: Math.max(0, (mergedUser.coins || 0) - amt) }
                       );
@@ -1026,6 +1032,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           </div>
         </div>
       )}
+
+      <AvatarCropModal
+        isOpen={Boolean(avatarCropSrc)}
+        imageSrc={avatarCropSrc || ''}
+        onCancel={() => setAvatarCropSrc(null)}
+        onConfirm={({ dataUrl }) => {
+          onAvatarChanged?.(dataUrl);
+          setAvatarCropSrc(null);
+          toast.success('تم قص وتحديث الصورة الشخصية بنجاح 📸');
+        }}
+      />
     </div>
   );
 };
