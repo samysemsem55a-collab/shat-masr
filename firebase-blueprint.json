@@ -22,11 +22,44 @@
         "isBanned": { "type": "boolean" },
         "isMuted": { "type": "boolean" },
         "frameStyle": { "type": "string", "maxLength": 50 },
-        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "authProvider": { "type": "string", "maxLength": 20 },
+        "roomsCreatedCount": { "type": "number" },
         "isPhoneVerified": { "type": "boolean" },
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "name"]
+    },
+    "PrivatePII": {
+      "title": "PrivatePII",
+      "description": "Owner-only personally identifiable information (email, phoneNumber)",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "number" }
+      }
+    },
+    "VisitorDevice": {
+      "title": "VisitorDevice",
+      "description": "Unique device visit record ensuring first-time visitors are counted strictly once per device",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "maxLength": 160 },
+        "firstVisitAt": { "type": "number" }
+      },
+      "required": ["deviceId", "firstVisitAt"]
+    },
+    "StarterTrial": {
+      "title": "StarterTrial",
+      "description": "Non-repeatable one-time starter perk ledger bound to Google UID and deviceId",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 160 },
+        "consumedAt": { "type": "number" },
+        "feature": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["userId", "deviceId", "consumedAt"]
     },
     "Friend": {
       "title": "Friend",
@@ -479,7 +512,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "Public user profiles"
+      "description": "Public user profiles (PII-free)"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": "PrivatePII",
+      "description": "Owner-only private PII subcollection (email, phoneNumber)"
     },
     "/users/{userId}/friends/{friendId}": {
       "schema": "Friend",
@@ -568,6 +605,14 @@
     "/stats/{statId}": {
       "schema": "VisitorStat",
       "description": "Global platform cumulative visitor statistics"
+    },
+    "/visitors_devices/{deviceId}": {
+      "schema": "VisitorDevice",
+      "description": "Unique first-time device visit ledger"
+    },
+    "/starter_trials/{trialKey}": {
+      "schema": "StarterTrial",
+      "description": "One-time Google starter perk ledger"
     },
     "/forum_posts/{postId}": {
       "schema": "ForumPost",

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import confetti from 'canvas-confetti';
 import { Toaster } from 'sonner';
 import { toast, TOASTER_ICONS, getToasterOptions } from './utils/appToast';
-import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices, Volume2, VolumeX, Megaphone } from 'lucide-react';
+import { X, Check, RefreshCw, UserPlus, MessageCircle, Sparkles, Download, Swords, DoorOpen, Dices, Volume2, VolumeX, Megaphone, Crown } from 'lucide-react';
 import { Header } from './components/Header';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { SectionErrorBoundary } from './components/ErrorBoundary';
@@ -58,7 +59,7 @@ import {
 } from './services/consentService';
 
 import { User, Room, Message, GiftItem, VipTier, SpeakerSeat, FriendRequest, DailyMission, UnreadSenderSummary, ForumPost, StoryItem, Friend } from './types/chat';
-import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL } from './data/seedData';
+import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, isGuestUser, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL } from './data/seedData';
 import {
   readSavedNotificationBgPresetId,
   saveNotificationBgPresetId,
@@ -103,7 +104,7 @@ import {
   subscribeToAllRoomLocks,
   contributeToSharedRoomMission,
   subscribeToAllRoomLastMessages,
-  recordGiftRecipientStats,
+  distributeGiftCoinsAtomic,
   propagateUserIdentityAcrossApp,
   subscribeToAppUpdateNotices,
   subscribeToRemoteAppVersion,
@@ -146,6 +147,10 @@ import {
   AppUpdateNotice,
   subscribeToAdminTicker,
   AdminTickerPayload,
+  checkStarterPerkUsed,
+  consumeStarterPerk,
+  notifyFriendsRoomCreated,
+  signInWithGoogle,
 } from './services/firebase';
 import { isUserTrulyOnline, getServerNowMs, resolveTimestampMs } from './utils/presenceStatus';
 import { formatArabicDateTime, getVipDurationInfo } from './utils/dateFormat';
@@ -363,6 +368,8 @@ export default function App() {
     () => unreadMessagesBySender.reduce((sum, item) => sum + item.count, 0),
     [unreadMessagesBySender]
   );
+  const totalUnreadMessagesCountRef = useRef<number>(0);
+  totalUnreadMessagesCountRef.current = totalUnreadMessagesCount;
 
   const unreadCountsBySenderId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -446,9 +453,9 @@ export default function App() {
     return hydrateRoomBg(INITIAL_ROOMS);
   });
 
-  // Real-time messages for active room from Firestore (30 initial + pure onSnapshot upward pagination)
+  // Real-time messages for active room from Firestore (100 initial + pure onSnapshot upward pagination)
   const [activeRoomMessages, setActiveRoomMessages] = useState<Message[]>([]);
-  const [roomMsgLimit, setRoomMsgLimit] = useState<number>(30);
+  const [roomMsgLimit, setRoomMsgLimit] = useState<number>(100);
   const [hasMoreRoomMessages, setHasMoreRoomMessages] = useState<boolean>(false);
   const [isLoadingOlderRoomMsgs, setIsLoadingOlderRoomMsgs] = useState<boolean>(false);
   const noMoreOlderRoomMsgsRef = useRef<boolean>(false);
@@ -717,6 +724,12 @@ export default function App() {
   const isProfileReady = hasCompletedMandatoryProfile(currentUser);
   const [isWelcomeAuthOpen, setIsWelcomeAuthOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<'onboarding' | 'exclusive_auth'>('exclusive_auth');
+  const [membershipGateModal, setMembershipGateModal] = useState<{
+    kind: 'guest_login' | 'buy_vip';
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const [isGateGoogleSigningIn, setIsGateGoogleSigningIn] = useState<boolean>(false);
 
   // Global Persistent FM Radio & Music Player Playing Indicator (decoupled from tick/buffer churn)
   const [isRadioPlaying, setIsRadioPlaying] = useState<boolean>(() => globalRadioPlayer.getSnapshot().isPlaying);
@@ -742,6 +755,9 @@ export default function App() {
     recipientName: string;
     replayKey: number;
   } | null>(null);
+
+  // Celebratory VIP Activation Modal ("مبروك بقيت VIP [اسم الرتبة]!")
+  const [vipCelebrationRankName, setVipCelebrationRankName] = useState<string | null>(null);
 
   const triggerGiftCelebration = useCallback((gift: GiftItem, senderName: string, recipientName: string) => {
     setActiveFullscreenGift({
@@ -962,26 +978,64 @@ export default function App() {
         toast.error('تم حظر حسابك بواسطة الإدارة ولا يمكنك دخول الغرف أو الإرسال 🚫');
       }
       const vipInfo = getVipDurationInfo(mergedCheck);
+      const isPaidVipRole = ['vip_bronze', 'vip_silver', 'vip_gold', 'vip_diamond'].includes(
+        String(mergedCheck.role || '')
+      );
+      if (isPaidVipRole && !vipInfo.isExpired && mergedCheck.vipStartedAt) {
+        const ackKey = `vip_celebrated_${mergedCheck.id}_${mergedCheck.vipStartedAt}`;
+        try {
+          if (localStorage.getItem(ackKey) !== 'true') {
+            localStorage.setItem(ackKey, 'true');
+            const labelMap: Record<string, string> = {
+              vip_bronze: 'برونزي',
+              vip_silver: 'فضي',
+              vip_gold: 'ذهبي',
+              vip_diamond: 'ماسي',
+            };
+            const rName = labelMap[String(mergedCheck.role)] || 'VIP';
+            setVipCelebrationRankName(rName);
+            sounds.playGiftFanfare();
+            confetti({
+              particleCount: 80,
+              spread: 95,
+              origin: { y: 0.6 },
+              zIndex: 9999,
+            });
+          }
+        } catch {}
+      }
+      // 3-day expiry reminder
+      if (isPaidVipRole && !vipInfo.isExpired && vipInfo.expiresAt && vipInfo.remainingDays <= 3) {
+        const dayKey = new Date().toISOString().split('T')[0];
+        const warnKey = `vip_expiry_warn_${mergedCheck.id}_${dayKey}`;
+        try {
+          if (localStorage.getItem(warnKey) !== 'true') {
+            localStorage.setItem(warnKey, 'true');
+            toast.warning('رتبتك هتخلص بعد 3 أيام، جدد عشان مميزاتك متروحش ⏳');
+          }
+        } catch {}
+      }
+      // On expiry, revert back to زائر (guest) while keeping coins intact
       const normalizedUpdate: Partial<User> = vipInfo.isExpired
         ? {
             ...profileUpdate,
-            role: 'member',
+            role: 'guest',
             vipBadge: '',
             vipStartedAt: undefined,
             vipExpiresAt: undefined,
             vipDurationDays: undefined,
           }
         : profileUpdate;
-      if (vipInfo.isExpired && currentUserRef.current.role !== 'member') {
+      if (vipInfo.isExpired && currentUserRef.current.role !== 'guest') {
         syncUserProfileToFirebase({
           ...mergedCheck,
-          role: 'member',
+          role: 'guest',
           vipBadge: '',
           vipStartedAt: undefined,
           vipExpiresAt: undefined,
           vipDurationDays: undefined,
         }).catch(() => {});
-        toast.info('انتهت مدة اشتراك VIP الخاصة بك وعادت عضويتك إلى عضو عادي');
+        toast.info('انتهت مدة اشتراك VIP وعادت رتبتك إلى زائر مع الحفاظ على رصيد الكوينز 🪙');
       }
       setCurrentUser(prev => {
         if (!hasUserVisibleChange(prev, normalizedUpdate)) return prev;
@@ -1087,6 +1141,7 @@ export default function App() {
     updatePresenceCurrentRoom(currentUser.id, activeRoom?.id || null).catch(() => {});
   }, [isProfileReady, currentUser.id, activeRoom?.id]);
 
+  const lastHiddenAtRef = useRef<number>(0);
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
     const handleBeforeUnload = () => {
@@ -1096,8 +1151,11 @@ export default function App() {
       const me = currentUserRef.current;
       if (!me?.id) return;
       if (document.visibilityState === 'hidden') {
+        lastHiddenAtRef.current = Date.now();
         markUserPresenceOffline(me.id, activeRoomRef.current?.id).catch(() => {});
       } else if (document.visibilityState === 'visible') {
+        const hiddenDurationMs = lastHiddenAtRef.current > 0 ? Date.now() - lastHiddenAtRef.current : 0;
+        lastHiddenAtRef.current = 0;
         recoverFirebaseNetwork().catch(() => {});
         syncSelfPresenceProfile(me);
         updatePresenceCurrentRoom(me.id, activeRoomRef.current?.id || null).catch(() => {});
@@ -1108,6 +1166,19 @@ export default function App() {
           }
         } else {
           realtimeSocket.connect(me);
+        }
+        if (hiddenDurationMs > 2500) {
+          const missedDms = totalUnreadMessagesCountRef.current;
+          const missedNotifs = unreadNotificationsCountRef.current;
+          if (missedDms > 0 || missedNotifs > 0) {
+            sounds.playNotificationChime();
+            const parts: string[] = [];
+            if (missedDms > 0) parts.push(`${missedDms} رسالة خاصة غير مقروءة`);
+            if (missedNotifs > 0) parts.push(`${missedNotifs} إشعار جديد`);
+            toast.info(`أهلاً بعودتك! لديك ${parts.join(' و ')} 🔔`, {
+              id: 'visibility_catchup_summary',
+            });
+          }
         }
       }
     };
@@ -1507,19 +1578,26 @@ export default function App() {
 
       const currentActive = activeRoomRef.current;
       if (currentActive && closedIds.has(currentActive.id)) {
+        closeAllModals();
         setActiveRoom(null);
-        toast.info(`تم إغلاق غرفة "${currentActive.title}"`);
+        toast.info('تم إغلاق الغرفة بواسطة المضيف');
       }
     });
 
     // Immediate WebSocket room-closed kick & list cleanup
-    const unsubRoomClosed = realtimeSocket.subscribeToRoomClosed(({ roomId }) => {
+    const unsubRoomClosed = realtimeSocket.subscribeToRoomClosed(({ roomId, reason }) => {
       if (!roomId || OFFICIAL_PUBLIC_ROOM_IDS.has(roomId)) return;
-      setRooms((prev) => prev.filter((r) => r.id !== roomId));
+      setRooms((prev) => {
+        const next = prev.filter((r) => r.id !== roomId);
+        try {
+          localStorage.setItem('arab_chat_rooms', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       if (activeRoomRef.current?.id === roomId) {
-        const closedTitle = activeRoomRef.current.title;
+        closeAllModals();
         setActiveRoom(null);
-        toast.info(`تم إغلاق غرفة "${closedTitle}"`);
+        toast.info(reason || 'تم إغلاق الغرفة بواسطة المضيف');
       }
     });
 
@@ -1585,22 +1663,26 @@ export default function App() {
     };
   }, []);
 
-  // Track Cumulative Visitor on each visit/session and sync atomically in real time (never decreases)
+  // Track Unique Cumulative Visitor strictly once per device and sync atomically in real time
   useEffect(() => {
-    const sessionKey = `shat_masr_visit_counted_${deviceId}`;
-    const alreadyCountedInSession = sessionStorage.getItem(sessionKey);
-    const shouldIncrement = !alreadyCountedInSession;
+    const visitedStorageKey = 'shat_masr_unique_visitor_counted_v1';
+    let alreadyCountedOnDevice = false;
+    try {
+      alreadyCountedOnDevice = localStorage.getItem(visitedStorageKey) === 'true';
+    } catch {}
+    const shouldIncrement = !alreadyCountedOnDevice;
     if (shouldIncrement) {
-      sessionStorage.setItem(sessionKey, 'true');
+      try {
+        localStorage.setItem(visitedStorageKey, 'true');
+      } catch {}
     }
 
-    const visitToken = `${deviceId}_${sessionStorage.getItem('shat_masr_session_id') || 's'}`;
     let unsubVisitors: (() => void) | null = null;
     let disposed = false;
     const timer = setTimeout(() => {
       if (disposed) return;
       unsubVisitors = syncCumulativeVisitorsRealtime(
-        visitToken,
+        deviceId,
         shouldIncrement,
         cumulativeVisitorsCount,
         (highestCount) => {
@@ -1823,18 +1905,18 @@ export default function App() {
               if (firstKey) processedBannerDmIdsRef.current.delete(firstKey);
             }
             sounds.playNotificationChime();
-            const previewText = rawMsg.content || rawMsg.text || 'رسالة جديدة';
+            const maskedDmPreview = 'رسالة جديدة';
             pushDmBanner({
               id: bannerId,
               senderId: toastPayload.senderId,
               senderName: toastPayload.senderName,
               senderAvatar: toastPayload.senderAvatar,
-              preview: previewText,
+              preview: maskedDmPreview,
             });
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 `أرسل إليك ${toastPayload.senderName} رسالة خاصة`,
-                previewText,
+                maskedDmPreview,
                 { senderId: rawMsg.senderId },
                 () => handleOpenIncomingChat(toastPayload)
               );
@@ -1895,7 +1977,7 @@ export default function App() {
                     senderId: rec.senderId,
                     senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
                     senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
-                    preview: rec.lastMessage || prevEntry?.lastMessage || 'رسالة خاصة جديدة',
+                    preview: 'رسالة جديدة',
                   });
                 }
               }
@@ -2191,36 +2273,78 @@ export default function App() {
           if (!item.id || seenNotifIdsRef.current.has(item.id)) continue;
           seenNotifIdsRef.current.add(item.id);
           if (!item.isRead && (item.createdAt || 0) >= mountThresholdMs && item.message) {
-            sounds.playNotificationChime();
-            const isForumKind = item.kind === 'forum_like' || item.kind === 'forum_comment';
-            const isStoryKind = item.kind === 'story_like' || item.kind === 'story_comment';
+            const isForumInteractKind = item.kind === 'forum_like' || item.kind === 'forum_comment';
+            const isStoryInteractKind = item.kind === 'story_like' || item.kind === 'story_comment';
+            const isForumPostKind = item.kind === 'forum_post';
+            const isStoryPostKind = item.kind === 'story';
+            const isRoomCreatedKind = item.kind === 'room_created';
 
-            if (isForumKind || isStoryKind) {
+            const alreadyAlertedViaFeed =
+              (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
+              (isStoryPostKind && item.refId && seenLiveStoryIdsRef.current.has(item.refId));
+
+            if (!alreadyAlertedViaFeed) {
+              sounds.playNotificationChime();
+            }
+
+            if (isForumPostKind && item.refId) {
+              seenLiveForumPostIdsRef.current.add(item.refId);
+            }
+            if (isStoryPostKind && item.refId) {
+              seenLiveStoryIdsRef.current.add(item.refId);
+            }
+
+            if (!alreadyAlertedViaFeed && (isForumInteractKind || isStoryInteractKind || isForumPostKind || isStoryPostKind)) {
+              const isStoryTarget = isStoryInteractKind || isStoryPostKind;
               pushLiveAlertBanner({
                 id: `notif-${item.id}`,
                 senderId: item.actorId || currentUser.id,
-                senderName: item.actorName || (isStoryKind ? 'إشعار قصة' : 'إشعار منتدى'),
+                senderName: item.actorName || (isStoryTarget ? 'إشعار قصة' : 'إشعار منتدى'),
                 senderAvatar: item.actorAvatar || '',
                 preview: item.message,
-                typeBadge: isStoryKind ? 'الآن • تفاعل مع قصتك' : 'الآن • تفاعل في المنتدى',
+                typeBadge: isStoryPostKind
+                  ? 'الآن • قصة جديدة من صديق'
+                  : isForumPostKind
+                  ? 'الآن • منشور جديد من صديق'
+                  : isStoryInteractKind
+                  ? 'الآن • تفاعل مع قصتك'
+                  : 'الآن • تفاعل في المنتدى',
                 primaryLabel: 'عرض',
                 onPrimary: () => {
                   closeAllModals();
                   setIsLudoFullWindowOpen(false);
                   setActiveRoom(null);
                   setCurrentTab('home');
-                  if (isStoryKind && item.refId) {
+                  if (isStoryTarget && item.refId) {
                     setPendingStoryJump({
                       storyId: item.refId,
                       openSection: item.kind === 'story_like' ? 'likes' : 'comments',
                       seq: Date.now(),
                     });
-                  } else if (isForumKind && item.refId) {
+                  } else if (item.refId) {
                     setPendingForumJump({
                       postId: item.refId,
                       openSection: item.kind === 'forum_like' ? 'likes' : 'comments',
                       seq: Date.now(),
                     });
+                  }
+                },
+              });
+            } else if (isRoomCreatedKind) {
+              pushLiveAlertBanner({
+                id: `notif-${item.id}`,
+                senderId: item.actorId || currentUser.id,
+                senderName: item.actorName || 'صديقك',
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: 'الآن • غرفة جديدة من صديق',
+                primaryLabel: 'دخول الغرفة',
+                onPrimary: () => {
+                  const targetRoom = roomsRef.current.find((r) => r.id === item.refId);
+                  if (targetRoom) {
+                    handleSelectRoom(targetRoom);
+                  } else {
+                    toast.info('هذه الغرفة أُغلقت ولم تعد متاحة');
                   }
                 },
               });
@@ -2230,11 +2354,17 @@ export default function App() {
               triggerExternalBrowserNotification(
                 item.kind === 'friend_request'
                   ? 'طلب صداقة جديد'
-                  : isStoryKind
+                  : isRoomCreatedKind
+                  ? `أنشأ ${item.actorName || 'صديقك'} غرفة جديدة`
+                  : isStoryPostKind
+                  ? 'قصة جديدة من صديق'
+                  : isForumPostKind
+                  ? 'منشور جديد من صديق'
+                  : isStoryInteractKind
                   ? 'إشعار جديد على قصتك'
                   : 'إشعار جديد في المنتدى',
                 item.message,
-                { openForum: isForumKind }
+                { openForum: isForumInteractKind || isForumPostKind }
               );
             }
           }
@@ -2453,10 +2583,13 @@ export default function App() {
     const allowedForumStoryKinds = new Set([
       'forum_like',
       'forum_comment',
+      'forum_post',
       'story_like',
       'story_comment',
+      'story',
       'story_view',
       'story_follow',
+      'room_created',
     ]);
     return realtimeNotifications.filter((n) => n && allowedForumStoryKinds.has(String(n.kind || '')));
   }, [realtimeNotifications]);
@@ -2465,18 +2598,20 @@ export default function App() {
     () => bellNotifications.filter((n) => !n.isRead).length,
     [bellNotifications]
   );
+  const unreadNotificationsCountRef = useRef<number>(0);
+  unreadNotificationsCountRef.current = unreadNotificationsCount;
 
   const unreadForumNotificationsCount = React.useMemo(
-    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'forum_like' || n.kind === 'forum_comment')).length,
+    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post')).length,
     [bellNotifications]
   );
 
   const unreadStoryNotificationsCount = React.useMemo(
-    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'story_like' || n.kind === 'story_comment')).length,
+    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'story_like' || n.kind === 'story_comment' || n.kind === 'story')).length,
     [bellNotifications]
   );
 
-  // Load older room messages upward (30 per page via pure onSnapshot limit expansion)
+  // Load older room messages upward (50 per page via pure onSnapshot limit expansion)
   const handleLoadOlderRoomMessages = useCallback(async (): Promise<number> => {
     if (!activeRoom?.id || isLoadingOlderRoomMsgs || noMoreOlderRoomMsgsRef.current) return 0;
     prevRoomMsgCountBeforeExpandRef.current = activeRoomMessagesRef.current.length;
@@ -2494,11 +2629,11 @@ export default function App() {
         }
       }, 6000);
       pendingRoomOlderResolveRef.current = wrappedResolve;
-      setRoomMsgLimit((prev) => prev + 30);
+      setRoomMsgLimit((prev) => prev + 50);
     });
   }, [activeRoom?.id, isLoadingOlderRoomMsgs]);
 
-  // Dedicated real-time Firestore onSnapshot listener for active room messages (orderBy createdAt desc, limit(30+), reverse())
+  // Dedicated real-time Firestore onSnapshot listener for active room messages (orderBy createdAt desc, limit(100+), reverse())
   useEffect(() => {
     if (!activeRoom?.id) {
       prevRoomIdForLimitRef.current = null;
@@ -2508,7 +2643,7 @@ export default function App() {
         pendingRoomOlderResolveRef.current = null;
       }
       setActiveRoomMessages([]);
-      setRoomMsgLimit(30);
+      setRoomMsgLimit(100);
       setHasMoreRoomMessages(false);
       setIsLoadingOlderRoomMsgs(false);
       return;
@@ -2525,8 +2660,8 @@ export default function App() {
       setActiveRoomMessages([]);
       setHasMoreRoomMessages(false);
       setIsLoadingOlderRoomMsgs(false);
-      if (roomMsgLimit !== 30) {
-        setRoomMsgLimit(30);
+      if (roomMsgLimit !== 100) {
+        setRoomMsgLimit(100);
         return;
       }
     }
@@ -3027,9 +3162,37 @@ export default function App() {
     }
   };
 
-  // Send Luxury Gift Handler (Admin/Owner bypass + recipient stats + global online celebration)
+  // Send Luxury Gift Handler (Admin/Owner bypass + recipient stats + global online celebration + guest/starter gate)
   const handleSendGift = async (gift: GiftItem, recipientName: string, recipientId?: string) => {
-    const isOwner = isUserAdminOrOwner(currentUser);
+    const me = currentUserRef.current;
+    const isOwner = isUserAdminOrOwner(me);
+
+    if (!isOwner) {
+      if (isGuestUser(me)) {
+        setIsGiftModalOpen(false);
+        setMembershipGateModal({
+          kind: 'guest_login',
+          title: 'سجل الدخول لشراء عضوية',
+          subtitle: 'لإرسال الهدايا والاستفادة من العضويات والرتب، سجّل دخولك أولاً بحساب Google.',
+        });
+        return;
+      }
+      const isPaidRank = !['guest', 'member', ''].includes(String(me.role || ''));
+      if (!isPaidRank && gift.cost > 0) {
+        const alreadyUsed = await checkStarterPerkUsed(me.id, deviceId);
+        if (alreadyUsed) {
+          setIsGiftModalOpen(false);
+          setMembershipGateModal({
+            kind: 'buy_vip',
+            title: 'اشترى عضوية للاستفادة من الميزات',
+            subtitle: 'استخدمت تجربتك المجانية الأولى. اشترك في إحدى الرتب لمواصلة إرسال الهدايا والمزايا الكاملة.',
+          });
+          return;
+        }
+        await consumeStarterPerk(me.id, deviceId, `send_gift_${gift.id}`);
+        toast.info('✨ تم استخدام تجربتك المجانية الأولى لهذه الميزة!');
+      }
+    }
 
     // Bypass coin requirement and recharge modal if Owner or Admin
     if (!isOwner && currentUser.coins < gift.cost) {
@@ -3052,9 +3215,15 @@ export default function App() {
     syncUserProfileToFirebase(updatedUser);
 
     const resolvedRecipientId = recipientId || activeRoom?.hostId || activeRoom?.ownerId;
-    if (resolvedRecipientId && resolvedRecipientId !== currentUser.id) {
-      recordGiftRecipientStats(resolvedRecipientId, gift.cost).catch(() => {});
-    }
+    distributeGiftCoinsAtomic({
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      recipientId: resolvedRecipientId,
+      recipientName,
+      giftCost: gift.cost,
+      giftName: gift.name,
+      isFreeTrialOrOwner: isOwner,
+    }).catch(() => {});
 
     // Track Daily Mission: "إرسال هدية مميزة"
     updateMissionProgress('send_gift', 1);
@@ -3211,36 +3380,88 @@ export default function App() {
     updateMissionProgress('update_profile', 1);
   }, []);
 
+  // Gate helper for paid / rank features: non-Google guests -> Google prompt, Google non-VIP -> 1-time starter perk then VIP upsell
+  const starterGateBusyRef = useRef(false);
+  const runWithStarterOrMemberGate = useCallback(
+    async (featureKey: string, onProceed: () => void) => {
+      const me = currentUserRef.current;
+      if (isUserAdminOrOwner(me)) {
+        onProceed();
+        return;
+      }
+      if (isGuestUser(me)) {
+        setMembershipGateModal({
+          kind: 'guest_login',
+          title: 'سجل الدخول لشراء عضوية',
+          subtitle: 'لتفعيل العضويات، إنشاء الغرف والميزات المتقدمة، سجّل دخولك أولاً بحساب Google.',
+        });
+        return;
+      }
+      const isPaidRank = !['guest', 'member', ''].includes(String(me.role || ''));
+      if (isPaidRank) {
+        onProceed();
+        return;
+      }
+      if (starterGateBusyRef.current) return;
+      starterGateBusyRef.current = true;
+      try {
+        const used = await checkStarterPerkUsed(me.id, deviceId);
+        if (!used) {
+          await consumeStarterPerk(me.id, deviceId, featureKey);
+          toast.info('✨ تم تفعيل تجربتك المجانية الأولى لهذه الميزة!');
+          onProceed();
+          return;
+        }
+        setMembershipGateModal({
+          kind: 'buy_vip',
+          title: 'اشترى عضوية للاستفادة من الميزات',
+          subtitle: 'استنفدت تجربتك المجانية الأولى. يمكنك الترقية لإحدى الرتب الآن للاستمتاع بجميع المزايا بلا قيود.',
+        });
+      } finally {
+        starterGateBusyRef.current = false;
+      }
+    },
+    [deviceId]
+  );
+
   // Create Room Handler
   const handleOpenCreateVoiceRoom = () => {
-    setCreateRoomType('live_audio');
-    setIsCreateRoomOpen(true);
+    void runWithStarterOrMemberGate('create_voice_room', () => {
+      setCreateRoomType('live_audio');
+      setIsCreateRoomOpen(true);
+    });
   };
 
   const handleOpenCreateTextRoom = () => {
-    setCreateRoomType('text_only');
-    setIsCreateRoomOpen(true);
+    void runWithStarterOrMemberGate('create_text_room', () => {
+      setCreateRoomType('text_only');
+      setIsCreateRoomOpen(true);
+    });
   };
 
   const handleCreateRoom = (newRoom: Room, cost: number) => {
-    const isOwnerAccount = isUserAdminOrOwner(currentUserRef.current);
-    if (cost > 0 && !isOwnerAccount) {
-      setCurrentUser(prev => ({
-        ...prev,
-        coins: Math.max(0, prev.coins - cost)
-      }));
-    }
+    const me = currentUserRef.current;
+    const isOwnerAccount = isUserAdminOrOwner(me);
+    const nextUser: User = {
+      ...me,
+      coins: cost > 0 && !isOwnerAccount ? Math.max(0, me.coins - cost) : me.coins,
+      roomsCreatedCount: (me.roomsCreatedCount || 0) + 1,
+    };
+    setCurrentUser(nextUser);
+    syncUserProfileToFirebase(nextUser).catch(() => {});
+
     const created: Room = {
       ...newRoom,
       activeUsers: 1,
       visitorsCount: '1',
-      ownerId: currentUser.id,
-      hostId: currentUser.id,
+      ownerId: me.id,
+      hostId: me.id,
       createdAt: Date.now(),
       isClosed: false,
     };
     setRooms((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
     saveCreatedRoomToFirestore(created).catch(() => {});
+    notifyFriendsRoomCreated(nextUser, created).catch(() => {});
     toast.success(`تم إنشاء غرفة "${created.title}" بنجاح ✨`);
     handleSelectRoom(created);
   };
@@ -3249,7 +3470,7 @@ export default function App() {
     if (!roomId || OFFICIAL_PUBLIC_ROOM_IDS.has(roomId)) return;
     const me = currentUserRef.current;
     await closeRoomInDB(roomId, me.id).catch(() => {});
-    realtimeSocket.sendRoomClosed(roomId, me.id);
+    realtimeSocket.sendRoomClosed(roomId, me.id, 'تم إغلاق الغرفة بواسطة المضيف');
     setRooms((prev) => {
       const next = prev.filter((r) => r.id !== roomId);
       try {
@@ -3257,11 +3478,16 @@ export default function App() {
       } catch {}
       return next;
     });
+    try {
+      const channel = new BroadcastChannel('arab_egypt_chat_bus');
+      channel.postMessage({ type: 'PRIVATE_ROOM_DELETED', payload: { roomId } });
+      channel.close();
+    } catch {}
     if (activeRoomRef.current?.id === roomId) {
       closeAllModals();
       setActiveRoom(null);
     }
-    toast.success('تم إغلاق الغرفة وحذفها بنجاح');
+    toast.success('تم إغلاق الغرفة بواسطة المضيف');
   }, [closeAllModals]);
 
   // Update Speakers on Stage
@@ -3348,16 +3574,21 @@ export default function App() {
     setIsPrivateChatDrawerOpen(true);
   }, [clearUnreadForSender, closeAllModals]);
 
-  // Leave room: Automatically delete private rooms when creator exits (Requirement 7)
+  // Leave room: Immediately close ANY host-created custom room on host exit and eject occupants cleanly
   const handleLeaveRoom = (roomToLeave?: Room | null) => {
     const target = roomToLeave || activeRoom;
+    const me = currentUserRef.current;
     if (target) {
-      if (!target.isPrivate && currentUser?.id) {
-        void markRoomAsReadInDB(currentUser.id, target.id, getServerNowMs());
+      if (!target.isPrivate && me?.id) {
+        void markRoomAsReadInDB(me.id, target.id, getServerNowMs());
       }
-      if (target.isPrivate && (target.ownerId === currentUser.id || target.hostId === currentUser.id)) {
-        setRooms(prev => {
-          const filtered = prev.filter(r => r.id !== target.id);
+      const isCustomRoom = !OFFICIAL_PUBLIC_ROOM_IDS.has(target.id);
+      const isCreatorOrHost = target.ownerId === me.id || target.hostId === me.id;
+      if (isCustomRoom && isCreatorOrHost) {
+        closeRoomInDB(target.id, me.id).catch(() => {});
+        realtimeSocket.sendRoomClosed(target.id, me.id, 'تم إغلاق الغرفة بواسطة المضيف');
+        setRooms((prev) => {
+          const filtered = prev.filter((r) => r.id !== target.id);
           try {
             localStorage.setItem('arab_chat_rooms', JSON.stringify(filtered));
           } catch {}
@@ -3419,11 +3650,29 @@ export default function App() {
 
   // Stable UI callbacks for frozen Home Page / Header / BottomNav (Owner excluded from wallet & VIP purchase screens)
   const openWallet = useCallback(() => {
-    if (isUserAdminOrOwner(currentUserRef.current)) return;
+    const me = currentUserRef.current;
+    if (isUserAdminOrOwner(me)) return;
+    if (isGuestUser(me)) {
+      setMembershipGateModal({
+        kind: 'guest_login',
+        title: 'سجل الدخول لشراء عضوية',
+        subtitle: 'لشحن الكوينز واستخدام المحفظة والعضويات، سجّل دخولك أولاً بحساب Google.',
+      });
+      return;
+    }
     setIsWalletOpen(true);
   }, []);
   const openVip = useCallback(() => {
-    if (isUserAdminOrOwner(currentUserRef.current)) return;
+    const me = currentUserRef.current;
+    if (isUserAdminOrOwner(me)) return;
+    if (isGuestUser(me)) {
+      setMembershipGateModal({
+        kind: 'guest_login',
+        title: 'سجل الدخول لشراء عضوية',
+        subtitle: 'الرتب والعضويات المميزة متاحة لحسابات Google فقط — سجل الدخول الآن للترقية.',
+      });
+      return;
+    }
     setIsVipOpen(true);
   }, []);
   const openProfileTab = useCallback(() => {
@@ -3492,7 +3741,17 @@ export default function App() {
         openFriendRequests();
         return;
       }
-      if (n.kind === 'forum_like' || n.kind === 'forum_comment') {
+      if (n.kind === 'room_created') {
+        closeAllModals();
+        const targetRoom = roomsRef.current.find((r) => r.id === n.refId);
+        if (targetRoom) {
+          handleSelectRoom(targetRoom);
+        } else {
+          toast.info('هذه الغرفة أُغلقت ولم تعد متاحة');
+        }
+        return;
+      }
+      if (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post') {
         closeAllModals();
         setActiveRoom(null);
         setIsLudoFullWindowOpen(false);
@@ -3506,7 +3765,7 @@ export default function App() {
         }
         return;
       }
-      if (n.kind === 'story_like' || n.kind === 'story_comment') {
+      if (n.kind === 'story_like' || n.kind === 'story_comment' || n.kind === 'story') {
         closeAllModals();
         setActiveRoom(null);
         setIsLudoFullWindowOpen(false);
@@ -3520,7 +3779,7 @@ export default function App() {
         }
       }
     },
-    [closeAllModals, openFriendRequests]
+    [closeAllModals, openFriendRequests, handleSelectRoom]
   );
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);
@@ -5069,6 +5328,96 @@ export default function App() {
         onRequestJoin={handleRequestJoinPrivateRoom}
       />
 
+      {/* Non-Google Guest / Starter-Perk Exhausted Membership Gate Modal */}
+      {membershipGateModal && (
+        <div
+          dir="rtl"
+          onClick={() => setMembershipGateModal(null)}
+          className="fixed inset-0 z-[360] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl overflow-hidden bg-white dark:bg-slate-900 border border-purple-200 dark:border-amber-400/30 shadow-2xl text-right"
+          >
+            <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between gap-2 text-[#2A1747] dark:text-amber-50">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-white/80 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-amber-500">
+                  👑
+                </span>
+                <h3 className="text-sm font-black">{membershipGateModal.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMembershipGateModal(null)}
+                className="p-1.5 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 leading-relaxed">
+                {membershipGateModal.subtitle}
+              </p>
+              <div className="flex items-center gap-2">
+                {membershipGateModal.kind === 'guest_login' ? (
+                  <button
+                    type="button"
+                    disabled={isGateGoogleSigningIn}
+                    onClick={async () => {
+                      if (isGateGoogleSigningIn) return;
+                      setIsGateGoogleSigningIn(true);
+                      try {
+                        const res = await signInWithGoogle(currentUserRef.current);
+                        if (res.success && res.user) {
+                          localStorage.setItem('shat_masr_has_entered', 'true');
+                          localStorage.setItem('arab_chat_user', JSON.stringify(res.user));
+                          syncUserProfileToFirebase(res.user).catch(() => {});
+                          handleSwitchUser(res.user);
+                          setMembershipGateModal(null);
+                          toast.success('تم تسجيل الدخول بحساب Google بنجاح ✅');
+                        } else {
+                          setMembershipGateModal(null);
+                          openExclusiveAuthModal();
+                        }
+                      } catch {
+                        setMembershipGateModal(null);
+                        openExclusiveAuthModal();
+                      } finally {
+                        setIsGateGoogleSigningIn(false);
+                      }
+                    }}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#F9D678] via-[#EAB338] to-[#C98515] text-[#2A1700] text-xs font-black shadow-md hover:brightness-105 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isGateGoogleSigningIn ? 'جاري التسجيل...' : 'سجل بجوجل الآن'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembershipGateModal(null);
+                      setIsVipOpen(true);
+                    }}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#5B21B6] via-[#7C3AED] to-[#D97706] text-white text-xs font-black shadow-md hover:brightness-110 transition cursor-pointer"
+                  >
+                    شوف الرتب 👑
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMembershipGateModal(null)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* Top 10 Leaderboard (الكبار) Modal */}
       <LeaderboardModal
@@ -5163,6 +5512,41 @@ export default function App() {
                 إلغاء
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* VIP Activation Celebration Fireworks Modal */}
+      {vipCelebrationRankName && (
+        <div
+          dir="rtl"
+          onClick={() => setVipCelebrationRankName(null)}
+          className="fixed inset-0 z-[410] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border-2 border-amber-400 rounded-3xl p-6 text-center space-y-4 shadow-2xl"
+          >
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-purple-600 text-white flex items-center justify-center mx-auto shadow-lg">
+              <Crown className="w-9 h-9" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-black text-slate-900 dark:text-amber-100">
+                مبروك بقيت VIP {vipCelebrationRankName}! 🎉
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                تم تفعيل رتبتك الجديدة وإضافة الكوينز المجانية بنجاح. استمتع بجميع المميزات الحصرية في شات مصر!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVipCelebrationRankName(null)}
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-purple-600 text-white text-xs font-black shadow-md cursor-pointer"
+            >
+              ابدأ الاستمتاع بالمميزات ✨
+            </button>
           </div>
         </div>
       )}

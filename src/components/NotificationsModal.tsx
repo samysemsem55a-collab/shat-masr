@@ -26,24 +26,46 @@ interface NotificationsModalProps {
 }
 
 function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
-  if (kind === 'forum_like' || kind === 'forum_comment') {
+  if (kind === 'forum_post' || kind === 'forum_like' || kind === 'forum_comment') {
     return {
-      icon: kind === 'forum_like' ? '🌸' : '💬',
+      icon: kind === 'forum_post' ? '📝' : kind === 'forum_like' ? '🌸' : '💬',
       catLabel: 'المنتدى',
-      title: kind === 'forum_like' ? 'إعجاب في المنتدى' : 'تعليق في المنتدى',
+      title:
+        kind === 'forum_post'
+          ? 'منشور جديد في المنتدى'
+          : kind === 'forum_like'
+          ? 'إعجاب في المنتدى'
+          : 'تعليق في المنتدى',
       badgeClass: 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-950/70 dark:text-pink-200 dark:border-pink-800',
       accentBorderClass: 'border-r-4 border-r-pink-500',
       iconBgClass: 'bg-pink-100/90 dark:bg-pink-950/60 border-pink-200 dark:border-pink-800',
     };
   }
-  if (kind === 'story_like' || kind === 'story_comment') {
+  if (kind === 'story' || kind === 'story_like' || kind === 'story_comment' || kind === 'story_view' || kind === 'story_follow') {
     return {
-      icon: kind === 'story_like' ? '📸' : '💜',
+      icon: kind === 'story' ? '✨' : kind === 'story_like' ? '📸' : '💜',
       catLabel: 'القصص',
-      title: kind === 'story_like' ? 'إعجاب بقصتك' : 'تعليق على قصتك',
+      title:
+        kind === 'story'
+          ? 'قصة جديدة من صديق'
+          : kind === 'story_like'
+          ? 'إعجاب بقصتك'
+          : kind === 'story_view'
+          ? 'مشاهدة لقصتك'
+          : 'تعليق على قصتك',
       badgeClass: 'bg-violet-100 text-violet-800 border-violet-300 dark:bg-violet-950/70 dark:text-violet-200 dark:border-violet-800',
       accentBorderClass: 'border-r-4 border-r-violet-500',
       iconBgClass: 'bg-violet-100/90 dark:bg-violet-950/60 border-violet-200 dark:border-violet-800',
+    };
+  }
+  if (kind === 'room_created') {
+    return {
+      icon: '🎙️',
+      catLabel: 'الغرف',
+      title: 'غرفة جديدة من صديق',
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
+      accentBorderClass: 'border-r-4 border-r-amber-500',
+      iconBgClass: 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800',
     };
   }
   if (kind === 'friend_request') {
@@ -89,7 +111,17 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   notificationBgPresetId,
   onNotificationClick,
 }) => {
-  const allowedKinds = new Set(['forum_like', 'forum_comment', 'story_like', 'story_comment', 'story_view', 'story_follow']);
+  const allowedKinds = new Set([
+    'forum_post',
+    'forum_like',
+    'forum_comment',
+    'story',
+    'story_like',
+    'story_comment',
+    'story_view',
+    'story_follow',
+    'room_created',
+  ]);
   const highlightedSet = new Set(highlightedUnreadIds);
   const activePreset = getNotificationBgPresetById(notificationBgPresetId);
 
@@ -144,12 +176,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-indigo-600 via-purple-600 to-violet-700 dark:from-indigo-950 dark:via-purple-950 dark:to-slate-950 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between gap-2">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-white/15 text-white flex items-center justify-center border border-white/25 shrink-0 backdrop-blur-xs">
+            <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-white/15 text-purple-700 dark:text-amber-300 flex items-center justify-center border border-purple-200/80 dark:border-white/25 shrink-0 backdrop-blur-xs">
               <Bell className="w-4 h-4" />
             </div>
-            <h3 className="text-sm font-black text-white truncate drop-shadow-xs">إشعارات المنتدى والقصص</h3>
+            <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-50 truncate">إشعارات المنتدى والقصص والغرف</h3>
             {badgeCount > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-rose-600 border border-white/60 text-white text-[10px] font-black tabular-nums shrink-0">
                 {badgeCount > 99 ? '99+' : badgeCount}
@@ -175,7 +207,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 مسح الكل
               </button>
             )}
-            <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
+            <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 transition cursor-pointer backdrop-blur-xs">
               <X className="w-4 h-4" />
             </button>
           </div>

@@ -25,7 +25,10 @@ import {
   MoreVertical,
   Share2,
   Radio,
-  Mic
+  Mic,
+  Flag,
+  RefreshCw,
+  Check
 } from 'lucide-react';
 import { Room, User, ForumPost, ForumComment, SharedRoomMission, Friend } from '../types/chat';
 import {
@@ -43,7 +46,9 @@ import {
   subscribeToFriendsList,
   sendDirectMessage,
   subscribeToAllRoomsTypingFromRTDB,
-  subscribeToAllRoomLastMessages
+  subscribeToAllRoomLastMessages,
+  getForumPostById,
+  submitUserReport
 } from '../services/firebase';
 import { isUserAdminOrOwner } from '../data/seedData';
 import { getRankDisplayMeta } from '../utils/userRanks';
@@ -56,6 +61,7 @@ import { sounds } from '../utils/soundEffects';
 import { realtimeSocket, AllRoomsTypingMap } from '../services/realtimeSocket';
 import { formatRelativeArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
 import { toast } from '../utils/appToast';
+import { suggestForumImagesForText, ForumSuggestedImage } from '../data/forumImageSuggestions';
 
 interface RoomsViewProps {
   rooms: Room[];
@@ -91,23 +97,44 @@ interface RoomsViewProps {
   onConsumeStoryJump?: () => void;
 }
 
-const CircularEgyptFlagEmblem: React.FC<{ sizeClass?: string }> = ({ sizeClass = 'w-10 h-10 sm:w-11 sm:h-11' }) => (
-  <span
-    aria-label="علم مصر"
-    className={`flag-wave-emblem relative ${sizeClass} rounded-full overflow-hidden border-2 border-amber-200/95 shadow-[0_2px_10px_rgba(0,0,0,0.28)] shrink-0`}
-  >
-    <svg viewBox="0 0 64 64" className="w-full h-full block" xmlns="http://www.w3.org/2000/svg">
-      <rect y="0" width="64" height="21.5" fill="#CE1126" />
-      <rect y="21.5" width="64" height="21" fill="#FFFFFF" />
-      <rect y="42.5" width="64" height="21.5" fill="#111827" />
-      <path
-        d="M32 23.5c-2.2 0-3.6 1.6-3.8 3.6l-2.6 1.4 1.2 4.1 2.7-1.1c.4 1.9 1.5 3.1 2.5 3.5 1-.4 2.1-1.6 2.5-3.5l2.7 1.1 1.2-4.1-2.6-1.4c-.2-2-1.6-3.6-3.8-3.6z"
-        fill="#C09300"
-      />
-      <ellipse cx="32" cy="32" rx="1.6" ry="3.2" fill="#EAB308" />
-    </svg>
-  </span>
-);
+const REAL_EGYPT_FLAG_SRC = '/assets/aistudio/images__6__6d08eb2b.jpeg';
+const FORUM_FLAG_SRC = '/assets/aistudio/IMG-20261206-WA8488_db88a76c.jpg';
+
+const WavingRealFlagEmblem: React.FC<{
+  variant?: 'egypt' | 'forum';
+  sizeClass?: string;
+}> = ({ variant = 'egypt', sizeClass = 'w-14 h-9 sm:w-16 sm:h-10' }) => {
+  const src = variant === 'forum' ? FORUM_FLAG_SRC : REAL_EGYPT_FLAG_SRC;
+  const label = variant === 'forum' ? 'علم منتدى شات مصر' : 'علم مصر';
+  const slices = 6;
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className={`flag-wave-emblem relative ${sizeClass} rounded-lg overflow-hidden border border-amber-200/90 shadow-[0_3px_10px_rgba(0,0,0,0.32)] shrink-0 bg-slate-900 select-none`}
+    >
+      <span className="relative flex w-full h-full">
+        {Array.from({ length: slices }).map((_, idx) => {
+          const leftPct = (idx / (slices - 1)) * 100;
+          return (
+            <span
+              key={idx}
+              aria-hidden="true"
+              className="flag-cloth-slice block h-full flex-1 bg-no-repeat"
+              style={{
+                backgroundImage: `url('${src}')`,
+                backgroundSize: `${slices * 100}% 100%`,
+                backgroundPosition: `${leftPct}% 50%`,
+                animationDelay: `${idx * 110}ms`,
+              }}
+            />
+          );
+        })}
+      </span>
+      <span aria-hidden="true" className="flag-wave-sheen absolute inset-0 pointer-events-none" />
+    </span>
+  );
+};
 
 
 const ForumCommentsModal: React.FC<{
@@ -156,21 +183,21 @@ const ForumCommentsModal: React.FC<{
         className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-[#1E293B] dark:text-slate-100"
       >
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-[#9d174d] via-[#be185d] to-[#db2777] text-white border-b border-rose-400/40 flex items-center justify-between shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-white/20 border border-white/30 text-white flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center">
               <MessageCircle className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-white">التعليقات على منشور {post.authorName}</h3>
-              <p className="text-[11px] text-rose-100">{comments.length} تعليق</p>
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-100">التعليقات على منشور {post.authorName}</h3>
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 font-semibold">{comments.length} تعليق</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 text-[#2A1747] dark:text-amber-50 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -241,7 +268,7 @@ const ForumCommentsModal: React.FC<{
                         }}
                         className="text-xs hover:underline truncate cursor-pointer text-right inline-flex items-center gap-1"
                       >
-                        <span className={commentRankMeta.isPrivileged ? commentRankMeta.nameColorClass : 'font-black text-slate-900 dark:text-white'}>
+                        <span className={`${commentRankMeta.nameFontClass} ${commentRankMeta.isPrivileged ? commentRankMeta.nameColorClass : 'font-black text-slate-900 dark:text-white'}`}>
                           {c.authorName}
                         </span>
                         {(c.authorVerified || resolvedRole === 'owner') && (
@@ -333,21 +360,21 @@ const ForumLikesModal: React.FC<{
         className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] text-[#1E293B] dark:text-slate-100"
       >
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-[#9d174d] via-[#be185d] to-[#db2777] text-white border-b border-rose-400/40 flex items-center justify-between shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-white/20 border border-white/30 text-white flex items-center justify-center">
-              <Heart className="w-4 h-4 fill-white text-white" />
+            <div className="w-9 h-9 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-rose-600 dark:text-rose-300 flex items-center justify-center">
+              <Heart className="w-4 h-4 fill-current" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-white">المعجبون بالمنشور</h3>
-              <p className="text-[11px] text-rose-100">{Math.max(likedIds.length, post.likesCount || 0)} إعجاب</p>
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-100">المعجبون بالمنشور</h3>
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 font-semibold">{Math.max(likedIds.length, post.likesCount || 0)} إعجاب</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 text-[#2A1747] dark:text-amber-50 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -564,21 +591,21 @@ const ForumViewersModal: React.FC<{
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] text-[#1E293B] dark:text-slate-100"
       >
-        <div className="p-4 bg-gradient-to-l from-[#9d174d] via-[#be185d] to-[#db2777] text-white border-b border-rose-400/40 flex items-center justify-between shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-white/20 border border-white/30 text-white flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center">
               <Eye className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-white">المشاهدون للمنشور</h3>
-              <p className="text-[11px] text-rose-100">شافه {totalViews} عضو</p>
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-100">المشاهدون للمنشور</h3>
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 font-semibold">شافه {totalViews} عضو</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 text-[#2A1747] dark:text-amber-50 flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -751,6 +778,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   const [confirmCloseRoom, setConfirmCloseRoom] = useState<Room | null>(null);
   const [sharePostModal, setSharePostModal] = useState<ForumPost | null>(null);
   const [friendsList, setFriendsList] = useState<Friend[]>([]);
+  const [suggestVariantSeed, setSuggestVariantSeed] = useState(0);
+  const [previewSuggestedImage, setPreviewSuggestedImage] = useState<ForumSuggestedImage | null>(null);
+  const [reportForumPostModal, setReportForumPostModal] = useState<ForumPost | null>(null);
+  const [isSubmittingForumReport, setIsSubmittingForumReport] = useState(false);
   const [highlightedPostId, setHighlightedPostId] = useState<string | null>(() => {
     try {
       const p = new URLSearchParams(window.location.search).get('post');
@@ -873,15 +904,11 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
   useEffect(() => {
     if (!pendingForumJump?.postId) return;
+    let cancelled = false;
     setForumFilter('all');
     const found = forumPosts.some((p) => p.id === pendingForumJump.postId);
-    if (!found && forumLimit < 60) {
-      setForumLimit(60);
-      return;
-    }
-    if (!found && forumPosts.length === 0) return;
-    setHighlightedPostId(pendingForumJump.postId);
     if (found) {
+      setHighlightedPostId(pendingForumJump.postId);
       if (pendingForumJump.openSection === 'likes') {
         setCommentsModalPostId(null);
         setLikesModalPostId(pendingForumJump.postId);
@@ -889,9 +916,42 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         setLikesModalPostId(null);
         setCommentsModalPostId(pendingForumJump.postId);
       }
+      onConsumeForumJump?.();
+      return;
     }
-    onConsumeForumJump?.();
-  }, [pendingForumJump?.seq, pendingForumJump?.postId, pendingForumJump?.openSection, forumPosts, forumLimit, onConsumeForumJump]);
+
+    getForumPostById(pendingForumJump.postId)
+      .then((directPost) => {
+        if (cancelled) return;
+        if (!directPost) {
+          toast.error('اتمسح — هذا المنشور لم يعد متاحاً');
+          onConsumeForumJump?.();
+          return;
+        }
+        setForumPosts((prev) =>
+          prev.some((p) => p.id === directPost.id) ? prev : [directPost, ...prev]
+        );
+        setHighlightedPostId(directPost.id);
+        if (pendingForumJump.openSection === 'likes') {
+          setCommentsModalPostId(null);
+          setLikesModalPostId(directPost.id);
+        } else {
+          setLikesModalPostId(null);
+          setCommentsModalPostId(directPost.id);
+        }
+        onConsumeForumJump?.();
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast.error('اتمسح — هذا المنشور لم يعد متاحاً');
+          onConsumeForumJump?.();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingForumJump?.seq, pendingForumJump?.postId, pendingForumJump?.openSection, forumPosts, onConsumeForumJump]);
 
   // Record real unique views ONLY when a post actually enters the user's viewport (strictly once per viewer)
   useEffect(() => {
@@ -1208,30 +1268,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
       {/* 2. Top Compact Rooms Strip: Dual Create Buttons + Egypt 1 & 2 + Newly Created Member/Voice Rooms */}
       <div id="home-rooms-section" className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl mt-1 p-2 sm:p-2.5 shadow-sm">
-        {(() => {
-          const totalPublicUnread = visibleRooms.reduce(
-            (sum, r) => sum + Math.max(0, Number(roomUnreadCounts[r.id]) || 0),
-            0
-          );
-          return (
-            <div className="flex items-center justify-between gap-2 mb-2 px-3 py-2 rounded-xl bg-gradient-to-l from-sky-600 via-blue-600 to-indigo-600 dark:from-sky-900 dark:via-blue-950 dark:to-indigo-950 text-white shadow-xs">
-              <div className="flex items-center gap-1.5 text-xs font-black text-white drop-shadow-xs">
-                <MessageSquare className="w-3.5 h-3.5 text-sky-100" />
-                <span>غرف الدردشة العامة</span>
-              </div>
-              {totalPublicUnread > 0 ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 border border-white/60 text-white text-[10px] font-black shadow-2xs tabular-nums">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  <span>{totalPublicUnread > 99 ? '99+' : totalPublicUnread} رسالة عام جديدة</span>
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-bold text-white">
-                  مباشر الآن
-                </span>
-              )}
-            </div>
-          );
-        })()}
 
         {/* Dual Equal Full-Width Create Room Action Buttons */}
         <div dir="rtl" className="grid grid-cols-2 gap-2 mb-2">
@@ -1324,23 +1360,35 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                           className="absolute inset-0 rounded-xl bg-amber-300/75 motion-safe:animate-ping pointer-events-none"
                         />
                       )}
-                      <div
-                        className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
-                          isRoomPulsing
-                            ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
-                            : 'bg-white/20 border-white/40'
-                        }`}
-                      >
-                        {isLiveAudio ? (
+                      {isLiveAudio ? (
+                        <div
+                          className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
+                            isRoomPulsing
+                              ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
+                              : 'bg-white/20 border-white/40'
+                          }`}
+                        >
                           <Mic className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                        ) : room.id === 'room_egypt' || room.id === 'room_egypt2' ? (
-                          <CircularEgyptFlagEmblem sizeClass="w-9 h-9 sm:w-10 sm:h-10" />
-                        ) : isEgypt1 ? (
-                          <MessageSquare className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                        ) : (
-                          <Flame className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                        )}
-                      </div>
+                        </div>
+                      ) : room.id === 'room_egypt' || room.id === 'room_egypt2' ? (
+                        <div className="relative p-0.5 rounded-xl bg-black/20 backdrop-blur-xs border border-amber-200/60 shadow-sm">
+                          <WavingRealFlagEmblem variant="egypt" sizeClass="w-12 h-8 sm:w-14 sm:h-9" />
+                        </div>
+                      ) : (
+                        <div
+                          className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
+                            isRoomPulsing
+                              ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
+                              : 'bg-white/20 border-white/40'
+                          }`}
+                        >
+                          {isEgypt1 ? (
+                            <MessageSquare className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
+                          ) : (
+                            <Flame className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
+                          )}
+                        </div>
+                      )}
                       {isRoomPulsing && (
                         <span
                           key={newMsgCount}
@@ -1568,31 +1616,18 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         
         {/* Main Column: منتدى التعارف والتواصل الاجتماعي */}
         <div className={`${isStrictOwner ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-3`}>
-          {/* Forum Header Banner Strip Only (Pink/Rose) + Clean Neutral Body/Composer/Feed */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-            {/* Rich Pink/Rose Forum Header Banner Strip Only */}
-            <div
-              style={{
-                background: 'linear-gradient(135deg, #831843 0%, #be185d 45%, #db2777 80%, #ec4899 100%)',
-              }}
-              className="relative overflow-hidden bg-gradient-to-br from-[#831843] via-[#be185d] to-[#ec4899] px-3.5 py-3 text-white border-b border-rose-400/30"
-            >
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.28),transparent_55%)] pointer-events-none"
-              />
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-black/30 via-transparent to-white/10 pointer-events-none"
-              />
+          {/* Soft Gold/Purple Forum Header Banner Strip + Clean Neutral Body/Composer/Feed */}
+          <div className="bg-white dark:bg-slate-900 border border-purple-200/70 dark:border-purple-900/50 rounded-2xl overflow-hidden shadow-sm">
+            {/* Soft Gold & Purple Forum Header Banner Strip */}
+            <div className="relative overflow-hidden bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] px-3.5 py-3 text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35">
               <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <CircularEgyptFlagEmblem sizeClass="w-10 h-10 sm:w-11 sm:h-11" />
+                  <WavingRealFlagEmblem variant="forum" sizeClass="w-14 h-9 sm:w-16 sm:h-10" />
                   <div className="min-w-0">
-                    <h1 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5 drop-shadow-xs">
+                    <h1 className="text-xs sm:text-sm font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1.5">
                       <span>منتدى التعارف والتواصل الاجتماعي الراقي</span>
                     </h1>
-                    <p className="text-[10.5px] text-rose-50/95 mt-0.5 font-medium">
+                    <p className="text-[10.5px] text-purple-900/80 dark:text-amber-100/80 mt-0.5 font-semibold">
                       شارك خاطرة تعارف، صورة لطيفة، أو ابدأ محادثة خاصة فورية 🌸
                     </p>
                   </div>
@@ -1602,14 +1637,14 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => onOpenNotifications?.()}
-                      className="px-2.5 py-1 rounded-full bg-white text-[#be185d] hover:bg-rose-50 text-[10px] font-black flex items-center gap-1 shadow-xs tabular-nums cursor-pointer transition"
+                      className="px-2.5 py-1 rounded-full bg-white dark:bg-white/15 text-purple-900 dark:text-amber-100 hover:bg-purple-50 border border-purple-200/80 dark:border-white/20 text-[10px] font-black flex items-center gap-1 shadow-xs tabular-nums cursor-pointer transition"
                       title="عرض إشعارات المنتدى غير المقروءة"
                     >
                       <span>🔔</span>
                       <span>{unreadForumNotifsCount > 99 ? '99+' : unreadForumNotifsCount}</span>
                     </button>
                   )}
-                  <span className="px-2.5 py-1 rounded-full bg-black/30 backdrop-blur-xs border border-white/30 text-white text-[10px] font-black">
+                  <span className="px-2.5 py-1 rounded-full bg-white/85 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 text-[10px] font-black shadow-2xs">
                     {filteredPosts.length} مشاركة
                   </span>
                 </div>
@@ -1676,28 +1711,155 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   )}
 
                   {postImageUrl && (
-                    <div className="relative inline-block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 shadow-xs">
-                      <img src={postImageUrl} alt="معاينة الصورة" className="max-h-36 w-auto object-contain" />
+                    <div className="p-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img src={postImageUrl} alt="الصورة المرفقة" className="w-20 h-12 rounded-lg object-cover border border-emerald-300 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-black text-emerald-800 dark:text-emerald-200 block">
+                            ✅ صورة معتمدة ومرفقة للمنشور
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImageUrl(postImageUrl)}
+                            className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                          >
+                            🔍 معاينة بالحجم الكامل
+                          </button>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setPostImageUrl('')}
-                        className="absolute top-1 left-1 w-6 h-6 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[10px] font-black hover:bg-rose-200 cursor-pointer shrink-0"
                         title="إزالة الصورة"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        إزالة ✕
                       </button>
                     </div>
                   )}
 
+                  {(() => {
+                    const suggestedImages = suggestForumImagesForText(postText, suggestVariantSeed);
+                    if (suggestedImages.length === 0) return null;
+                    const activePreview = previewSuggestedImage || suggestedImages[0];
+                    return (
+                      <div className="p-2.5 rounded-xl bg-purple-50/75 dark:bg-slate-800/90 border border-purple-200 dark:border-purple-800/60 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[11px] font-black text-purple-900 dark:text-amber-200 flex items-center gap-1">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                            <span>صورة تعبيرية للمنتدى ({activePreview.title}):</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextSeed = suggestVariantSeed + 1;
+                              setSuggestVariantSeed(nextSeed);
+                              const refreshed = suggestForumImagesForText(postText, nextSeed);
+                              if (refreshed[0]) setPreviewSuggestedImage(refreshed[0]);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-700 text-purple-700 dark:text-purple-300 text-[10px] font-black inline-flex items-center gap-1 hover:bg-purple-100 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>تبديل صورة أخرى</span>
+                          </button>
+                        </div>
+
+                        {/* Interactive Preview Box with Preview / Accept / Swap / Attach */}
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-white dark:bg-slate-900 rounded-xl p-2 border border-purple-200/80 dark:border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImageUrl(activePreview.dataUrl)}
+                            className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 cursor-zoom-in group"
+                            title="اضغط للمعاينة بالحجم الكامل"
+                          >
+                            <img
+                              src={activePreview.dataUrl}
+                              alt={activePreview.title}
+                              className="w-full sm:w-44 h-24 object-cover bg-slate-900"
+                            />
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-white text-[9px] font-bold">
+                              🔍 معاينة
+                            </span>
+                          </button>
+                          <div className="flex-1 min-w-0 space-y-1.5 text-right">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-200 text-[10px] font-black">
+                                {activePreview.badge}
+                              </span>
+                              <span className="text-[11px] font-black text-slate-800 dark:text-white truncate">
+                                {activePreview.subtitle}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImageUrl(activePreview.dataUrl)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-100 text-[10.5px] font-black cursor-pointer"
+                              >
+                                👁️ معاينة
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPostImageUrl(activePreview.dataUrl);
+                                  toast.success('تم اعتماد وإرفاق الصورة التعبيرية بالمنشور ✨');
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black inline-flex items-center gap-1 cursor-pointer transition ${
+                                  postImageUrl === activePreview.dataUrl
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-purple-600 hover:bg-purple-500 text-white'
+                                }`}
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>{postImageUrl === activePreview.dataUrl ? 'معتمدة ومرفقة' : 'اعتماد وإرفاق'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                          {suggestedImages.map((sug) => {
+                            const isSelectedPreview = activePreview.id === sug.id;
+                            const isAttached = postImageUrl === sug.dataUrl;
+                            return (
+                              <button
+                                key={sug.id}
+                                type="button"
+                                onClick={() => setPreviewSuggestedImage(sug)}
+                                className={`relative shrink-0 rounded-xl overflow-hidden border transition-all cursor-pointer text-right ${
+                                  isAttached
+                                    ? 'border-emerald-600 ring-2 ring-emerald-400/70'
+                                    : isSelectedPreview
+                                    ? 'border-purple-600 ring-2 ring-purple-400/60'
+                                    : 'border-slate-200 dark:border-slate-700 hover:border-purple-400'
+                                }`}
+                                title={sug.title}
+                              >
+                                <img
+                                  src={sug.dataUrl}
+                                  alt={sug.title}
+                                  className="w-24 h-14 object-cover bg-slate-900"
+                                />
+                                <span className="absolute bottom-0 inset-x-0 px-1 py-0.5 bg-black/65 text-white text-[9px] font-black truncate">
+                                  {sug.badge}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => forumImageInputRef.current?.click()}
                         className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-rose-700 dark:text-rose-300 text-[11px] font-black flex items-center gap-1 cursor-pointer transition"
                       >
                         <ImageIcon className="w-3.5 h-3.5" />
-                        <span>إضافة صورة</span>
+                        <span>رفع صورة من جهازك</span>
                       </button>
                       {!postText.trim() && !postImageUrl && (
                         <button
@@ -1867,7 +2029,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                             <button
                               type="button"
                               onClick={() => onOpenUserProfile?.(peerForDm)}
-                              className={`text-xs sm:text-sm truncate cursor-pointer hover:underline ${authorRankMeta.nameColorClass}`}
+                              className={`text-xs sm:text-sm truncate cursor-pointer hover:underline ${authorRankMeta.nameFontClass} ${authorRankMeta.nameColorClass}`}
                             >
                               {post.authorName}
                             </button>
@@ -1943,7 +2105,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                         </button>
 
                         {openPostMenuId === post.id && (
-                          <div className="absolute left-0 top-full mt-1 w-44 bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/60 rounded-xl shadow-xl py-1 z-[100] text-right">
+                          <div className="absolute left-0 top-full mt-1 w-48 bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/60 rounded-xl shadow-xl py-1 z-[100] text-right">
                             <button
                               type="button"
                               onClick={() => {
@@ -1959,6 +2121,19 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                               <Share2 className="w-3.5 h-3.5" />
                               <span>مشاركة في الخاص</span>
                             </button>
+                            {post.authorId !== currentUser.id && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenPostMenuId(null);
+                                  setReportForumPostModal(post);
+                                }}
+                                className="w-full px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Flag className="w-3.5 h-3.5" />
+                                <span>إبلاغ عن المنشور 🚩</span>
+                              </button>
+                            )}
                             {canDelete && (
                               <button
                                 type="button"
@@ -2374,6 +2549,67 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
               >
                 إلغاء
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Forum Post Report Reason Modal (z-[215]) */}
+      {reportForumPostModal && (
+        <div
+          dir="rtl"
+          onClick={() => !isSubmittingForumReport && setReportForumPostModal(null)}
+          className="fixed inset-0 z-[215] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 rounded-3xl p-4 shadow-2xl space-y-3 text-right"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+              <div className="flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-600" />
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">إبلاغ عن منشور {reportForumPostModal.authorName}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportForumPostModal(null)}
+                className="p-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">اختر سبب البلاغ ليصل مباشرة إلى لوحة الإدارة:</p>
+            <div className="space-y-1.5">
+              {(['شتيمة', 'مضايقة', 'محتوى غير لائق', 'حساب وهمي'] as const).map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  disabled={isSubmittingForumReport}
+                  onClick={async () => {
+                    setIsSubmittingForumReport(true);
+                    try {
+                      const res = await submitUserReport({
+                        reporterId: currentUser.id,
+                        reporterName: currentUser.name,
+                        reportedUserId: reportForumPostModal.authorId,
+                        reportedUserName: reportForumPostModal.authorName,
+                        reason,
+                        details: (reportForumPostModal.text || 'منشور في المنتدى').slice(0, 140),
+                        contextType: 'forum',
+                        contextId: reportForumPostModal.id,
+                        timestamp: Date.now(),
+                      });
+                      setReportForumPostModal(null);
+                      toast.success(res.autoMuted ? 'تم استلام البلاغ وتطبيق الكتم الوقائي 🛡️' : 'تم إرسال البلاغ للإدارة بنجاح 🚩');
+                    } finally {
+                      setIsSubmittingForumReport(false);
+                    }
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100 text-xs font-black text-right flex items-center justify-between cursor-pointer disabled:opacity-50"
+                >
+                  <span>{reason}</span>
+                  <span>🚩</span>
+                </button>
+              ))}
             </div>
           </div>
         </div>

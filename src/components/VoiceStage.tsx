@@ -13,7 +13,10 @@ import {
   VolumeX, 
   UserPlus, 
   Check, 
-  X as XIcon
+  X as XIcon,
+  Shield,
+  Users,
+  Wifi
 } from 'lucide-react';
 import { SpeakerSeat, User, Room } from '../types/chat';
 import { sounds } from '../utils/soundEffects';
@@ -24,28 +27,37 @@ import { toast } from '../utils/appToast';
 interface VoiceStageProps {
   room: Room;
   currentUser: User;
+  activeUsersCount?: number;
   onUpdateSpeakers: (newSpeakers: SpeakerSeat[]) => void;
   onSendSystemMessage: (content: string) => void;
   onOpenOnlineUsers: () => void;
   onOpenUserProfile: (user: User) => void;
+  onKickFromRoom?: (userId: string, userName: string) => void;
+  onCloseVoiceRoom?: () => void;
 }
 
 export const VoiceStage: React.FC<VoiceStageProps> = ({
   room,
   currentUser,
+  activeUsersCount,
   onUpdateSpeakers,
   onSendSystemMessage,
   onOpenOnlineUsers,
   onOpenUserProfile,
+  onKickFromRoom,
+  onCloseVoiceRoom,
 }) => {
   const [speakers, setSpeakers] = useState<SpeakerSeat[]>(room.speakers || []);
   const [isMicOn, setIsMicOn] = useState<boolean>(true);
   const [isVideoOn, setIsVideoOn] = useState<boolean>(false);
   const [handRaised, setHandRaised] = useState<boolean>(false);
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
-  const [isVoiceChatActive, setIsVoiceChatActive] = useState<boolean>(room.isVoiceActive);
+  const [isVoiceChatActive, setIsVoiceChatActive] = useState<boolean>(room.isVoiceActive !== false);
   const [isLiveBroadcasting, setIsLiveBroadcasting] = useState<boolean>(room.isLiveBroadcasting !== false);
   const [speakingMap, setSpeakingMap] = useState<Record<string, boolean>>({});
+  const [isHostControlsOpen, setIsHostControlsOpen] = useState<boolean>(false);
+  const [isReconnectingVoice, setIsReconnectingVoice] = useState<boolean>(false);
+  const [allowRaiseHand, setAllowRaiseHand] = useState<boolean>(true);
 
   // Real microphone & WebRTC peer refs
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -58,9 +70,18 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   // Pending mic/camera requests from listeners (starts empty, real users only)
   const [micRequests, setMicRequests] = useState<{ id: string; user: User; type?: 'mic' | 'camera' }[]>([]);
 
-  // Host control strictly for the user who created the room
-  const isHost = Boolean((room.ownerId && room.ownerId === currentUser.id) || (room.hostId && room.hostId === currentUser.id));
+  // Host control strictly for the user who created the room or admin/owner
+  const isHost = Boolean(
+    (room.ownerId && room.ownerId === currentUser.id) ||
+    (room.hostId && room.hostId === currentUser.id) ||
+    currentUser.role === 'owner' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'super_admin' ||
+    (room.moderators || []).includes(currentUser.id)
+  );
   const mySeat = speakers.find(s => s.user?.id === currentUser.id);
+  const mySeatRef = useRef(mySeat);
+  mySeatRef.current = mySeat;
 
   const [selectedSeatAction, setSelectedSeatAction] = useState<SpeakerSeat | null>(null);
   const [stageNotice, setStageNotice] = useState<string | null>(null);
@@ -133,6 +154,27 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
       }
       audioEl.srcObject = remoteStream;
       audioEl.play().catch(() => {});
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+        setIsReconnectingVoice(true);
+        try {
+          if (typeof pc.restartIce === 'function') pc.restartIce();
+        } catch {}
+        if (localStreamRef.current) {
+          realtimeSocket.sendLiveAudioSignal(room.id, peerId, {
+            kind: 'speaker-ready',
+            fromUserId: currentUser.id,
+          });
+        } else {
+          realtimeSocket.sendLiveAudioSignal(room.id, peerId, {
+            kind: 'listener-hello',
+            fromUserId: currentUser.id,
+          });
+        }
+      } else if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        setIsReconnectingVoice(false);
+      }
     };
     peersRef.current.set(peerId, pc);
     return pc;
@@ -247,10 +289,35 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
       } catch {}
     });
 
+    const handleOnlineReconnect = () => {
+      setIsReconnectingVoice(true);
+      if (mySeatRef.current && localStreamRef.current) {
+        realtimeSocket.sendLiveAudioSignal(room.id, undefined, {
+          kind: 'speaker-ready',
+          fromUserId: currentUser.id,
+        });
+      } else {
+        realtimeSocket.sendLiveAudioSignal(room.id, undefined, {
+          kind: 'listener-hello',
+          fromUserId: currentUser.id,
+        });
+      }
+      setTimeout(() => setIsReconnectingVoice(false), 1800);
+    };
+    const handleOfflineDrop = () => setIsReconnectingVoice(true);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnlineReconnect);
+      window.addEventListener('offline', handleOfflineDrop);
+    }
+
     return () => {
       unsubSpeakers();
       unsubSpeaking();
       unsubSignals();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnlineReconnect);
+        window.removeEventListener('offline', handleOfflineDrop);
+      }
       cleanupAllAudio();
     };
   }, [room.id, currentUser.id, createPeer, cleanupAllAudio]);
@@ -484,24 +551,40 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   }
 
   const activeSpeakersCount = speakers.filter(s => s.user !== null).length;
+  const listenersCount = Math.max(0, (activeUsersCount || 1) - activeSpeakersCount);
 
   return (
     <div className="bg-white/95 border-b border-slate-200 transition-all duration-300">
       
       {/* Collapsible Header Strip */}
-      <div className="px-3 py-2 flex items-center justify-between border-b border-slate-200/80 bg-slate-50/80">
-        <div className="flex items-center gap-2">
+      <div className="px-3 py-2 flex items-center justify-between border-b border-slate-200/80 bg-slate-50/80 gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
           <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5 text-indigo-600" />
             مجلس الصوت ({activeSpeakersCount}/6)
           </span>
+          <span className="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-[10px] font-black inline-flex items-center gap-1">
+            <Users className="w-3 h-3" />
+            <span>{listenersCount} مستمع</span>
+          </span>
+          {isReconnectingVoice && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-black inline-flex items-center gap-1">
+              <Wifi className="w-3 h-3 animate-pulse" />
+              <span>جاري إعادة الاتصال...</span>
+            </span>
+          )}
 
           {isHost ? (
-            <span className="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-black flex items-center gap-1">
-              <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />
-              <span>تحكم المضيف (إنشاؤك)</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => setIsHostControlsOpen(true)}
+              className="px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-black flex items-center gap-1 cursor-pointer transition"
+              title="فتح صلاحيات المضيف"
+            >
+              <Shield className="w-3 h-3 text-amber-600" />
+              <span>صلاحيات المضيف</span>
+            </button>
           ) : (
             <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 text-[9.5px] font-medium flex items-center gap-1">
               <span>مستمع</span>
@@ -746,8 +829,14 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
             ) : (
               <div className="flex items-center justify-between w-full">
                 <button
-                  onClick={handleRaiseHand}
-                  className={`px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+                  onClick={() => {
+                    if (!allowRaiseHand && !isHost) {
+                      toast.info('قام المضيف بإيقاف طلبات المايك حالياً ✋');
+                      return;
+                    }
+                    handleRaiseHand();
+                  }}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                     handRaised 
                       ? 'bg-amber-500 text-white font-black' 
                       : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -758,7 +847,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                 </button>
 
                 <span className="text-[10px] text-slate-500">
-                  انقر على مقعد شاغر أو اطلب المايك
+                  {allowRaiseHand ? 'انقر على مقعد شاغر أو اطلب المايك' : 'الاستماع فقط مفعل'}
                 </span>
               </div>
             )}
@@ -821,6 +910,20 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                 <span>إنزال من المايك إلى الجمهور 🚪</span>
               </button>
 
+              {onKickFromRoom && (
+                <button
+                  onClick={() => {
+                    const u = selectedSeatAction.user!;
+                    handleHostKickSpeaker(selectedSeatAction.seatId);
+                    onKickFromRoom(u.id, u.name);
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-rose-600 text-white hover:bg-rose-700 text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <XIcon className="w-3.5 h-3.5" />
+                  <span>طرد من الغرفة نهائياً</span>
+                </button>
+              )}
+
               <button
                 onClick={() => {
                   const targetUser = selectedSeatAction.user;
@@ -832,6 +935,123 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                 عرض الملف الشخصي الكامل
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {isHostControlsOpen && isHost && (
+        <div
+          className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4"
+          dir="rtl"
+          onClick={() => setIsHostControlsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl shadow-2xl p-4 space-y-3 text-right max-h-[82vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <h4 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Shield className="w-4 h-4 text-amber-600" />
+                <span>صلاحيات المضيف</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setIsHostControlsOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                <XIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setAllowRaiseHand((prev) => !prev)}
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-black text-slate-800 flex items-center justify-between cursor-pointer"
+              >
+                <span>طلبات الصعود للمايك (رفع اليد)</span>
+                <span className={allowRaiseHand ? 'text-emerald-600' : 'text-rose-600'}>
+                  {allowRaiseHand ? 'مفعل ✅' : 'متوقف 🚫'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = speakers.map((s) =>
+                    s.user && s.user.id !== currentUser.id ? { ...s, isMuted: true, isTalking: false } : s
+                  );
+                  setSpeakers(updated);
+                  onUpdateSpeakers(updated);
+                  realtimeSocket.sendLiveAudioSpeakersUpdate(room.id, updated);
+                  onSendSystemMessage(`🔇 قام المضيف ${currentUser.name} بكتم جميع المتحدثين`);
+                  toast.info('تم كتم جميع المتحدثين');
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <MicOff className="w-4 h-4" />
+                <span>كتم جميع المتحدثين</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsVoiceChatActive(false);
+                  setIsHostControlsOpen(false);
+                  if (onCloseVoiceRoom) onCloseVoiceRoom();
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <VolumeX className="w-4 h-4" />
+                <span>{onCloseVoiceRoom ? 'إغلاق الغرفة الصوتية' : 'إيقاف البث الصوتي'}</span>
+              </button>
+            </div>
+
+            {speakers.some((s) => s.user) && (
+              <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                <p className="text-[11px] font-black text-slate-600">إدارة المتحدثين الحاليين:</p>
+                {speakers
+                  .filter((s) => s.user && s.user.id !== currentUser.id)
+                  .map((s) => (
+                    <div
+                      key={s.seatId}
+                      className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                    >
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        #{s.seatId} {s.user?.name}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleHostMuteSpeaker(s.seatId)}
+                          className="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 text-[10px] font-black cursor-pointer"
+                        >
+                          {s.isMuted ? 'فك كتم' : 'كتم'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleHostKickSpeaker(s.seatId)}
+                          className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-black cursor-pointer"
+                        >
+                          إنزال
+                        </button>
+                        {onKickFromRoom && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleHostKickSpeaker(s.seatId);
+                              onKickFromRoom(s.user!.id, s.user!.name);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-black cursor-pointer"
+                          >
+                            طرد
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         </div>
       )}

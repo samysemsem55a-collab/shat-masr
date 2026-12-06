@@ -34,6 +34,9 @@ import {
   Users,
   Maximize2,
   Radio,
+  Image as ImageIcon,
+  Gift,
+  Share2,
 } from 'lucide-react';
 import { User, UserRole, UserReport, Message, BackupSnapshot } from '../types/chat';
 import {
@@ -64,6 +67,8 @@ import {
   publishAdminTicker,
   stopAdminTicker,
   subscribeToAdminTicker,
+  subscribeToOwnerAuditLedgers,
+  OwnerAuditLedgersSnapshot,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
@@ -78,11 +83,12 @@ import { VerifiedBadge } from '../utils/verifiedBadge';
 import { maskPhone } from '../utils/maskData';
 
 const ROLE_OPTIONS: Array<{ value: UserRole; label: string; badge: string }> = [
-  { value: 'member', label: 'عضو عادي', badge: '' },
-  { value: 'vip_bronze', label: 'VIP برونزي 🥉', badge: 'VIP برونزي 🥉' },
-  { value: 'vip_silver', label: 'VIP فضي 🥈', badge: 'VIP فضي 🥈' },
-  { value: 'vip_gold', label: 'VIP ذهبي 👑', badge: 'VIP ذهبي 👑' },
-  { value: 'vip_diamond', label: 'VIP ماسي 💎', badge: 'VIP ماسي 💎' },
+  { value: 'guest', label: 'زائر', badge: '' },
+  { value: 'member', label: 'عضو (جوجل)', badge: '' },
+  { value: 'vip_bronze', label: '🥉 برونزي VIP', badge: '🥉 برونزي VIP' },
+  { value: 'vip_silver', label: '🥈 فضي VIP', badge: '🥈 فضي VIP' },
+  { value: 'vip_gold', label: '👑 ذهبي VIP', badge: '👑 ذهبي VIP' },
+  { value: 'vip_diamond', label: '💎 ماسي VIP', badge: '💎 ماسي VIP' },
   { value: 'admin', label: 'مشرف عام 🛡️', badge: 'مشرف عام 🛡️' },
   { value: 'super_admin', label: 'مراقب سوبر ⚡', badge: 'مراقب سوبر ⚡' },
 ];
@@ -94,7 +100,8 @@ export type AdminPanelTab =
   | 'bad_words'
   | 'reports'
   | 'secret_pms'
-  | 'backups';
+  | 'backups'
+  | 'trials_referrals';
 
 interface AdminUserRowProps {
   user: User;
@@ -371,6 +378,12 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [confirmRestoreSnapshot, setConfirmRestoreSnapshot] = useState<BackupSnapshot | null>(null);
+  const [receiptPreviewOrder, setReceiptPreviewOrder] = useState<PendingPaymentOrder | null>(null);
+  const [auditLedgers, setAuditLedgers] = useState<OwnerAuditLedgersSnapshot>({
+    freeTrials: [],
+    referrals: [],
+    transactions: [],
+  });
 
   const runHealthChecks = useCallback(async () => {
     setHealthChecking(true);
@@ -499,6 +512,15 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     return () => unsubBackups();
   }, [isOpen, isAdminOrOwner, isPrimaryOwner, activeTab]);
 
+  // Tab-scoped Trials, Referrals & Transactions audit ledger (Primary Owner Only)
+  useEffect(() => {
+    if (!isOpen || !isAdminOrOwner || !isPrimaryOwner || activeTab !== 'trials_referrals') return;
+    const unsubLedgers = subscribeToOwnerAuditLedgers((snapshot) => {
+      setAuditLedgers(snapshot);
+    });
+    return () => unsubLedgers();
+  }, [isOpen, isAdminOrOwner, isPrimaryOwner, activeTab]);
+
   const showNotification = useCallback((msg: string) => {
     setActionNotice(msg);
     setTimeout(() => setActionNotice(null), 3200);
@@ -578,6 +600,8 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         : (order.coins ||
           (order.amount === 50
             ? 1000
+            : order.amount === 100
+            ? 3000
             : order.amount === 200
             ? 5000
             : order.amount === 350
@@ -586,7 +610,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             ? 25000
             : Math.round(order.amount * 25)));
 
-    await approvePendingPayment(order.id, order.userId, coinsToAdd, order.vipTierId);
+    await approvePendingPayment(
+      order.id,
+      order.userId,
+      coinsToAdd,
+      order.vipTierId,
+      order.durationDays,
+      order.offerType
+    );
     setPendingPayments((prev) =>
       prev.map((p) => (p.id === order.id ? { ...p, status: 'approved' } : p))
     );
@@ -890,6 +921,49 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     showNotification(`تم كتم "${r.reportedUserName}" ومراجعة البلاغ 🔇`);
   };
 
+  const handleReportWarn = async (r: UserReport) => {
+    const target = usersList.find((u) => u.id === r.reportedUserId);
+    const nextWarnings = (Number(target?.warningsCount) || 0) + 1;
+    const shouldMute10Min = nextWarnings >= 3;
+    const mutedUntil = shouldMute10Min ? Date.now() + 10 * 60 * 1000 : target?.mutedUntil || null;
+    const updates: Partial<User> = {
+      warningsCount: nextWarnings,
+      ...(shouldMute10Min ? { isMuted: true, mutedUntil, muteReason: 'تجاوز 3 تحذيرات' } : {}),
+    };
+    await adminUpdateUser(r.reportedUserId, updates);
+    await resolveUserReportStatus(r.id, 'reviewed');
+    setUsersList((prev) =>
+      prev.map((u) => (u.id === r.reportedUserId ? { ...u, ...updates } : u))
+    );
+    if (onUserModified) onUserModified({ id: r.reportedUserId, ...updates });
+    showNotification(
+      shouldMute10Min
+        ? `تحذير #${nextWarnings} لـ "${r.reportedUserName}" — تم كتمه 10 دقائق تلقائياً 🔇`
+        : `تم تسجيل تحذير #${nextWarnings} ضد "${r.reportedUserName}" ⚠️`
+    );
+  };
+
+  const handleTimedMute = async (targetUser: User, minutes: number) => {
+    if (minutes <= 0) {
+      const updates: Partial<User> = { isMuted: false, mutedUntil: null, muteReason: '' };
+      await adminUpdateUser(targetUser.id, updates);
+      setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
+      showNotification(`تم فك الكتم عن ${targetUser.name} 🔊`);
+      return;
+    }
+    const mutedUntil = Date.now() + minutes * 60 * 1000;
+    const updates: Partial<User> = {
+      isMuted: true,
+      mutedUntil,
+      muteReason: `كتم إداري (${minutes} دقيقة)`,
+    };
+    await adminUpdateUser(targetUser.id, updates);
+    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
+    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
+    showNotification(`تم كتم ${targetUser.name} لمدة ${minutes >= 60 ? 'ساعة' : `${minutes} دقيقة`} 🔇`);
+  };
+
   const handleResolveReport = async (reportId: string, status: 'reviewed' | 'dismissed') => {
     await resolveUserReportStatus(reportId, status);
     showNotification(status === 'reviewed' ? 'تم تحديد البلاغ كمُراجع ✅' : 'تم تجاهل البلاغ');
@@ -977,14 +1051,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           >
         {/* Header + Live Health Strip */}
         <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
-          <div className="p-3.5 sm:p-4 bg-gradient-to-l from-slate-900 via-rose-800 to-amber-700 text-white flex items-center justify-between gap-2">
+          <div className="p-3.5 sm:p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 shadow-md shrink-0 backdrop-blur-xs">
+              <div className="w-10 h-10 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-purple-700 dark:text-amber-300 shadow-xs shrink-0">
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-sm sm:text-base font-black text-white truncate drop-shadow-xs">
+                  <h3 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 truncate">
                     لوحة تحكم الإدارة والمالك
                   </h3>
                   {isPrimaryOwner && (
@@ -993,7 +1067,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-rose-50/90 truncate">
+                <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 truncate font-semibold">
                   إدارة الأعضاء، مراجعة البلاغات الواردة، شحنات InstaPay، ومراقبة صحة النظام
                 </p>
               </div>
@@ -1001,7 +1075,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-2 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition-colors shrink-0 cursor-pointer backdrop-blur-xs"
+              className="p-2 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition-colors shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1178,7 +1252,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
               <button
                 onClick={() => setActiveTab('backups')}
-                className={`py-2 px-3 rounded-xl transition-all flex items-center justify-center gap-1.5 shrink-0 ${
+                className={`py-2 px-3 rounded-xl transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
                   activeTab === 'backups'
                     ? 'bg-emerald-700 text-white font-black shadow-sm'
                     : 'text-slate-700 hover:bg-slate-200/70'
@@ -1186,6 +1260,18 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               >
                 <HardDrive className="w-3.5 h-3.5 shrink-0" />
                 <span>النسخ الاحتياطي ({backupsList.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('trials_referrals')}
+                className={`py-2 px-3 rounded-xl transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
+                  activeTab === 'trials_referrals'
+                    ? 'bg-purple-700 text-white font-black shadow-sm'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                <Gift className="w-3.5 h-3.5 shrink-0" />
+                <span>التجارب والإحالات</span>
               </button>
             </>
           )}
@@ -1262,10 +1348,23 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {r.contextType && (
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
+                                المصدر: {r.contextType === 'room' ? 'غرفة عامة' : r.contextType === 'dm' ? 'خاص' : r.contextType === 'forum' ? 'منتدى' : 'ملف'}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleReportWarn(r)}
+                              className="px-2.5 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              <span>تحذير</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleReportBan(r)}
-                              className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95"
+                              className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
                             >
                               <Ban className="w-3.5 h-3.5" />
                               <span>حظر فوري</span>
@@ -1273,7 +1372,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                             <button
                               type="button"
                               onClick={() => handleReportMute(r)}
-                              className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95"
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
                             >
                               <VolumeX className="w-3.5 h-3.5" />
                               <span>كتم</span>
@@ -1283,14 +1382,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleResolveReport(r.id, 'reviewed')}
-                                  className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 font-bold text-[11px]"
+                                  className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 font-bold text-[11px] cursor-pointer"
                                 >
                                   تمت المراجعة ✓
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleResolveReport(r.id, 'dismissed')}
-                                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]"
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] cursor-pointer"
                                 >
                                   تجاهل
                                 </button>
@@ -1403,12 +1502,40 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                                   📱 المحفظة/الحساب: <span className="font-mono text-indigo-700">{maskPhone(order.senderAccountOrPhone)}</span>
                                 </span>
                               )}
+                              {order.transactionRef && (
+                                <span className="font-bold text-slate-800">
+                                  • 🔖 المرجع: <span className="font-mono text-emerald-700">{order.transactionRef}</span>
+                                </span>
+                              )}
+                              {order.durationDays && order.type === 'vip' && (
+                                <span className="font-bold text-purple-700">
+                                  • ⏱️ {order.durationDays} يوم
+                                </span>
+                              )}
                               {order.senderName && (
                                 <span className="font-bold text-slate-800">
                                   • 👤 اسم المحوّل: <span className="text-slate-900">{order.senderName}</span>
                                 </span>
                               )}
                             </div>
+
+                            {order.screenshotUrl && (
+                              <div className="flex items-center gap-2.5 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptPreviewOrder(order)}
+                                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-black cursor-pointer transition"
+                                >
+                                  <img
+                                    src={order.screenshotUrl}
+                                    alt="إيصال التحويل"
+                                    className="w-8 h-8 rounded-lg object-cover border border-indigo-300"
+                                  />
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  <span>معاينة صورة الإيصال 🔍</span>
+                                </button>
+                              </div>
+                            )}
 
                             <p className="text-[11px] text-slate-600 font-medium">
                               <span className="text-slate-500">التفاصيل: </span>
@@ -1648,6 +1775,99 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+          ) : activeTab === 'trials_referrals' && isPrimaryOwner ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-2xl bg-white border border-purple-200 shadow-2xs">
+                  <span className="text-[11px] font-bold text-purple-700 block">سجلات التجربة المجانية (أول مرة)</span>
+                  <span className="text-xl font-black text-slate-900 tabular-nums">{auditLedgers.freeTrials.length}</span>
+                </div>
+                <div className="p-3 rounded-2xl bg-white border border-indigo-200 shadow-2xs">
+                  <span className="text-[11px] font-bold text-indigo-700 block">الإحالات الناجحة (+200/+100)</span>
+                  <span className="text-xl font-black text-slate-900 tabular-nums">{auditLedgers.referrals.length}</span>
+                </div>
+                <div className="p-3 rounded-2xl bg-white border border-amber-200 shadow-2xs">
+                  <span className="text-[11px] font-bold text-amber-700 block">سجل المعاملات والهدايا (80%/20%)</span>
+                  <span className="text-xl font-black text-slate-900 tabular-nums">{auditLedgers.transactions.length}</span>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+                <h5 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <Share2 className="w-4 h-4 text-indigo-600" />
+                  <span>سجل الإحالات والدعوات الأخيرة</span>
+                </h5>
+                {auditLedgers.referrals.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">لا توجد إحالات مسجلة بعد</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {auditLedgers.referrals.map((refRow) => (
+                      <div key={refRow.id} className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800">
+                          الداعي: <span className="font-mono text-indigo-700">{refRow.referrerId}</span> ← الصديق: <span className="font-mono text-emerald-700">{refRow.referredUserId}</span>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-black">
+                          +{refRow.referrerReward || 200} / +{refRow.referredReward || 100} 🪙
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+                <h5 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <Gift className="w-4 h-4 text-purple-600" />
+                  <span>سجل التجارب المجانية المستخدمة ({auditLedgers.freeTrials.length})</span>
+                </h5>
+                {auditLedgers.freeTrials.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">لا توجد استخدامات مسجلة بعد</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {auditLedgers.freeTrials.map((tr) => (
+                      <div key={tr.id} className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-slate-700 truncate max-w-[200px]">{tr.id}</span>
+                        <span className="text-purple-700 font-bold">
+                          الميزات المستخدمة: {Object.keys(tr.trials || {}).filter((k) => tr.trials?.[k]?.used).join(' • ') || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+                <h5 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4 text-amber-600" />
+                  <span>سجل عمولات الهدايا (80% مستلم / 20% مالك) والترقيات</span>
+                </h5>
+                {auditLedgers.transactions.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center">لا توجد معاملات مسجلة بعد</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                    {auditLedgers.transactions.map((tx) => (
+                      <div key={tx.id} className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-black text-slate-900 block truncate">
+                            {tx.type === 'gift_commission'
+                              ? `🎁 ${tx.giftName} (${tx.senderName || tx.senderId} ← ${tx.recipientName || tx.recipientId || 'المجلس'})`
+                              : tx.itemName || tx.type}
+                          </span>
+                          {tx.createdAt && (
+                            <span className="text-[10px] text-slate-400 font-mono">{formatArabicDateTime(tx.createdAt)}</span>
+                          )}
+                        </div>
+                        <span className="font-black text-amber-700 shrink-0 tabular-nums">
+                          {tx.type === 'gift_commission'
+                            ? `${tx.grossCost} 🪙 (مستلم ${tx.recipientShare} / مالك ${tx.ownerCut})`
+                            : `${tx.coinsAmount || 0} 🪙`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <>
@@ -1962,13 +2182,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           </span>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors"
+            className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors cursor-pointer"
           >
             إغلاق
           </button>
         </div>
+          </motion.div>
 
-        {/* Full Member Control Modal (Edit Profile + Roles + Temp/Perm Ban + Coins) */}
+        {/* Full Member Control Modal (Sibling outside transformed motion card — zero overlap) */}
         {selectedMember && (
           <div
             onClick={() => setSelectedMemberId(null)}
@@ -2249,15 +2470,48 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => handleToggleMute(selectedMember)}
-                      className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1 cursor-pointer ${
-                        selectedMember.isMuted
-                          ? 'bg-amber-500 text-white border-amber-500'
-                          : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
-                      }`}
+                      onClick={() => handleTimedMute(selectedMember, 10)}
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-black flex items-center gap-1 cursor-pointer"
                     >
-                      {selectedMember.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                      <span>{selectedMember.isMuted ? 'إلغاء الكتم' : 'كتم العضو'}</span>
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span>كتم 10 د</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTimedMute(selectedMember, 60)}
+                      className="px-2.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 border border-orange-300 text-orange-800 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span>كتم ساعة</span>
+                    </button>
+                    {(selectedMember.isMuted || (selectedMember.mutedUntil && selectedMember.mutedUntil > Date.now())) && (
+                      <button
+                        type="button"
+                        onClick={() => handleTimedMute(selectedMember, 0)}
+                        className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>إلغاء الكتم</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextWarnings = (Number(selectedMember.warningsCount) || 0) + 1;
+                        const autoMute = nextWarnings >= 3;
+                        const updates: Partial<User> = {
+                          warningsCount: nextWarnings,
+                          ...(autoMute ? { isMuted: true, mutedUntil: Date.now() + 10 * 60 * 1000, muteReason: '3 تحذيرات' } : {}),
+                        };
+                        await adminUpdateUser(selectedMember.id, updates);
+                        setUsersList((prev) => prev.map((u) => (u.id === selectedMember.id ? { ...u, ...updates } : u)));
+                        if (onUserModified) onUserModified({ id: selectedMember.id, ...updates });
+                        showNotification(autoMute ? `تحذير #${nextWarnings} — كتم تلقائي 10 دقائق` : `تم تسجيل تحذير #${nextWarnings}`);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                      <span>تحذير ({selectedMember.warningsCount || 0})</span>
                     </button>
                   </div>
                 </div>
@@ -2523,7 +2777,69 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             </div>
           </div>
         )}
-          </motion.div>
+
+        {/* Receipt Screenshot Zoom Lightbox Modal */}
+        {receiptPreviewOrder && receiptPreviewOrder.screenshotUrl && (
+          <div
+            onClick={() => setReceiptPreviewOrder(null)}
+            className="fixed inset-0 z-[240] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6"
+            dir="rtl"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            >
+              <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <h4 className="text-sm font-black text-amber-300 truncate">
+                    إيصال تحويل: {receiptPreviewOrder.userName || receiptPreviewOrder.userId}
+                  </h4>
+                  <p className="text-[11px] text-slate-300 font-mono">
+                    {receiptPreviewOrder.amount} ج.م • مرجع: {receiptPreviewOrder.transactionRef || '—'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiptPreviewOrder(null)}
+                  className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto flex-1 bg-slate-100 flex items-center justify-center">
+                <img
+                  src={receiptPreviewOrder.screenshotUrl}
+                  alt="صورة إيصال التحويل المكبرة"
+                  className="max-w-full max-h-[65vh] rounded-2xl object-contain border border-slate-300 shadow-lg bg-white"
+                />
+              </div>
+              {receiptPreviewOrder.status === 'pending' && (
+                <div className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleApprovePayment(receiptPreviewOrder);
+                      setReceiptPreviewOrder(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs cursor-pointer"
+                  >
+                    اعتماد وتفعيل الآن ✅
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleRejectPayment(receiptPreviewOrder.id);
+                      setReceiptPreviewOrder(null);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs cursor-pointer"
+                  >
+                    رفض ❌
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         </motion.div>
       )}
     </AnimatePresence>

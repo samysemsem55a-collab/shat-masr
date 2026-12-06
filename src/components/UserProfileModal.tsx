@@ -37,6 +37,8 @@ import {
   recordProfileVisit,
   subscribeToFriendsList,
   subscribeToOutgoingFriendRequests,
+  blockUserInDB,
+  unblockUserInDB,
   callOwnerModerationApi,
   OwnerModerationActionType,
 } from '../services/firebase';
@@ -55,6 +57,7 @@ interface UserProfileModalProps {
   onOpenPrivateChatWith: (user: User) => void;
   onSendGiftToUser: (user: User) => void;
   onAvatarChanged?: (url: string) => void;
+  onUpdateUser?: (updated: Partial<User>) => void;
 }
 
 const ROOM_NAME_MAP: Record<string, string> = {
@@ -74,6 +77,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onOpenPrivateChatWith,
   onSendGiftToUser,
   onAvatarChanged,
+  onUpdateUser,
 }) => {
   const [friendRequestSent, setFriendRequestSent] = useState(false);
   const [isAlreadyFriend, setIsAlreadyFriend] = useState(false);
@@ -83,10 +87,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [userRating, setUserRating] = useState(user?.ratingPoints || 0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [avatarCropSrc, setAvatarCropSrc] = useState<string | null>(null);
+  const [isBlockedByMe, setIsBlockedByMe] = useState<boolean>(false);
+  const [isTogglingBlock, setIsTogglingBlock] = useState<boolean>(false);
 
   // Report User State
   const [isReportOpen, setIsReportOpen] = useState(false);
-  const [reportReason, setReportReason] = useState('ألفاظ مسيئة أو سب وقذف');
+  const [reportReason, setReportReason] = useState('شتيمة');
   const [reportNotes, setReportNotes] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const [reportSentSuccess, setReportSentSuccess] = useState(false);
@@ -111,6 +117,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setReportSentSuccess(false);
     setIsOwnerPanelOpen(false);
     setModOverrides({});
+    const localBlocked = (() => {
+      try {
+        const raw = localStorage.getItem(`shat_masr_blocked_users_${currentUser.id}`);
+        return raw ? (JSON.parse(raw) as string[]) : [];
+      } catch {
+        return [];
+      }
+    })();
+    setIsBlockedByMe(
+      Boolean(currentUser.blockedUsers?.includes(user.id) || localBlocked.includes(user.id))
+    );
 
     const targetUid = user.id;
     const unsubFriends = subscribeToFriendsList(targetUid, (loaded) => {
@@ -285,7 +302,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const handleSendFriendReq = async () => {
     if (isMe || friendRequestSent || isAlreadyFriend) return;
-    // Optimistic UI update
+    if (isBlockedByMe) {
+      toast.warning('لا يمكنك إرسال طلب صداقة لمستخدم محظور — قم بإلغاء الحظر أولاً');
+      return;
+    }
     setFriendRequestSent(true);
     try {
       const ok = await sendFriendRequest(currentUser, user.id);
@@ -295,9 +315,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         setFriendRequestSent(false);
         toast.error('تعذر إرسال طلب الصداقة حالياً');
       }
-    } catch {
+    } catch (err: any) {
       setFriendRequestSent(false);
-      toast.error('تعذر إرسال طلب الصداقة حالياً');
+      if (err?.message === 'FRIEND_COOLDOWN_24H') {
+        toast.warning('استنى شوية قبل ما تبعت تاني ⏳');
+      } else if (err?.message === 'BLOCKED_USER') {
+        toast.error('لا يمكن إرسال طلب صداقة بسبب الحظر 🚫');
+      } else {
+        toast.error('تعذر إرسال طلب الصداقة حالياً');
+      }
+    }
+  };
+
+  const handleToggleBlock = async () => {
+    if (isMe || isTogglingBlock) return;
+    setIsTogglingBlock(true);
+    try {
+      const nextBlocked = isBlockedByMe
+        ? await unblockUserInDB(currentUser.id, user.id)
+        : await blockUserInDB(currentUser.id, user.id);
+      setIsBlockedByMe(!isBlockedByMe);
+      onUpdateUser?.({ blockedUsers: nextBlocked });
+      toast.info(
+        !isBlockedByMe
+          ? `تم حظر ${user.name} — لن يستطيع مراسلتك أو إرسال طلبات صداقة 🚫`
+          : `تم إلغاء حظر ${user.name} ✅`
+      );
+    } finally {
+      setIsTogglingBlock(false);
     }
   };
 
@@ -376,17 +421,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       />
 
       {/* Pinned Top Colored Profile Header */}
-      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-gradient-to-l from-indigo-700 via-blue-700 to-slate-800 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-950 text-white border-b border-indigo-400/40 dark:border-slate-800 shadow-sm flex items-center justify-between gap-2 shrink-0">
+      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 shadow-sm flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer backdrop-blur-xs"
+          className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
         >
-          <ArrowRight className="w-4 h-4 text-sky-200" />
+          <ArrowRight className="w-4 h-4 text-purple-700 dark:text-amber-300" />
           <span>رجوع</span>
         </button>
 
-        <h2 className="text-sm sm:text-base font-black text-white truncate drop-shadow-xs">
+        <h2 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-50 truncate">
           الملف الشخصي
         </h2>
 
@@ -394,7 +439,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs"
+          className="w-9 h-9 rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
         >
           <X className="w-4 h-4" />
         </button>
@@ -419,8 +464,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <div
                   className={
                     hasPrivilegedRank(mergedUser.role)
-                      ? 'rounded-full p-1 bg-white dark:bg-slate-900 ring-2 ring-amber-300/65 shadow-lg'
-                      : 'rounded-full p-1 bg-white dark:bg-slate-900 ring-2 ring-sky-200/70 shadow-lg'
+                      ? 'rounded-full shadow-lg'
+                      : 'rounded-full bg-white dark:bg-slate-900 ring-2 ring-sky-200/70 shadow-lg'
                   }
                 >
                   <AvatarWithFrame
@@ -446,7 +491,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             <div className="w-full max-w-md mx-auto flex flex-col items-center text-center space-y-2">
               <div className="flex items-center justify-center gap-1.5 flex-wrap w-full">
                 <h3 className="text-lg sm:text-xl font-black inline-flex items-center justify-center gap-1 text-center">
-                  <span className={mergedRankMeta.isPrivileged ? mergedRankMeta.nameColorClass : 'text-slate-900 dark:text-white'}>
+                  <span className={`${mergedRankMeta.nameFontClass} ${mergedRankMeta.nameColorClass}`}>
                     {mergedUser.name}
                   </span>
                 </h3>
@@ -896,7 +941,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
 
             {!isMe && (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -921,6 +966,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 >
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
                   <span>{hasRated ? 'تم (+10)' : 'تقييم'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isTogglingBlock}
+                  onClick={handleToggleBlock}
+                  className={`py-2.5 px-2 rounded-xl font-black text-xs flex items-center justify-center gap-1 border active:scale-95 transition cursor-pointer ${
+                    isBlockedByMe
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-white dark:bg-slate-900 hover:bg-slate-100 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{isBlockedByMe ? 'فك حظر' : 'حظر'}</span>
                 </button>
 
                 <button
@@ -980,11 +1039,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     onChange={(e) => setReportReason(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-rose-400"
                   >
-                    <option value="ألفاظ مسيئة أو سب وقذف">ألفاظ مسيئة أو سب وقذف 🚫</option>
-                    <option value="إزعاج ومضايقات متكررة (Spam)">إزعاج ومضايقات متكررة (Spam) 📩</option>
-                    <option value="انتحال شخصية أو حساب وهمي">انتحال شخصية أو حساب وهمي 👤</option>
-                    <option value="محتوى غير لائق ومخالف للآداب">محتوى غير لائق ومخالف للآداب ⚠️</option>
-                    <option value="طلب بيانات شخصية أو احتيال">طلب بيانات شخصية أو احتيال 💳</option>
+                    <option value="شتيمة">شتيمة 🚫</option>
+                    <option value="مضايقة">مضايقة 📩</option>
+                    <option value="محتوى غير لائق">محتوى غير لائق ⚠️</option>
+                    <option value="حساب وهمي">حساب وهمي 👤</option>
                   </select>
                 </div>
 

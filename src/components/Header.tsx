@@ -143,7 +143,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   };
 
   return (
-    <header dir="rtl" className="relative shrink-0 z-[50] bg-gradient-to-l from-[#0369a1] via-[#0284c7] to-[#1d4ed8] dark:from-slate-900 dark:via-[#0c2754] dark:to-slate-950 backdrop-blur-md border-b border-sky-400/50 dark:border-sky-900/70 px-1.5 sm:px-4 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] shadow-md transition-colors duration-300">
+    <header dir="rtl" className="relative shrink-0 z-[50] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] backdrop-blur-md border-b border-purple-200/80 dark:border-amber-400/25 px-1.5 sm:px-4 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] shadow-sm transition-colors duration-300">
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-1 sm:gap-1.5">
 
         {/* Primary Header Row: Profile + Desktop Brand/Pills + Symmetrical Icon Toolbar */}
@@ -173,7 +173,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 className="flex flex-col justify-center leading-tight min-w-0 flex-1 text-right cursor-pointer"
               >
                 <div className="flex items-center gap-1 min-w-0">
-                  <span className={`text-xs truncate hover:text-indigo-600 transition ${rankMeta.nameColorClass}`}>
+                  <span className={`text-xs truncate hover:text-indigo-600 transition ${rankMeta.nameColorClass} ${rankMeta.nameFontClass}`}>
                     {currentUser.name}
                   </span>
                   <VerifiedBadge verified={currentUser.verified} role={currentUser.role} size="xs" />
@@ -229,13 +229,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             </div>
 
             {/* Brand Logo & Name (Desktop lg+) */}
-            <div className="hidden lg:flex items-center gap-2 shrink-0 bg-white/15 backdrop-blur-xs border border-white/25 rounded-xl px-2.5 h-9 shadow-2xs">
+            <div className="hidden lg:flex items-center gap-2 shrink-0 bg-white/70 dark:bg-white/10 backdrop-blur-xs border border-purple-200/80 dark:border-white/20 rounded-xl px-2.5 h-9 shadow-2xs">
               <img
                 src={appBrandIcon}
                 alt="شات مصر"
                 className="w-7 h-7 object-contain shrink-0"
               />
-              <span className="text-xs sm:text-sm font-black text-white whitespace-nowrap drop-shadow-xs">
+              <span className="text-xs sm:text-sm font-black text-[#2A1747] dark:text-amber-50 whitespace-nowrap">
                 شات مصر
               </span>
             </div>
@@ -349,7 +349,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <button 
               type="button"
               onClick={onOpenNotifications}
-              className="relative w-7 h-8 sm:w-8 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white transition-all shrink-0 active:scale-95 cursor-pointer backdrop-blur-xs"
+              className="relative w-7 h-8 sm:w-8 flex items-center justify-center rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 transition-all shrink-0 active:scale-95 cursor-pointer backdrop-blur-xs shadow-2xs"
               title="الإشعارات"
               aria-label="الإشعارات"
             >
@@ -377,7 +377,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <button 
               type="button"
               onClick={handleShare}
-              className="hidden sm:flex w-8 h-8 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white transition-colors shrink-0 active:scale-95 cursor-pointer backdrop-blur-xs"
+              className="hidden sm:flex w-8 h-8 items-center justify-center rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 transition-colors shrink-0 active:scale-95 cursor-pointer backdrop-blur-xs shadow-2xs"
               title="مشاركة رابط المنصة"
             >
               <Share2 strokeWidth={2} className="w-3.5 h-3.5 opacity-100 saturate-110 brightness-105" />
@@ -390,7 +390,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 onClick={() => {
                   setIsMoreMenuOpen((prev) => !prev);
                 }}
-                className="w-7 h-8 sm:w-8 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 transition-all active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs"
+                className="w-7 h-8 sm:w-8 flex items-center justify-center rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/80 dark:border-white/25 transition-all active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs shadow-2xs"
                 title="خيارات إضافية"
                 aria-label="القائمة والخيارات الإضافية"
               >

@@ -911,7 +911,6 @@ html.dark .chat-msg-row:not([data-preserve-light="true"]) .chat-text-outline-str
 
 .featured-name-shimmer {
   display: inline-block;
-  font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, sans-serif;
   font-weight: 800;
   line-height: 1.48;
   letter-spacing: 0;
@@ -1712,13 +1711,25 @@ html.dark select option {
   animation-play-state: paused;
 }
 
-/* Circular wavy flag emblem animation for room cards and forum header */
-@keyframes flagWaveBadge {
+/* Authentic Multi-Slice Waving Cloth Flag Animation (GPU compositor only: transform & opacity) */
+@keyframes flagClothFlutter {
   0%, 100% {
-    transform: rotate(-3deg) scale(1);
+    transform: translate3d(0, 0px, 0) scaleY(1);
   }
   50% {
-    transform: rotate(3.5deg) scale(1.06);
+    transform: translate3d(0, -1.5px, 0) scaleY(1.03);
+  }
+}
+
+@keyframes flagClothSliceWave {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) skewY(0deg);
+  }
+  25% {
+    transform: translate3d(0, -2.5px, 0) skewY(-2.5deg);
+  }
+  75% {
+    transform: translate3d(0, 2.2px, 0) skewY(2.2deg);
   }
 }
 
@@ -1726,15 +1737,115 @@ html.dark select option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9999px;
-  transform-origin: center center;
-  animation: flagWaveBadge 2.8s ease-in-out infinite;
+  transform-origin: left center;
+  animation: flagClothFlutter 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.flag-cloth-slice {
+  will-change: transform;
+  animation: flagClothSliceWave 2.4s ease-in-out infinite;
+}
+
+@keyframes diamondNameShimmer {
+  0%, 100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 0.88;
+    transform: translate3d(0, -0.5px, 0);
+  }
+}
+
+.diamond-shimmer-name {
+  background: linear-gradient(90deg, #06b6d4, #3b82f6, #a855f7, #06b6d4);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: diamondNameShimmer 2.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .top-admin-ticker-track,
-  .flag-wave-emblem {
+  .flag-wave-emblem,
+  .flag-cloth-slice,
+  .flag-wave-sheen,
+  .diamond-shimmer-name,
+  .aman-transient-badge {
     animation: none;
   }
 }
+
+/* Distinct legible Arabic rank font utilities */
+.font-rank-cairo {
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+}
+.font-rank-tajawal {
+  font-family: 'Tajawal', 'Cairo', system-ui, -apple-system, sans-serif;
+}
+.font-rank-amiri {
+  font-family: 'Amiri', 'Cairo', system-ui, -apple-system, sans-serif;
+}
+.font-rank-reemkufi {
+  font-family: 'Reem Kufi', 'Cairo', system-ui, -apple-system, sans-serif;
+}
+.font-rank-readex {
+  font-family: 'Readex Pro', 'Cairo', system-ui, -apple-system, sans-serif;
+}
+
+/* Cloth ripple sheen for animated Egyptian flag emblem */
+@keyframes flagWaveClothSheen {
+  0% {
+    transform: translateX(-65%) skewX(-16deg);
+    opacity: 0.14;
+  }
+  50% {
+    transform: translateX(65%) skewX(-16deg);
+    opacity: 0.36;
+  }
+  100% {
+    transform: translateX(-65%) skewX(-16deg);
+    opacity: 0.14;
+  }
+}
+
+.flag-wave-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.52) 48%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  will-change: transform, opacity;
+  animation: flagWaveClothSheen 2.8s ease-in-out infinite;
+}
+
+/* Transient Ludo Aman (safe zone) badge animation */
+@keyframes amanBadgePop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.75);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.06);
+  }
+  26%, 78% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.88);
+  }
+}
+
+.aman-transient-badge {
+  will-change: transform, opacity;
+  animation: amanBadgePop 1.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+
 

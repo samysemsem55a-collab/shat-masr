@@ -105,14 +105,14 @@ export const CoinsTransferModal: React.FC<CoinsTransferModalProps> = ({
       <div className="relative w-full max-w-sm bg-white border-2 border-amber-300 rounded-3xl overflow-hidden shadow-2xl text-right">
         
         {/* Top Header */}
-        <div className="p-4 bg-gradient-to-l from-amber-500 via-orange-500 to-yellow-600 text-white border-b border-amber-400/50 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-white">
-            <Coins className="w-5 h-5 text-amber-100" />
-            <h3 className="text-sm font-black text-white drop-shadow-xs">تحويل كوينز فوري 🪙</h3>
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-[#2A1747] dark:text-amber-100">
+            <Coins className="w-5 h-5 text-amber-600 dark:text-amber-300" />
+            <h3 className="text-sm font-black">تحويل كوينز فوري 🪙</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white transition cursor-pointer"
+            className="p-1.5 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 text-[#2A1747] dark:text-amber-50 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

@@ -52,7 +52,7 @@ import {
   setPrivateTyping,
   subscribeToPrivateTyping,
   submitUserReport,
-  recordGiftRecipientStats,
+  distributeGiftCoinsAtomic,
   getLocalActiveCall,
   subscribeToUserProfile
 } from '../services/firebase';
@@ -329,7 +329,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       toast.error('تعذر إرسال الهدية في المحادثة الخاصة');
     });
 
-    recordGiftRecipientStats(activeContact.id, gift.cost).catch(() => {});
+    distributeGiftCoinsAtomic({
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      recipientId: activeContact.id,
+      recipientName: activeContact.name,
+      giftCost: gift.cost,
+      giftName: gift.name,
+      isFreeTrialOrOwner: isOwner,
+    }).catch(() => {});
   };
 
   // 1. Subscribe to Real-Time Recent Chats from DB (pure onSnapshot)
@@ -385,7 +393,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
   // 4. Real-time Messages for Active 1-on-1 Chat (pure onSnapshot, expanding limit for older history without getDocs)
   const [liveMessages, setLiveMessages] = useState<Message[]>([]);
-  const [dmLimit, setDmLimit] = useState<number>(30);
+  const [dmLimit, setDmLimit] = useState<number>(100);
   const [hasMoreOlderDm, setHasMoreOlderDm] = useState<boolean>(false);
   const [isLoadingOlderDm, setIsLoadingOlderDm] = useState<boolean>(false);
   const loadingOlderDmGuardRef = useRef<boolean>(false);
@@ -401,7 +409,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       loadingOlderDmGuardRef.current = false;
       noMoreOlderDmRef.current = false;
       setLiveMessages([]);
-      setDmLimit(30);
+      setDmLimit(100);
       setHasMoreOlderDm(false);
       setIsLoadingOlderDm(false);
       return;
@@ -420,8 +428,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       setLiveMessages([]);
       setHasMoreOlderDm(false);
       setIsLoadingOlderDm(false);
-      if (dmLimit !== 30) {
-        setDmLimit(30);
+      if (dmLimit !== 100) {
+        setDmLimit(100);
         return;
       }
     }
@@ -490,7 +498,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     };
     loadingOlderDmGuardRef.current = true;
     setIsLoadingOlderDm(true);
-    setDmLimit((prev) => prev + 30);
+    setDmLimit((prev) => prev + 50);
   };
 
   // Mark incoming messages as 'seen' in Firestore + WebSocket when viewing conversation
@@ -1280,15 +1288,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           
           {/* Header */}
           {isDrawer ? (
-            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-gradient-to-l from-[#0284c7] via-[#0ea5e9] to-[#2563eb] dark:from-slate-900 dark:via-[#0c356a] dark:to-slate-950 text-white border-b border-sky-400/40 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 shadow-sm">
+            <div className="p-3.5 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35 flex items-center justify-between gap-2 shrink-0 shadow-sm">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0 backdrop-blur-xs">
+                <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-100 flex items-center justify-center shrink-0">
                   <MessageCircle className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-black text-white truncate drop-shadow-xs">الرسائل الخاصة والأصدقاء</h2>
-                  <p className="text-[10px] text-sky-100 flex items-center gap-1 truncate">
-                    <Lock className="w-2.5 h-2.5 text-emerald-300 shrink-0" />
+                  <h2 className="text-sm font-black text-[#2A1747] dark:text-amber-50 truncate">الرسائل الخاصة والأصدقاء</h2>
+                  <p className="text-[10px] text-purple-900/80 dark:text-amber-100/80 flex items-center gap-1 truncate font-semibold">
+                    <Lock className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-300 shrink-0" />
                     <span>مشفرة وآمنة بين الطرفين</span>
                   </p>
                 </div>
@@ -1297,7 +1305,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 <button
                   type="button"
                   onClick={onCloseDrawer}
-                  className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition shrink-0 cursor-pointer"
+                  className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/80 dark:bg-white/15 hover:bg-white border border-purple-200/70 dark:border-white/20 transition shrink-0 cursor-pointer"
                   title="إغلاق القائمة الجانبية"
                 >
                   <X className="w-4 h-4" />
@@ -1305,13 +1313,13 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-[#0284c7] via-[#0ea5e9] to-[#2563eb] dark:from-slate-900 dark:via-[#0c356a] dark:to-slate-950 text-white border border-sky-400/40 dark:border-slate-800 shadow-sm">
-              <h1 className="text-base sm:text-xl font-black text-white flex items-center gap-2 min-w-0 truncate drop-shadow-xs">
-                <MessageCircle className="w-5 h-5 text-sky-100 shrink-0" />
+            <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-amber-700/35 shadow-sm">
+              <h1 className="text-base sm:text-xl font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-2 min-w-0 truncate">
+                <MessageCircle className="w-5 h-5 text-purple-700 dark:text-amber-300 shrink-0" />
                 <span className="truncate">الرسائل الخاصة والأصدقاء</span>
               </h1>
-              <span className="text-[10.5px] sm:text-[11px] text-emerald-900 font-bold bg-white/95 border border-emerald-200 px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 whitespace-nowrap shadow-2xs">
-                <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span className="text-[10.5px] sm:text-[11px] text-emerald-900 dark:text-emerald-200 font-bold bg-white/90 dark:bg-white/15 border border-emerald-200 dark:border-white/20 px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 whitespace-nowrap shadow-2xs">
+                <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-300 shrink-0" />
                 <span>مشفرة وآمنة</span>
               </span>
             </div>
@@ -1477,21 +1485,17 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 </div>
               ) : (
                 [...recentChats]
-                  .sort((a, b) => {
-                    const aLive = globalOnlineUsers.find((u) => u.id === a.peerId);
-                    const bLive = globalOnlineUsers.find((u) => u.id === b.peerId);
-                    const aOn = Boolean(aLive && isUserTrulyOnline(aLive)) ? 1 : 0;
-                    const bOn = Boolean(bLive && isUserTrulyOnline(bLive)) ? 1 : 0;
-                    if (bOn !== aOn) return bOn - aOn;
-                    return (b.lastTimestamp || 0) - (a.lastTimestamp || 0);
-                  })
+                  .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
                   .map((chat) => {
                   const livePeer = globalOnlineUsers.find(u => u.id === chat.peerId);
                   const regPeer = allRegisteredUsers.find(u => u.id === chat.peerId);
                   const peerOnline = Boolean(livePeer && isUserTrulyOnline(livePeer));
-                  const peerPresenceLabel = peerOnline
-                    ? 'متصل الآن'
-                    : formatLastSeenArabic(livePeer?.lastSeen || regPeer?.lastSeen || chat.lastTimestamp);
+                  const resolvedPeer = livePeer || regPeer;
+                  const peerChatRankMeta = getRankDisplayMeta(
+                    resolvedPeer?.role || chat.peerRole,
+                    resolvedPeer?.vipBadge || chat.peerVipBadge
+                  );
+                  const peerPresenceLabel = peerOnline ? 'متصل الآن' : 'غير متصل';
                   const dbUnread = chat.lastSenderId !== currentUser.id ? (Number(chat.unreadCount) || 0) : 0;
                   const unreadCount = Math.max(unreadBySender[chat.peerId] || 0, dbUnread);
                   return (
@@ -1515,7 +1519,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                           unreadCount: 0
                         });
                       }}
-                      className={`p-3 rounded-2xl border cursor-pointer flex items-center justify-between transition-all hover:shadow-md shadow-xs ${
+                      className={`p-3 rounded-2xl border cursor-pointer flex items-center justify-between transition-colors hover:shadow-md shadow-xs ${
                         unreadCount > 0
                           ? 'bg-[#EAF5FD]/80 border-sky-300 hover:border-[#1E96E8]'
                           : 'bg-white border-slate-200/90 hover:border-sky-300'
@@ -1539,7 +1543,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
                         <div className="min-w-0">
                           <h4 className="text-sm font-black text-slate-900 dark:text-white truncate flex items-center gap-1">
-                            <span className="truncate">{livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر'}</span>
+                            <span className={`truncate ${peerChatRankMeta.nameFontClass}`}>{livePeer?.name || regPeer?.name || chat.peerName || 'عضو شات مصر'}</span>
                             <VerifiedBadge verified={(livePeer || regPeer)?.verified} role={(livePeer || regPeer)?.role} size="xs" />
                           </h4>
                           <div className="mt-0.5 flex items-center gap-1">
@@ -1742,7 +1746,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             const peerRankMeta = getRankDisplayMeta(resolvedPeerUser.role, resolvedPeerUser.vipBadge);
 
             return (
-              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-gradient-to-l from-[#0369a1] via-[#0284c7] to-[#1d4ed8] dark:from-slate-900 dark:via-[#0c2d5c] dark:to-slate-950 backdrop-blur-md border-b border-sky-400/45 dark:border-slate-800 shadow-md flex items-center justify-between gap-1.5 shrink-0 text-white">
+              <div className="relative z-20 w-full px-2 sm:px-3.5 py-1.5 pt-[calc(env(safe-area-inset-top,0px)+0.4rem)] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/70 dark:border-amber-700/35 shadow-sm flex items-center justify-between gap-1.5 shrink-0 text-[#2A1747] dark:text-amber-50">
                 {/* Zone 1: Back + Peer Avatar & Status */}
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
                   <button
@@ -1751,7 +1755,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       setActiveContact(null);
                       if (onClearTargetUser) onClearTargetUser();
                     }}
-                    className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 active:scale-95 border border-white/25 transition cursor-pointer backdrop-blur-xs"
+                    className="w-8 h-8 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white text-[#2A1747] dark:text-amber-50 flex items-center justify-center shrink-0 active:scale-95 border border-purple-200/70 dark:border-white/20 transition cursor-pointer"
                     title="الرجوع إلى القائمة"
                   >
                     <ArrowRight className="w-4 h-4" />
@@ -1760,7 +1764,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenUserProfile?.(resolvedPeerUser)}
-                    className="flex items-center gap-2 min-w-0 flex-1 text-right cursor-pointer group bg-white/95 dark:bg-slate-800/95 hover:bg-white border border-white/75 dark:border-slate-700 rounded-2xl px-2 py-1 shadow-xs transition"
+                    className="flex items-center gap-2 min-w-0 flex-1 text-right cursor-pointer group bg-white/95 dark:bg-slate-800/95 hover:bg-white border border-purple-200/60 dark:border-slate-700 rounded-2xl px-2 py-1 shadow-xs transition"
                     title="عرض الملف الشخصي"
                   >
                     <AvatarWithFrame
@@ -1771,7 +1775,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
                     <div className="min-w-0 flex-1 text-right">
                       <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex items-center gap-1 min-w-0 transition-colors">
-                        <span className={`truncate py-0.5 ${peerRankMeta.isPrivileged ? peerRankMeta.nameColorClass : 'group-hover:text-[#1E96E8]'}`}>
+                        <span className={`truncate py-0.5 ${peerRankMeta.nameFontClass} ${peerRankMeta.isPrivileged ? peerRankMeta.nameColorClass : 'group-hover:text-[#1E96E8]'}`}>
                           {resolvedPeerUser.name || activeContact.name}
                         </span>
                         <VerifiedBadge verified={resolvedPeerUser.verified} role={resolvedPeerUser.role} size="xs" />
@@ -1824,7 +1828,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsActionsMenuOpen(prev => !prev)}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs"
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/20 flex items-center justify-center active:scale-95 transition cursor-pointer"
                       title="المزيد من الخيارات"
                     >
                       <MoreVertical className="w-4 h-4" />
@@ -1961,7 +1965,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           <div
             ref={messagesScrollRef}
             onScroll={handleMessagesScroll}
-            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 space-y-2.5"
+            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3"
           >
             {hasMoreOlderDm && (
               <div className="flex justify-center py-1">
@@ -2010,6 +2014,26 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
               return filteredMessages.map((msg, idx) => {
                 const isMe = msg.senderId === currentUser.id;
+                const prevMsg = idx > 0 ? filteredMessages[idx - 1] : null;
+                const isSamePrevSender = Boolean(
+                  prevMsg &&
+                  prevMsg.senderId === msg.senderId &&
+                  prevMsg.type !== 'gift' &&
+                  prevMsg.type !== 'system_welcome' &&
+                  msg.type !== 'gift' &&
+                  msg.type !== 'system_welcome'
+                );
+                const rowSpacingClass = idx === 0 ? '' : isSamePrevSender ? 'mt-[3px]' : 'mt-[6px]';
+
+                if (msg.type === 'system_welcome') {
+                  return (
+                    <div key={`${msg.id || 'pm_sys'}_${idx}`} className={`flex justify-center ${idx === 0 ? 'my-1' : 'mt-1.5 mb-1'} px-2`}>
+                      <span className="px-3 py-1 rounded-full bg-purple-100/90 dark:bg-purple-950/70 border border-purple-200 dark:border-purple-800/70 text-[#2A1747] dark:text-amber-100 text-[11px] font-bold shadow-2xs">
+                        {msg.content || msg.text || 'يمكنكما التواصل الآن'}
+                      </span>
+                    </div>
+                  );
+                }
 
                 // Virtual Gift Message Rendering in Private Chat (Compact Soft-Corner Card)
                 if (msg.type === 'gift' && msg.gift) {
@@ -2098,14 +2122,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         <div className="flex-1 h-px bg-sky-300/80 dark:bg-sky-700/70" />
                       </div>
                     )}
-                    <motion.div
+                    <div
                       ref={(el) => {
                         if (msg.id) messageRefs.current[msg.id] = el;
                       }}
-                      initial={{ opacity: 0, y: 8, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.18, ease: 'easeOut' }}
-                      className={`relative flex items-center ${isMe ? 'justify-start' : 'justify-end'} ${
+                      className={`relative flex items-center ${rowSpacingClass} ${isMe ? 'justify-start' : 'justify-end'} ${
                         highlightedMsgId === msg.id ? 'bg-amber-200/45 rounded-2xl ring-2 ring-amber-400 p-1 transition-all' : ''
                       }`}
                     >
@@ -2338,7 +2359,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                       )}
                     </div>
                   </div>
-                </motion.div>
+                </div>
                 </React.Fragment>
               );
             });

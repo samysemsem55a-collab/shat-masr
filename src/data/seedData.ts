@@ -54,10 +54,13 @@ export const CURRENT_USER: User = {
   name: '',
   username: '',
   avatar: avatarBoy1,
-  bio: 'عضو في شات مصر والعرب 🇪🇬',
+  bio: 'زائر في شات مصر والعرب 🇪🇬',
   country: 'مصر',
   countryFlag: '🇪🇬',
-  role: 'member',
+  role: 'guest',
+  authProvider: 'guest',
+  isGuest: true,
+  roomsCreatedCount: 0,
   coins: 100,
   earningsEgp: 0,
   earningsUsd: 0,
@@ -115,7 +118,7 @@ export function isVerifiedPrimaryOwner(
 export function hasCompletedMandatoryProfile(user?: Partial<User> | null): boolean {
   if (!user) return false;
   if (isUserAdminOrOwner(user as User)) return true;
-  if (user.email || user.isEmailVerified || user.isPhoneVerified) return true;
+  if (user.email || user.isEmailVerified || user.isPhoneVerified || user.authProvider === 'google') return true;
 
   const trimmedName = (user.name || '').trim();
   const hasRealName = Boolean(trimmedName) && trimmedName.length >= 2 && !trimmedName.startsWith('زائر_') && trimmedName !== 'ضيف عربي';
@@ -133,13 +136,13 @@ export function hasCompletedMandatoryProfile(user?: Partial<User> | null): boole
 }
 
 /**
- * Determines whether a user is NOT verified via Google / Phone / Owner account
- * (used to gate exclusive member features like Audio/Video Calls while allowing public chat).
+ * Determines whether a user is NOT verified via Google / Owner account
+ * (ranks are strictly reserved for Google-signed-in users).
  */
 export function isGuestUser(user?: Partial<User> | null): boolean {
   if (!user) return true;
   if (isUserAdminOrOwner(user as User)) return false;
-  if (user.email || user.isEmailVerified || user.isPhoneVerified) return false;
+  if (user.authProvider === 'google' || user.email || user.isEmailVerified) return false;
   return true;
 }
 
@@ -162,16 +165,30 @@ export function getOrCreateUser(): User {
           if (typeof parsed.name === 'string' && parsed.name.trim().startsWith('زائر_')) {
             parsed.name = '';
           }
-          if (parsed.role === 'guest') {
-            parsed.role = isUserAdminOrOwner(parsed) ? 'owner' : 'member';
+          const hasGoogleAuth =
+            isUserAdminOrOwner(parsed) ||
+            parsed.authProvider === 'google' ||
+            Boolean(parsed.email || parsed.isEmailVerified || parsed.googleDisplayName);
+
+          if (hasGoogleAuth) {
+            parsed.authProvider = 'google';
+            parsed.isGuest = false;
+            if (isUserAdminOrOwner(parsed)) {
+              parsed.role = 'owner';
+            } else if (!parsed.role || parsed.role === 'guest') {
+              parsed.role = 'member';
+            }
+          } else {
+            // Non-Google sessions are strictly restricted to guest ("زائر") rank
+            parsed.authProvider = 'guest';
+            parsed.isGuest = true;
+            parsed.role = 'guest';
+            parsed.vipBadge = '';
+            if (Array.isArray(parsed.badges)) {
+              parsed.badges = parsed.badges.filter((b: string) => !String(b).includes('VIP'));
+            }
           }
-          parsed.isGuest = false;
-          if (typeof parsed.vipBadge === 'string' && parsed.vipBadge.includes('زائر')) {
-            parsed.vipBadge = parsed.role === 'owner' ? 'المالك 👑' : '';
-          }
-          if (Array.isArray(parsed.badges)) {
-            parsed.badges = parsed.badges.filter((b: string) => !String(b).includes('زائر'));
-          }
+
           localStorage.setItem(idKey, parsed.id);
           if (queryName && parsed.name !== queryName) {
             parsed.name = queryName;
@@ -192,16 +209,18 @@ export function getOrCreateUser(): User {
       ...CURRENT_USER,
       id: savedId,
       name: queryName || '',
-      username: `member_${savedId.slice(-4)}`,
-      role: 'member',
-      isGuest: false,
+      username: `guest_${savedId.slice(-4)}`,
+      role: 'guest',
+      authProvider: 'guest',
+      isGuest: true,
+      roomsCreatedCount: 0,
       vipBadge: '',
       badges: [],
       avatar: getDefaultAvatarForGender('male', savedId),
       coins: 100,
     };
   } catch {
-    return { ...CURRENT_USER, role: 'member', isGuest: false };
+    return { ...CURRENT_USER, role: 'guest', authProvider: 'guest', isGuest: true };
   }
 }
 
@@ -294,30 +313,12 @@ export const RADIO_STATIONS: import('../types/chat').RadioStation[] = [
 ];
 
 export const LUXURY_GIFTS: GiftItem[] = [
-  // هدايا اقتصادية وسريعة (Economy)
-  { id: 'gift_rose', name: 'وردة المحبة', icon: '🌹', cost: 50, animation: 'rose', category: 'luxury', giftTag: 'economy', bannerText: 'أهدى باقة ورد أنيقة تعبيراً عن الود!' },
-  { id: 'gift_coffee', name: 'فنجان قهوة عربي', icon: '☕', cost: 100, animation: 'coffee', category: 'luxury', giftTag: 'economy', bannerText: 'حيّاك الله بفنجان قهوة وكرم ضيافة!' },
-  { id: 'gift_chocolate', name: 'شوكولاتة فاخرة', icon: '🍫', cost: 150, animation: 'coffee', category: 'luxury', giftTag: 'economy', bannerText: 'تحلية سريعة ولفتة لطيفة تُسعد القلوب!' },
-  { id: 'gift_lotus', name: 'زهرة اللوتس الفرعونية', icon: '🪷', cost: 200, animation: 'rose', category: 'luxury', giftTag: 'economy', bannerText: 'أهدى زهرة اللوتس المصرية رمز الجمال والرقي!' },
-  { id: 'gift_horus', name: 'عين حورس الذهبية', icon: '🧿', cost: 250, animation: 'diamond', category: 'luxury', giftTag: 'economy', bannerText: 'أرسل تميمة المحبة والحماية المصرية!' },
-
-  // هدايا رومانسية ومودة (Romantic)
-  { id: 'gift_interactive_roses', name: 'مطر الورود التفاعلي', icon: '🌸', cost: 350, animation: 'rose', category: 'interactive', giftTag: 'romantic', effectType: 'roses', bannerText: 'أمطر سماء الغرفة بوابل من الورود المتساقطة!' },
-  { id: 'gift_interactive_hearts', name: 'وابل القلوب الرومانسية', icon: '💖', cost: 450, animation: 'diamond', category: 'interactive', giftTag: 'romantic', effectType: 'hearts', bannerText: 'ملأ شاشة الغرفة بقلوب المحبة المتطايرة!' },
-  { id: 'gift_ring', name: 'خاتم الألماس الساحر', icon: '💍', cost: 600, animation: 'diamond', category: 'luxury', giftTag: 'romantic', bannerText: 'قدّم خاتم الألماس البراق تعبيراً عن التقدير الخاص!' },
-  { id: 'gift_bouquet', name: 'باقة حب ملكية', icon: '💐', cost: 800, animation: 'rose', category: 'luxury', giftTag: 'romantic', bannerText: 'أهدى باقة زهور ملكية تفوح بالعطر والأناقة!' },
-
-  // هدايا ملكية وفاخرة (Royal / VIP Luxury)
-  { id: 'gift_crown', name: 'التاج الملكي الفاخر', icon: '👑', cost: 500, animation: 'crown', category: 'luxury', giftTag: 'royal', bannerText: 'توّج المضيف بتاج العز والملوك!' },
-  { id: 'gift_tower', name: 'برج القاهرة المضيء', icon: '🗼', cost: 1000, animation: 'cairo_tower', category: 'luxury', giftTag: 'royal', bannerText: 'أضاء سماء الروم ببرج القاهرة الشامخ!' },
-  { id: 'gift_ferrari', name: 'فيراري حمراء سبيد', icon: '🏎️', cost: 2500, animation: 'car', category: 'luxury', giftTag: 'royal', bannerText: 'انطلق بأقوى سرعة وفخامة الفيراري!' },
-  { id: 'gift_lion', name: 'الأسد المصري الملكي', icon: '🦁', cost: 5000, animation: 'lion', category: 'luxury', giftTag: 'royal', bannerText: 'زأر الأسد الملكي لتهتز أركان المجلس بالهيبة!' },
-  { id: 'gift_palace', name: 'قصر النيل الملكي', icon: '🏰', cost: 7500, animation: 'cairo_tower', category: 'luxury', giftTag: 'royal', bannerText: 'أهدى قصر النيل المهيب بفخامة أسطورية!' },
-  { id: 'gift_rocket', name: 'الصاروخ الذهبي العملاق', icon: '🚀', cost: 10000, animation: 'rocket', category: 'luxury', giftTag: 'royal', bannerText: 'أطلق الصاروخ الذهبي إلى الفضاء مع عاصفة ذهبية!' },
-
-  // الهدايا التفاعلية الاحتفالية (Interactive Fullscreen)
-  { id: 'gift_interactive_fireworks', name: 'ألعاب نارية احتفالية', icon: '🎆', cost: 750, animation: 'rocket', category: 'interactive', giftTag: 'interactive', effectType: 'fireworks', bannerText: 'أشعل سماء الغرفة بالألعاب النارية المبهرة!' },
-  { id: 'gift_interactive_gold', name: 'عاصفة الكوينز الذهبية', icon: '✨', cost: 1200, animation: 'crown', category: 'interactive', giftTag: 'interactive', effectType: 'gold_rain', bannerText: 'أطلق عاصفة من النجوم والذهب في كامل الشاشة!' }
+  { id: 'gift_rose', name: 'وردة', icon: '🌹', cost: 10, animation: 'rose', category: 'luxury', giftTag: 'economy', effectType: 'roses', bannerText: 'أهدى وردة أنيقة تعبيراً عن الود!' },
+  { id: 'gift_heart', name: 'قلب', icon: '❤️', cost: 20, animation: 'diamond', category: 'luxury', giftTag: 'romantic', effectType: 'hearts', bannerText: 'أرسل قلباً دافئاً مليئاً بالمحبة!' },
+  { id: 'gift_plane', name: 'طيارة', icon: '✈️', cost: 50, animation: 'rocket', category: 'interactive', giftTag: 'interactive', effectType: 'fireworks', bannerText: 'حلّق بالطائرة السريعة في سماء الغرفة!' },
+  { id: 'gift_rocket', name: 'صاروخ', icon: '🚀', cost: 100, animation: 'rocket', category: 'interactive', giftTag: 'interactive', effectType: 'fireworks', bannerText: 'أطلق الصاروخ الذهبي مع ألعاب نارية!' },
+  { id: 'gift_crown', name: 'تاج', icon: '👑', cost: 200, animation: 'crown', category: 'luxury', giftTag: 'royal', effectType: 'gold_rain', bannerText: 'توّج صديقه بتاج العز والملوك!' },
+  { id: 'gift_car', name: 'عربية', icon: '🏎️', cost: 500, animation: 'car', category: 'interactive', giftTag: 'royal', effectType: 'fireworks', bannerText: 'انطلق بأفخم عربية سبورت وسط احتفال ضخم!' }
 ];
 
 export const QUICK_PHRASES = [
@@ -340,62 +341,79 @@ export const AVATAR_PRESETS = [
   { id: 'av_girl_3', url: avatarGirl3, label: '' },
 ];
 
-// VIP Tiers with exact pricing requested (30 days monthly cycle):
-// Bronze (50 EGP/mo), Silver (150 EGP/mo), Super VIP (300 EGP/mo)
+// VIP Tiers (Monthly 30-day cycle + Early Renewal -20% + 3-Month Bundle + Upgrade Diff):
+// برونزي (50 ج) +1000 | فضي (100 ج) +3000 | ذهبي (350 ج) +10000 | ماسي (800 ج) +25000
 export const VIP_TIERS: VipTier[] = [
   {
     id: 'vip_bronze',
-    name: 'VIP برونزي',
-    badge: '🥉 VIP برونزي',
-    tagline: 'بداية التميز والظهور المميز',
+    name: 'برونزي VIP',
+    badge: '🥉 برونزي VIP',
+    tagline: 'انطلاقة التميز + 80 رسالة عامة و20 خاصة',
     priceEgp: 50,
-    priceUsd: 1.5,
+    priceUsd: 1.05,
     coinsBonus: 1000,
     durationDays: 30,
-    gradient: 'from-amber-700 to-amber-900',
-    badgeBg: 'bg-amber-800 text-amber-200 border-amber-600',
+    gradient: 'from-amber-700 to-orange-800',
+    badgeBg: 'bg-amber-800 text-amber-100 border-amber-500',
     perks: [
-      'شارة برونزية بجوار اسمك في كل الغرف',
-      'إطار برونزي يحيط بصورتك الشخصية',
-      'رصيد إضافي +1,000 كوينز فورية',
-      'أولوية إرسال الرسائل وتثبيتها'
+      'حد أقصى 80 رسالة في الغرف العامة يومياً',
+      'إرسال الصور + 20 رسالة خاصة يومياً',
+      'رصيد هدية فورية +1,000 كوينز',
+      'لون اسم برونزي وإطار برونزي مميز'
     ]
   },
   {
     id: 'vip_silver',
-    name: 'VIP فضي',
-    badge: '🥈 VIP فضي',
-    tagline: 'حضور لامع وتأثير أكبر في المحادثات',
-    priceEgp: 150,
-    priceUsd: 3.5,
-    coinsBonus: 3500,
-    gradient: 'from-slate-400 to-slate-600',
+    name: 'فضي VIP',
+    badge: '🥈 فضي VIP',
+    tagline: 'صور وفيديو ودخول غرف VIP الخاصة',
+    priceEgp: 100,
+    priceUsd: 2.1,
+    coinsBonus: 3000,
+    durationDays: 30,
+    gradient: 'from-slate-500 to-slate-700',
     badgeBg: 'bg-slate-700 text-slate-100 border-slate-400',
     perks: [
-      'شارة فضية براقة مع توهج عند الكتابة',
-      'خط ديواني مميز مخصص لك في الشات',
-      'رصيد إضافي +3,500 كوينز فورية',
-      'دخول الغرف بتنبيه ترحيب خاص',
-      'إمكانية فتح مايك إضافي دون انتظار'
+      'حد أقصى 150 رسالة عامة و50 رسالة خاصة يومياً',
+      'إرسال الصور والفيديو بحرية',
+      'دخول غرف VIP الخاصة',
+      'رصيد هدية فورية +3,000 كوينز'
+    ]
+  },
+  {
+    id: 'vip_gold',
+    name: 'ذهبي VIP',
+    badge: '👑 ذهبي VIP',
+    tagline: 'تاج ذهبي وأولوية في اللودو',
+    priceEgp: 350,
+    priceUsd: 7.35,
+    coinsBonus: 10000,
+    durationDays: 30,
+    gradient: 'from-amber-500 via-yellow-500 to-emerald-600',
+    badgeBg: 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 border-amber-300',
+    perks: [
+      'حد أقصى 300 رسالة عامة و150 رسالة خاصة يومياً',
+      'تاج ذهبي لامع وأولوية في لعبة اللودو',
+      'إرسال الصور والفيديو ودخول غرف VIP',
+      'رصيد هدية فورية +10,000 كوينز'
     ]
   },
   {
     id: 'vip_diamond',
-    name: 'Super VIP سوبر ملكي',
-    badge: '👑 Super VIP',
-    tagline: 'أعلى رتبة في شات العرب - فخامة مطلقة',
-    priceEgp: 300,
-    priceUsd: 7.0,
-    coinsBonus: 10000,
-    gradient: 'from-cyan-500 via-indigo-600 to-purple-700',
-    badgeBg: 'bg-gradient-to-r from-cyan-400 via-indigo-500 to-purple-500 text-white font-extrabold border-cyan-200',
+    name: 'ماسي VIP',
+    badge: '💎 ماسي VIP',
+    tagline: 'رسائل غير محدودة واسم مضيء وتاج ماسي',
+    priceEgp: 800,
+    priceUsd: 16.8,
+    coinsBonus: 25000,
+    durationDays: 30,
+    gradient: 'from-cyan-500 via-sky-600 to-purple-700',
+    badgeBg: 'bg-gradient-to-r from-cyan-400 via-sky-500 to-indigo-600 text-white font-extrabold border-cyan-200',
     perks: [
-      'شارة سوبر VIP إمبراطورية مشعة نادرة',
-      'إشعار شاشة كاملة عند دخول أي غرفة',
-      'رصيد ضخم +10,000 كوينز فورية',
-      'حصانة تامة من الطرد والكتم التلقائي',
-      'أولوية مقعد المايك الأول وتحكم كامل بالكاميرا',
-      'سحب أرباح فوري بدون أي عمولات'
+      'رسائل عامة وخاصة غير محدودة + كل الميزات',
+      'تاج ماسي فاخر واسم مضيء ومتحرك',
+      'دخول أي غرفة بدون قيود + أولوية اللودو',
+      'رصيد ضخم هدية فورية +25,000 كوينز'
     ]
   }
 ];

@@ -30,11 +30,11 @@ const FRAMED_SIZE_CLASSES: Record<
   NonNullable<AvatarWithFrameProps['size']>,
   { box: string; innerInset: string; text: string; dot: string }
 > = {
-  xs: { box: 'w-8 h-8', innerInset: 'inset-[15%]', text: 'text-[9px]', dot: 'w-2 h-2 border' },
-  sm: { box: 'w-11 h-11', innerInset: 'inset-[15%]', text: 'text-[10px]', dot: 'w-2.5 h-2.5 border-[1.5px]' },
-  md: { box: 'w-13 h-13', innerInset: 'inset-[15%]', text: 'text-xs', dot: 'w-3 h-3 border-2' },
-  lg: { box: 'w-20 h-20', innerInset: 'inset-[14%]', text: 'text-base', dot: 'w-3.5 h-3.5 border-2' },
-  xl: { box: 'w-28 h-28', innerInset: 'inset-[14%]', text: 'text-xl', dot: 'w-4 h-4 border-2' },
+  xs: { box: 'w-8 h-8', innerInset: 'inset-[11%]', text: 'text-[9px]', dot: 'w-2 h-2 border' },
+  sm: { box: 'w-11 h-11', innerInset: 'inset-[11%]', text: 'text-[10px]', dot: 'w-2.5 h-2.5 border-[1.5px]' },
+  md: { box: 'w-13 h-13', innerInset: 'inset-[11%]', text: 'text-xs', dot: 'w-3 h-3 border-2' },
+  lg: { box: 'w-20 h-20', innerInset: 'inset-[10.5%]', text: 'text-base', dot: 'w-3.5 h-3.5 border-2' },
+  xl: { box: 'w-28 h-28', innerInset: 'inset-[10.5%]', text: 'text-xl', dot: 'w-4 h-4 border-2' },
 };
 
 const renderCrestBadge = (

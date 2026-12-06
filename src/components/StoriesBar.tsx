@@ -13,6 +13,11 @@ import {
   Share2,
   Trash2,
   MessageCircle,
+  Music,
+  Volume2,
+  VolumeX,
+  Play,
+  Pause,
 } from 'lucide-react';
 import { StoryItem, StoryComment, User } from '../types/chat';
 import {
@@ -23,7 +28,9 @@ import {
   subscribeToStoryComments,
   addStoryComment,
   deleteStory,
+  getStoryById,
 } from '../services/firebase';
+import { STORY_MUSIC_TRACKS, getStoryMusicById } from '../data/storyMusic';
 import { compressImageFile } from '../utils/imageCompression';
 import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -93,11 +100,40 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const [caption, setCaption] = useState('');
   const [selectedGradient, setSelectedGradient] = useState(STORY_GRADIENTS[0]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [selectedMusicTrackId, setSelectedMusicTrackId] = useState<string>('');
+  const [previewMusicTrackId, setPreviewMusicTrackId] = useState<string | null>(null);
+  const [isViewerMuted, setIsViewerMuted] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [socketState, setSocketState] = useState<'connected' | 'reconnecting' | 'disconnected'>(() =>
     realtimeSocket.getConnectionState()
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const viewerAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopPreviewAudio = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setPreviewMusicTrackId(null);
+  };
+
+  const stopViewerAudio = () => {
+    if (viewerAudioRef.current) {
+      viewerAudioRef.current.pause();
+      viewerAudioRef.current.currentTime = 0;
+      viewerAudioRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+      stopViewerAudio();
+    };
+  }, []);
 
   useEffect(() => {
     const unsubConn = realtimeSocket.subscribeToConnectionState(setSocketState);
@@ -166,7 +202,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       : null;
 
   useEffect(() => {
-    if (!pendingStoryJump?.storyId || storyGroups.length === 0) return;
+    if (!pendingStoryJump?.storyId) return;
+    let cancelled = false;
     for (const group of storyGroups) {
       const idx = group.stories.findIndex((s) => s.id === pendingStoryJump.storyId);
       if (idx >= 0) {
@@ -179,6 +216,38 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         return;
       }
     }
+
+    getStoryById(pendingStoryJump.storyId)
+      .then((directStory) => {
+        if (cancelled) return;
+        const isExpired =
+          !directStory ||
+          (typeof directStory.expiresAt === 'number' && directStory.expiresAt <= Date.now());
+        if (isExpired || !directStory) {
+          toast.error('اتمسح — هذه القصة انتهت أو تم حذفها');
+          onConsumeStoryJump?.();
+          return;
+        }
+        setStories((prev) =>
+          prev.some((s) => s.id === directStory.id) ? prev : [directStory, ...prev]
+        );
+        setSelectedUserId(directStory.userId);
+        setActiveItemIndex(0);
+        setShowViewersModal(false);
+        setShowLikesSheet(pendingStoryJump.openSection === 'likes');
+        setShowCommentsSheet(pendingStoryJump.openSection === 'comments');
+        onConsumeStoryJump?.();
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast.error('اتمسح — هذه القصة انتهت أو تم حذفها');
+          onConsumeStoryJump?.();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [pendingStoryJump?.seq, pendingStoryJump?.storyId, pendingStoryJump?.openSection, storyGroups, onConsumeStoryJump]);
 
   // Close viewer automatically if the selected user has no remaining stories (e.g. after deletion)
@@ -260,7 +329,44 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     selectedUserStories.length,
   ]);
 
+  // Play / stop story music strictly synced to activeStory & viewer state
+  useEffect(() => {
+    stopViewerAudio();
+    const resolvedUrl =
+      activeStory?.musicUrl ||
+      getStoryMusicById(activeStory?.musicTrackId)?.url ||
+      '';
+    if (!selectedUserId || !activeStory || !resolvedUrl) return;
+    const audio = new Audio(resolvedUrl);
+    audio.loop = true;
+    audio.muted = isViewerMuted;
+    audio.volume = 0.55;
+    viewerAudioRef.current = audio;
+    if (!isPaused) {
+      audio.play().catch(() => {});
+    }
+    return () => {
+      audio.pause();
+      audio.currentTime = 0;
+      if (viewerAudioRef.current === audio) {
+        viewerAudioRef.current = null;
+      }
+    };
+  }, [selectedUserId, activeStory?.id, activeStory?.musicUrl, activeStory?.musicTrackId]);
+
+  useEffect(() => {
+    const audio = viewerAudioRef.current;
+    if (!audio) return;
+    audio.muted = isViewerMuted;
+    if (isPaused) {
+      audio.pause();
+    } else if (selectedUserId && activeStory) {
+      audio.play().catch(() => {});
+    }
+  }, [isPaused, isViewerMuted, selectedUserId, activeStory?.id]);
+
   const closeViewer = () => {
+    stopViewerAudio();
     setSelectedUserId(null);
     setActiveItemIndex(0);
     setShowViewersModal(false);
@@ -327,6 +433,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     const optimisticId = `opt_story_${Date.now()}`;
     const now = Date.now();
 
+    const selectedTrack = getStoryMusicById(selectedMusicTrackId);
+    stopPreviewAudio();
     const optimisticStory: StoryItem = {
       id: optimisticId,
       userId: currentUser.id,
@@ -338,6 +446,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       imageUrl: finalImage,
       caption: finalCaption,
       bgGradient: selectedGradient,
+      ...(selectedTrack ? {
+        musicTrackId: selectedTrack.id,
+        musicUrl: selectedTrack.url,
+        musicTitle: selectedTrack.title,
+      } : {}),
       createdAt: now,
       expiresAt: now + 24 * 60 * 60 * 1000,
       viewsCount: 0,
@@ -350,6 +463,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     setStories((prev) => [optimisticStory, ...prev]);
     setCaption('');
     setImagePreview(null);
+    setSelectedMusicTrackId('');
     setIsCreatorOpen(false);
     toast.success('تم نشر قصتك بنجاح لمدة 24 ساعة ✨');
 
@@ -360,6 +474,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         imageUrl: finalImage,
         caption: finalCaption,
         bgGradient: selectedGradient,
+        ...(selectedTrack ? {
+          musicTrackId: selectedTrack.id,
+          musicUrl: selectedTrack.url,
+          musicTitle: selectedTrack.title,
+        } : {}),
       });
       setStories((prev) =>
         prev.map((s) => (s.id === optimisticId ? saved : s))
@@ -482,16 +601,16 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
 
   return (
     <div dir="rtl" className="mb-1">
-      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-2 sm:p-2.5 shadow-xs">
-        <div className="flex items-center justify-between mb-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-l from-amber-500 via-orange-500 to-rose-500 dark:from-amber-800 dark:via-orange-800 dark:to-rose-900 text-white shadow-2xs">
+      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-purple-200/70 dark:border-purple-900/50 rounded-2xl p-2 sm:p-2.5 shadow-xs">
+        <div className="flex items-center justify-between mb-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border border-purple-200/60 dark:border-amber-700/35 shadow-2xs">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Sparkles className="w-3.5 h-3.5 text-amber-100 shrink-0" />
-            <span className="text-[10.5px] sm:text-[11.5px] font-black text-white truncate drop-shadow-xs">قصص الأعضاء (24 ساعة)</span>
+            <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+            <span className="text-[10.5px] sm:text-[11.5px] font-black text-[#2A1747] dark:text-amber-50 truncate">قصص الأعضاء (24 ساعة)</span>
             {unreadStoryNotifsCount > 0 && (
               <button
                 type="button"
                 onClick={() => onOpenNotifications?.()}
-                className="px-1.5 py-0.5 rounded-full bg-white text-rose-700 hover:bg-rose-50 text-[9.5px] font-black flex items-center gap-0.5 shadow-2xs tabular-nums cursor-pointer transition shrink-0"
+                className="px-1.5 py-0.5 rounded-full bg-white dark:bg-white/15 text-purple-900 dark:text-amber-100 hover:bg-purple-50 border border-purple-200/80 dark:border-white/20 text-[9.5px] font-black flex items-center gap-0.5 shadow-2xs tabular-nums cursor-pointer transition shrink-0"
                 title="عرض إشعارات القصص غير المقروءة"
               >
                 <span>🔔</span>
@@ -499,12 +618,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               </button>
             )}
             {typeof navigator !== 'undefined' && navigator.onLine === false && socketState !== 'connected' && (
-              <span className="px-1.5 py-0.5 rounded-full bg-white/20 border border-white/30 text-white text-[9.5px] font-bold shrink-0 animate-pulse">
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-100/80 dark:bg-white/15 border border-amber-300/60 dark:border-white/25 text-[#2A1747] dark:text-amber-100 text-[9.5px] font-bold shrink-0 animate-pulse">
                 جاري التحديث...
               </span>
             )}
           </div>
-          <span className="text-[9.5px] font-black text-amber-50 bg-black/20 border border-white/20 px-2 py-0.5 rounded-full shrink-0">
+          <span className="text-[9.5px] font-black text-[#2A1747] dark:text-amber-50 bg-white/80 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 px-2 py-0.5 rounded-full shrink-0">
             {storyGroups.length > 0 ? `${storyGroups.length} عضو نشط` : 'شارك يومك الآن'}
           </span>
         </div>
@@ -572,12 +691,12 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     : 'border-[#1E96E8] dark:border-sky-400'
                 }`}
               >
-                {/* Story Card Background Cover */}
+                {/* Story Card Background Cover (Full Uncropped Display) */}
                 {storyPhotoCover ? (
                   <img
                     src={storyPhotoCover}
                     alt={group.userName}
-                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    className="absolute inset-0 w-full h-full object-contain bg-slate-950 group-hover:scale-105 transition-transform duration-300"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -594,7 +713,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                       <img
                         src={circlePhoto}
                         alt={group.userName}
-                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-contain bg-slate-950 opacity-90 group-hover:scale-105 transition-transform duration-300"
                         referrerPolicy="no-referrer"
                       />
                     ) : null}
@@ -672,26 +791,33 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         <div
           dir="rtl"
           className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in"
-          onClick={() => setIsCreatorOpen(false)}
+          onClick={() => {
+            stopPreviewAudio();
+            setIsCreatorOpen(false);
+          }}
         >
           <form
             onSubmit={handlePublishStory}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl p-4 space-y-3"
+            className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2.5">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-amber-500" />
+            <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35">
+              <h3 className="text-sm font-black flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-300" />
                 <span>إضافة قصة جديدة (تختفي خلال 24 ساعة)</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setIsCreatorOpen(false)}
-                className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                onClick={() => {
+                  stopPreviewAudio();
+                  setIsCreatorOpen(false);
+                }}
+                className="p-1.5 rounded-full bg-white/80 dark:bg-white/15 text-[#2A1747] dark:text-amber-50 hover:bg-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="p-4 space-y-3 max-h-[82vh] overflow-y-auto">
 
             {/* Type Toggle */}
             <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
@@ -780,6 +906,74 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
             />
 
+            {/* Story Background Music Picker */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-black text-purple-900 dark:text-amber-200 flex items-center gap-1">
+                  <Music className="w-3.5 h-3.5 text-amber-600" />
+                  <span>موسيقى مصاحبة للقصة (اختياري)</span>
+                </span>
+                {selectedMusicTrackId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopPreviewAudio();
+                      setSelectedMusicTrackId('');
+                    }}
+                    className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    بدون موسيقى
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {STORY_MUSIC_TRACKS.map((track) => {
+                  const isPicked = selectedMusicTrackId === track.id;
+                  const isPreviewing = previewMusicTrackId === track.id;
+                  return (
+                    <div
+                      key={track.id}
+                      className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold transition ${
+                        isPicked
+                          ? 'bg-purple-100 dark:bg-purple-950/70 border-purple-500 text-purple-950 dark:text-amber-100 shadow-2xs'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMusicTrackId(isPicked ? '' : track.id)}
+                        className="flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>{track.emoji}</span>
+                        <span>{track.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isPreviewing) {
+                            stopPreviewAudio();
+                          } else {
+                            stopPreviewAudio();
+                            const audio = new Audio(track.url);
+                            audio.volume = 0.55;
+                            audio.onended = () => stopPreviewAudio();
+                            previewAudioRef.current = audio;
+                            setPreviewMusicTrackId(track.id);
+                            setSelectedMusicTrackId(track.id);
+                            audio.play().catch(() => stopPreviewAudio());
+                          }
+                        }}
+                        className="w-5 h-5 rounded-full bg-purple-600 text-white flex items-center justify-center hover:bg-purple-500 cursor-pointer"
+                        title={isPreviewing ? 'إيقاف المعاينة' : 'استماع'}
+                      >
+                        {isPreviewing ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={isSubmitting}
@@ -788,6 +982,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               <Send className="w-3.5 h-3.5" />
               <span>{isSubmitting ? 'جاري النشر...' : 'نشر القصة الآن ✨'}</span>
             </button>
+            </div>
           </form>
         </div>
       )}
@@ -902,6 +1097,22 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {(activeStory.musicUrl || activeStory.musicTrackId) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsViewerMuted((prev) => !prev);
+                      }}
+                      title={isViewerMuted ? 'تشغيل صوت القصة' : 'كتم صوت القصة'}
+                      className="px-2 py-1.5 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      {isViewerMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-amber-300" />}
+                      <span className="max-w-[78px] truncate">
+                        {activeStory.musicTitle || getStoryMusicById(activeStory.musicTrackId)?.title || 'موسيقى'}
+                      </span>
+                    </button>
+                  )}
                   {isStoryOwner && (
                     <button
                       type="button"

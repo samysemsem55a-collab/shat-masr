@@ -741,14 +741,14 @@ wss.on('connection', (ws: WebSocket) => {
           connectedUsers.set(user.id, { ws, user: mergedUser, lastSeen: joinTs });
           socketToUser.set(ws, { userId: user.id, sessionId: user.sessionId, roomId, lastHeartbeatAt: joinTs });
 
-          // Send existing non-expired room history (24h TTL, latest 30 for fast open)
+          // Send existing non-expired room history (24h TTL, latest 100 for fast open)
           const rawHistory = messagesByRoom.get(roomId) || [];
           const history = rawHistory.filter(m => !isMessageExpired(m, PUBLIC_MESSAGE_TTL_MS));
           if (history.length !== rawHistory.length) messagesByRoom.set(roomId, history);
           ws.send(JSON.stringify({
             type: 'ROOM_HISTORY',
             roomId,
-            messages: history.slice(-30)
+            messages: history.slice(-100)
           }));
 
           // Send active pinned message for this room if any
@@ -1616,6 +1616,32 @@ wss.on('connection', (ws: WebSocket) => {
           break;
         }
 
+        case 'LUDO_SYNC': {
+          const { matchId, hostId, event, patch, targetUserIds } = payload || {};
+          if (matchId && event) {
+            const packet = {
+              type: 'LUDO_SYNC',
+              matchId,
+              hostId,
+              event,
+              patch: patch || null,
+              timestamp: Date.now()
+            };
+            let deliveredCount = 0;
+            if (Array.isArray(targetUserIds) && targetUserIds.length > 0) {
+              for (const uid of targetUserIds) {
+                if (uid && sendToUser(String(uid), packet)) {
+                  deliveredCount++;
+                }
+              }
+            }
+            if (deliveredCount === 0) {
+              broadcastToAll(packet, ws);
+            }
+          }
+          break;
+        }
+
         case 'LIVE_AUDIO_RAISE_HAND': {
           const { roomId, userId, raised } = payload || {};
           if (roomId && userId) {
@@ -1688,13 +1714,14 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'ROOM_CLOSED': {
-          const { roomId, closedBy } = payload || {};
+          const { roomId, closedBy, reason } = payload || {};
           if (roomId) {
             roomOccupants.delete(roomId);
             broadcastToAll({
               type: 'ROOM_CLOSED',
               roomId,
-              closedBy: closedBy || 'creator'
+              closedBy: closedBy || 'creator',
+              reason: reason || 'تم إغلاق الغرفة بواسطة المضيف'
             });
           }
           break;

@@ -70,14 +70,16 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     { flag: '🎵', name: 'طرب وموسيقى' },
   ];
 
-  const PRIVATE_ROOM_COST = 50; // Low cost private room fee
+  const SUBSEQUENT_ROOM_COST = 50;
+  const isFirstFreeRoom = (currentUser.roomsCreatedCount || 0) < 1;
+  const roomCreationCost = isFirstFreeRoom ? 0 : SUBSEQUENT_ROOM_COST;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
 
-    if (isPrivate && currentUser.coins < PRIVATE_ROOM_COST) {
-      setErrorMsg(`رصيدك الحالي ${currentUser.coins} كوينز. لفتح غرفة خاصة مشفرة تحتاج إلى ${PRIVATE_ROOM_COST} كوينز فقط.`);
+    if (roomCreationCost > 0 && currentUser.coins < roomCreationCost) {
+      setErrorMsg(`رصيدك الحالي ${currentUser.coins} كوينز. لإنشاء غرفة إضافية تحتاج إلى ${roomCreationCost} كوينز.`);
       return;
     }
     setErrorMsg(null);
@@ -119,7 +121,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
         : []
     };
 
-    onCreateRoom(newRoom, isPrivate ? PRIVATE_ROOM_COST : 0);
+    onCreateRoom(newRoom, roomCreationCost);
     onClose();
   };
 
@@ -134,16 +136,16 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-3.5 bg-gradient-to-l from-indigo-600 via-purple-600 to-fuchsia-600 dark:from-indigo-950 dark:via-purple-950 dark:to-slate-950 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between">
+        <div className="p-3.5 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-lg backdrop-blur-xs">
+            <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-white/15 border border-purple-200/80 dark:border-white/25 flex items-center justify-center text-lg backdrop-blur-xs">
               {roomMode === 'live_audio' ? '🎙️' : '✨'}
             </div>
             <div>
-              <h3 className="text-sm font-black text-white flex items-center gap-1.5 drop-shadow-xs">
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1.5">
                 {roomMode === 'live_audio' ? 'إنشاء غرفة صوتية مباشرة 🎙️' : 'إنشاء غرفة دردشة جديدة'}
               </h3>
-              <p className="text-[11px] text-purple-100">
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/80">
                 {roomMode === 'live_audio'
                   ? 'مسرح متحدثين + طلب المايك (رفع اليد) + دردشة كتابية'
                   : 'دردشة سريعة ومريحة بالرسائل النصية'}
@@ -151,7 +153,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 cursor-pointer backdrop-blur-xs">
+          <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 cursor-pointer backdrop-blur-xs">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -239,18 +241,19 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             </div>
           </div>
 
-          {/* Options: Low Cost Private Room Option */}
+          {/* Privacy Option */}
           <div className="space-y-2 pt-1">
-            {/* Private Room - Low Cost (50 coins) */}
             <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
               <div className="flex items-center gap-2">
                 <Lock className="w-4 h-4 text-amber-500" />
                 <div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-bold text-slate-900 dark:text-white">غرفة خاصة مشفرة</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-black">
-                      50 كوينز فقط 🔒
-                    </span>
+                    {isFirstFreeRoom && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-black">
+                        مشمولة في غرفتك الأولى مجاناً ✨
+                      </span>
+                    )}
                   </div>
                   <span className="text-[10px] text-slate-500 dark:text-slate-400">دخول الغرفة بدعوة خاصة للمقربين</span>
                 </div>
@@ -265,14 +268,14 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
           </div>
 
           {/* Cost Notice */}
-          {isPrivate ? (
-            <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center justify-between font-bold">
-              <span>رسوم الغرفة الخاصة: {PRIVATE_ROOM_COST} كوينز</span>
+          {roomCreationCost > 0 ? (
+            <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center justify-between font-bold">
+              <span>رسوم الغرفة الإضافية: {roomCreationCost} كوينز</span>
               <span>رصيدك: {currentUser.coins} 🪙</span>
             </div>
           ) : (
-            <div className="text-[10px] text-emerald-600 text-center font-bold">
-              ✨ الغرفة العامة مفتوحة ومجانية 100%
+            <div className="text-[10.5px] text-emerald-600 dark:text-emerald-400 text-center font-bold">
+              ✨ أول غرفة تنشئها مجانية تماماً (0 كوينز) — أي غرفة بعد ذلك بـ 50 كوينز
             </div>
           )}
 
@@ -280,10 +283,10 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
           <div className="pt-1">
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all"
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>{isPrivate ? `فتح الغرفة الخاصة (${PRIVATE_ROOM_COST} كوينز)` : 'فتح المجلس العام مجاناً'}</span>
+              <span>{roomCreationCost > 0 ? `إنشاء الغرفة (${roomCreationCost} كوينز)` : 'إنشاء الغرفة مجاناً'}</span>
             </button>
           </div>
         </form>

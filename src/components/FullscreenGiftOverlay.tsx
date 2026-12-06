@@ -51,55 +51,60 @@ export const FullscreenGiftOverlay: React.FC<FullscreenGiftOverlayProps> = ({
 
     let fireworkTimeout: ReturnType<typeof setTimeout> | null = null;
 
-    if (effectType === 'fireworks') {
+    if (effectType === 'fireworks' || effectType === 'gold_rain' || !effectType) {
       const fireBurst = () => {
         confetti({
-          particleCount: 45,
-          spread: 75,
-          startVelocity: 38,
+          particleCount: 50,
+          spread: 85,
+          startVelocity: 40,
+          colors: effectType === 'gold_rain'
+            ? ['#f59e0b', '#fde047', '#fbbf24', '#ffffff']
+            : ['#f43f5e', '#f59e0b', '#38bdf8', '#a855f7', '#fbbf24'],
           origin: { x: 0.25 + Math.random() * 0.5, y: 0.3 + Math.random() * 0.3 },
           zIndex: 9999,
           disableForReducedMotion: true,
         });
       };
       fireBurst();
-      fireworkTimeout = setTimeout(fireBurst, 750);
+      fireworkTimeout = setTimeout(fireBurst, 650);
     } else if (effectType === 'roses') {
       confetti({
         particleCount: 50,
         spread: 90,
-        colors: ['#f43f5e', '#fb7185', '#ec4899', '#fda4af'],
-        origin: { y: 0.2 },
+        colors: ['#f43f5e', '#fb7185', '#ec4899', '#fda4af', '#fbbf24'],
+        origin: { y: 0.72 },
         zIndex: 9999,
         disableForReducedMotion: true,
       });
-    } else if (effectType === 'gold_rain') {
-      confetti({
-        particleCount: 55,
-        spread: 90,
-        colors: ['#f59e0b', '#fde047', '#fbbf24', '#ffffff'],
-        origin: { y: 0.2 },
-        zIndex: 9999,
-        disableForReducedMotion: true,
-      });
+      fireworkTimeout = setTimeout(() => {
+        confetti({
+          particleCount: 35,
+          spread: 80,
+          colors: ['#f43f5e', '#fbbf24', '#ec4899'],
+          origin: { x: 0.5, y: 0.35 },
+          zIndex: 9999,
+          disableForReducedMotion: true,
+        });
+      }, 650);
     } else if (effectType === 'hearts') {
       confetti({
-        particleCount: 50,
+        particleCount: 55,
         spread: 85,
-        colors: ['#e11d48', '#f472b6', '#be185d', '#fda4af'],
-        origin: { y: 0.6 },
+        colors: ['#e11d48', '#f472b6', '#be185d', '#fda4af', '#fbbf24'],
+        origin: { y: 0.7 },
         zIndex: 9999,
         disableForReducedMotion: true,
       });
-    } else {
-      confetti({
-        particleCount: 45,
-        spread: 70,
-        colors: ['#f59e0b', '#fbbf24', '#f43f5e', '#6366f1'],
-        origin: { y: 0.55 },
-        zIndex: 9999,
-        disableForReducedMotion: true,
-      });
+      fireworkTimeout = setTimeout(() => {
+        confetti({
+          particleCount: 35,
+          spread: 75,
+          colors: ['#e11d48', '#f472b6', '#fbbf24'],
+          origin: { x: 0.5, y: 0.35 },
+          zIndex: 9999,
+          disableForReducedMotion: true,
+        });
+      }, 650);
     }
 
     const timer = setTimeout(() => {
@@ -114,8 +119,7 @@ export const FullscreenGiftOverlay: React.FC<FullscreenGiftOverlayProps> = ({
 
   if (!gift) return null;
 
-  const isRising = effectType === 'hearts';
-
+  // ALL gifts rise bottom-to-top with fireworks
   return (
     <div
       dir="rtl"
@@ -131,32 +135,18 @@ export const FullscreenGiftOverlay: React.FC<FullscreenGiftOverlayProps> = ({
         className="absolute w-64 h-64 sm:w-80 sm:h-80 rounded-full bg-gradient-to-tr from-amber-400/35 via-rose-400/25 to-indigo-500/30 blur-2xl pointer-events-none"
       />
 
-      {/* Lightweight GPU-Composited Sparkle & Confetti Particles */}
+      {/* Lightweight GPU-Composited Rising Sparkle & Fireworks Particles (Bottom -> Top) */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
         {particles.map((p) => (
           <motion.span
             key={p.id}
-            initial={
-              isRising
-                ? { y: '98vh', x: 0, opacity: 0, scale: 0.7 }
-                : { y: '-8vh', x: 0, opacity: 0, rotate: 0, scale: 0.75 }
-            }
-            animate={
-              isRising
-                ? {
-                    y: '-10vh',
-                    x: [0, p.sway, 0],
-                    opacity: [0, 1, 1, 0],
-                    scale: [0.75, 1.1, 0.9],
-                  }
-                : {
-                    y: '102vh',
-                    x: [0, p.sway, -p.sway],
-                    opacity: [0, 1, 1, 0],
-                    rotate: [0, 180],
-                    scale: [0.8, 1.1, 0.9],
-                  }
-            }
+            initial={{ y: '98vh', x: 0, opacity: 0, scale: 0.7 }}
+            animate={{
+              y: '-12vh',
+              x: [0, p.sway, -p.sway * 0.5, 0],
+              opacity: [0, 1, 1, 0],
+              scale: [0.75, 1.15, 0.95],
+            }}
             transition={{
               duration: p.duration,
               delay: p.delay,

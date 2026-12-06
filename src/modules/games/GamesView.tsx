@@ -720,13 +720,13 @@ export const GamesView: React.FC<GamesViewProps> = ({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 bg-gradient-to-l from-violet-700 via-indigo-700 to-purple-700 dark:from-violet-950 dark:via-indigo-950 dark:to-purple-950 border border-indigo-400/40 dark:border-indigo-800/70 rounded-2xl p-3.5 shadow-md text-white">
+      <div className="flex items-center justify-between gap-3 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border border-purple-200/80 dark:border-amber-400/25 rounded-2xl p-3.5 shadow-sm text-[#2A1747] dark:text-amber-50">
         <div className="min-w-0">
-          <h1 className="text-base sm:text-xl font-black text-white flex items-center gap-2 drop-shadow-xs">
+          <h1 className="text-base sm:text-xl font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-2">
             <span>الألعاب ولوحة الصدارة</span>
-            <Gamepad2 className="w-5 h-5 text-amber-300 shrink-0" />
+            <Gamepad2 className="w-5 h-5 text-purple-700 dark:text-amber-300 shrink-0" />
           </h1>
-          <p className="text-xs text-indigo-100/95">
+          <p className="text-xs text-purple-900/75 dark:text-amber-200/85 font-semibold">
             تحدي اللودو الملكي وإكس أو (XO) أونلاين أو ضد الذكاء الاصطناعي، وجوائز كوينز فورية
           </p>
         </div>
@@ -941,14 +941,14 @@ export const GamesView: React.FC<GamesViewProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
               >
-                <div className="p-4 bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center shrink-0">
                       <UserPlus className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-black truncate">دعوة صديق لطاولة اللودو 🎲</h3>
-                      <p className="text-[11px] text-rose-100">
+                      <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85">
                         المتصلون الآن: {availableOpponents.length} • ستفتح اللعبة فور قبوله
                       </p>
                     </div>
@@ -956,7 +956,7 @@ export const GamesView: React.FC<GamesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsLudoInviteModalOpen(false)}
-                    className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer transition"
+                    className="p-1.5 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/15 cursor-pointer transition"
                     aria-label="إغلاق"
                   >
                     <X className="w-4 h-4" />

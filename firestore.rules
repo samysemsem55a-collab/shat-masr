@@ -33,12 +33,19 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isValidBoundedText(request.resource.data, 'name', 120)
         && isValidBoundedText(request.resource.data, 'bio', 600)
+        && !request.resource.data.keys().hasAny(['email', 'phoneNumber'])
         && (!('role' in request.resource.data) || request.resource.data.role != 'owner' || isVerifiedOwner());
       allow update: if isValidBoundedText(request.resource.data, 'name', 120)
         && isValidBoundedText(request.resource.data, 'bio', 600)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['email', 'phoneNumber'])
         && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || request.resource.data.role != 'owner' || isVerifiedOwner())
         && (isOwnerDocId(userId) || isVerifiedOwner() || resource == null || true);
       allow delete: if isVerifiedOwner();
+
+      // Owner-only PII subcollection (email, phoneNumber, ip)
+      match /private/{docId} {
+        allow read, write: if isOwnerDocId(userId) || isVerifiedOwner();
+      }
 
       match /friends/{friendId} {
         allow read, write: if true;
@@ -198,6 +205,14 @@ service cloud.firestore {
     }
 
     match /stats/{statId} {
+      allow read, write: if true;
+    }
+
+    match /visitors_devices/{deviceId} {
+      allow read, write: if true;
+    }
+
+    match /starter_trials/{trialKey} {
       allow read, write: if true;
     }
 

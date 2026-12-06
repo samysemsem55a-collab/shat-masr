@@ -16,12 +16,14 @@ import {
   ExternalLink,
   LogOut,
   Image as ImageIcon,
+  Ban,
 } from 'lucide-react';
 import { User } from '../types/chat';
 import {
   saveUserThemeSettings,
   updateNotificationPreferences,
   submitUserReport,
+  unblockUserInDB,
 } from '../services/firebase';
 import {
   readSavedNotificationBgPresetId,
@@ -86,6 +88,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [supportReason, setSupportReason] = useState<string>('مشكلة تقنية في التطبيق');
   const [supportMessage, setSupportMessage] = useState<string>('');
   const [isSendingSupport, setIsSendingSupport] = useState<boolean>(false);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`shat_masr_blocked_users_${currentUser.id}`);
+      const localList: string[] = raw ? JSON.parse(raw) : [];
+      return Array.from(new Set([...(currentUser.blockedUsers || []), ...localList]));
+    } catch {
+      return currentUser.blockedUsers || [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`shat_masr_blocked_users_${currentUser.id}`);
+      const localList: string[] = raw ? JSON.parse(raw) : [];
+      setBlockedUserIds(Array.from(new Set([...(currentUser.blockedUsers || []), ...localList])));
+    } catch {
+      setBlockedUserIds(currentUser.blockedUsers || []);
+    }
+  }, [currentUser.id, currentUser.blockedUsers, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -194,16 +215,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         className="w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh] text-right"
       >
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-slate-800 via-indigo-800 to-blue-800 dark:from-slate-950 dark:via-indigo-950 dark:to-slate-900 border-b border-indigo-400/40 dark:border-slate-700 text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0 backdrop-blur-xs">
+            <div className="w-9 h-9 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center shrink-0">
               <SlidersHorizontal className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-black text-white truncate drop-shadow-xs">
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-100 truncate">
                 إعدادات التطبيق والخصوصية
               </h3>
-              <p className="text-[11px] text-sky-100/90 truncate">
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 truncate font-semibold">
                 المظهر، الخطوط، الإشعارات، الأمان والدعم الفني
               </p>
             </div>
@@ -211,7 +232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer shrink-0 backdrop-blur-xs"
+            className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition cursor-pointer shrink-0"
             aria-label="إغلاق الإعدادات"
           >
             <X className="w-4 h-4" />
@@ -487,6 +508,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Blocked Users Management Card */}
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Ban className="w-3.5 h-3.5 text-rose-600" />
+                <span>المستخدمون المحظورون ({blockedUserIds.length})</span>
+              </h4>
+            </div>
+            {blockedUserIds.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                لا يوجد مستخدمون في قائمة الحظر حالياً.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {blockedUserIds.map((bid) => (
+                  <div
+                    key={bid}
+                    className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                      مستخدم محظور ({bid.slice(0, 12)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const next = await unblockUserInDB(currentUser.id, bid);
+                        setBlockedUserIds(next);
+                        onUpdateUser({ blockedUsers: next });
+                        toast.success('تم إلغاء الحظر بنجاح ✅');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[11px] font-black cursor-pointer shrink-0"
+                    >
+                      إلغاء الحظر
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Support & Contact Card */}

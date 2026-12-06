@@ -100,20 +100,20 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
         className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh]"
       >
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-amber-500 via-orange-500 to-rose-500 text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/80 dark:bg-white/15 border border-purple-200/80 dark:border-white/25 text-purple-700 dark:text-amber-300 flex items-center justify-center shrink-0">
               <Users className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-black flex items-center gap-1.5 truncate">
                 <span>كل الأعضاء</span>
-                <span className="px-2 py-0.5 rounded-full bg-white/25 text-white text-[11px] font-black tabular-nums">
+                <span className="px-2 py-0.5 rounded-full bg-purple-600/15 dark:bg-amber-400/20 text-[#2A1747] dark:text-amber-100 text-[11px] font-black tabular-nums">
                   {authoritativeTotal.toLocaleString()}
                 </span>
               </h3>
-              <p className="text-[11px] text-amber-50 truncate">
-                متصل الآن: {onlineCount.toLocaleString()} • جميع الحسابات المسجلة (متصلين وغير متصلين)
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/80 truncate">
+                متصل الآن: {onlineCount.toLocaleString()} • جميع الأعضاء المسجلين
               </p>
             </div>
           </div>
@@ -121,7 +121,7 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer transition shrink-0"
+            className="p-1.5 rounded-full bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/80 dark:border-white/20 cursor-pointer transition shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -172,9 +172,7 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`text-xs sm:text-[13px] font-black truncate max-w-[165px] ${
-                            isPrivileged ? rankMeta.nameColorClass : 'text-slate-900 dark:text-white'
-                          }`}
+                          className={`text-xs sm:text-[13px] font-black truncate max-w-[165px] ${rankMeta.nameFontClass} ${rankMeta.nameColorClass}`}
                         >
                           {member.name || 'عضو شات مصر'}
                         </span>

@@ -22,24 +22,25 @@ interface LuxuryGiftModalProps {
   onSendGift: (gift: GiftItem, recipientName: string, recipientId?: string) => void;
   onOpenWallet: () => void;
   preselectedRecipient?: User | null;
+  isFreeRoseTrialAvailable?: boolean;
 }
 
 type GiftCategoryTab = 'all' | 'economy' | 'romantic' | 'royal' | 'interactive';
 type GiftCostFilter = 'all' | 'budget' | 'mid' | 'vip';
 
 const CATEGORY_TABS: { id: GiftCategoryTab; label: string; icon: string; activeClass: string }[] = [
-  { id: 'all', label: 'الكل', icon: '✨', activeClass: 'bg-indigo-600 text-white shadow-sm' },
-  { id: 'economy', label: 'اقتصادية', icon: '☕', activeClass: 'bg-emerald-600 text-white shadow-sm' },
-  { id: 'romantic', label: 'رومانسية', icon: '💖', activeClass: 'bg-rose-500 text-white shadow-sm' },
+  { id: 'all', label: 'الكل (6)', icon: '✨', activeClass: 'bg-indigo-600 text-white shadow-sm' },
+  { id: 'economy', label: 'اقتصادية', icon: '🌹', activeClass: 'bg-emerald-600 text-white shadow-sm' },
+  { id: 'romantic', label: 'رومانسية', icon: '❤️', activeClass: 'bg-rose-500 text-white shadow-sm' },
   { id: 'royal', label: 'ملكية', icon: '👑', activeClass: 'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 shadow-sm' },
-  { id: 'interactive', label: 'تفاعلية', icon: '🎆', activeClass: 'bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 text-white shadow-sm' },
+  { id: 'interactive', label: 'تفاعلية', icon: '🚀', activeClass: 'bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 text-white shadow-sm' },
 ];
 
 const COST_FILTERS: { id: GiftCostFilter; label: string }[] = [
   { id: 'all', label: 'كل الأسعار' },
-  { id: 'budget', label: '≤ 300 🪙' },
-  { id: 'mid', label: '350 - 1,200 🪙' },
-  { id: 'vip', label: '2,500+ 🪙' },
+  { id: 'budget', label: '≤ 50 🪙' },
+  { id: 'mid', label: '100 - 200 🪙' },
+  { id: 'vip', label: '500 🪙' },
 ];
 
 export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
@@ -51,6 +52,7 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
   onSendGift,
   onOpenWallet,
   preselectedRecipient = null,
+  isFreeRoseTrialAvailable = false,
 }) => {
   const [activeCategory, setActiveCategory] = useState<GiftCategoryTab>('all');
   const [costFilter, setCostFilter] = useState<GiftCostFilter>('all');
@@ -74,9 +76,9 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
         }
       }
 
-      if (costFilter === 'budget' && g.cost > 300) return false;
-      if (costFilter === 'mid' && (g.cost < 350 || g.cost > 1200)) return false;
-      if (costFilter === 'vip' && g.cost < 2500) return false;
+      if (costFilter === 'budget' && g.cost > 50) return false;
+      if (costFilter === 'mid' && (g.cost < 100 || g.cost > 200)) return false;
+      if (costFilter === 'vip' && g.cost < 500) return false;
 
       return true;
     });
@@ -113,8 +115,10 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
         otherRoomUsers.some(u => u.name === preselectedRecipient.name))
   );
 
+  const isFreeRoseSelected = isFreeRoseTrialAvailable && selectedGift.id === 'gift_rose';
+
   const handleRequestSend = () => {
-    if (!isOwner && currentUser.coins < selectedGift.cost) {
+    if (!isOwner && !isFreeRoseSelected && currentUser.coins < selectedGift.cost) {
       if (currentUser.coins < selectedGift.cost / 2) {
         window.dispatchEvent(
           new CustomEvent('shatmasr:gift_attempt', {
@@ -167,21 +171,21 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
             className="w-full sm:max-w-lg bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]"
           >
             {/* Header */}
-            <div className="p-4 bg-gradient-to-r from-purple-50 via-indigo-50 to-amber-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+            <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-pink-100 border border-pink-200 flex items-center justify-center text-xl">
+                <div className="w-9 h-9 rounded-xl bg-white/80 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-xl">
                   🎁
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-1.5">
+                  <h3 className="text-base font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-1.5">
                     متجر الهدايا الفاخرة
-                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-300" />
                   </h3>
-                  <p className="text-xs text-slate-600">اختر الهدية المناسبة حسب النوع أو التكلفة</p>
+                  <p className="text-xs text-purple-800/80 dark:text-amber-200/85 font-semibold">اختر الهدية المناسبة حسب النوع أو التكلفة</p>
                 </div>
               </div>
 
-              <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+              <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -342,9 +346,10 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {visibleGifts.map((gift) => {
                       const isSelected = selectedGift.id === gift.id;
+                      const isFreeRose = isFreeRoseTrialAvailable && gift.id === 'gift_rose';
                       return (
                         <button
                           key={gift.id}
@@ -362,12 +367,16 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
                         >
                           {/* Top Cost Tag */}
                           <span className="absolute top-1.5 right-2 text-[10px] font-black text-amber-600 flex items-center gap-0.5 tabular-nums">
-                            🪙 {gift.cost.toLocaleString()}
+                            {isFreeRose ? '🎁 مجانية' : `🪙 ${gift.cost.toLocaleString()}`}
                           </span>
 
-                          {gift.category === 'interactive' && (
+                          {isFreeRose ? (
+                            <span className="absolute top-1.5 left-1.5 text-[8.5px] px-1.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 font-black">
+                              أول مرة
+                            </span>
+                          ) : gift.category === 'interactive' && (
                             <span className="absolute top-1.5 left-1.5 text-[8.5px] px-1.5 py-0.5 rounded-full bg-pink-100 border border-pink-200 text-pink-700 font-black">
-                              ملء الشاشة
+                              ألعاب نارية
                             </span>
                           )}
 
@@ -377,7 +386,7 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
                           </div>
 
                           {/* Gift Name */}
-                          <span className="text-[11px] font-bold text-slate-900 text-center truncate w-full">
+                          <span className="text-[11.5px] font-black text-slate-900 text-center truncate w-full">
                             {gift.name}
                           </span>
                         </button>
@@ -421,7 +430,7 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
               {confirmingSend ? (
                 <div className="space-y-2 animate-in fade-in">
                   <p className="text-xs font-black text-center text-slate-800">
-                    تأكيد إرسال {selectedGift.icon} <span className="text-indigo-600">{selectedGift.name}</span> إلى <span className="text-amber-600">{selectedRecipient}</span> مقابل {isOwner ? '0 (مجاني للمالك)' : `${selectedGift.cost.toLocaleString()} كوينز`}؟
+                    تأكيد إرسال {selectedGift.icon} <span className="text-indigo-600">{selectedGift.name}</span> إلى <span className="text-amber-600">{selectedRecipient}</span> مقابل {isOwner ? '0 (مجاني للمالك)' : isFreeRoseSelected ? '0 (تجربة مجانية أول مرة)' : `${selectedGift.cost.toLocaleString()} كوينز`}؟
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -448,7 +457,7 @@ export const LuxuryGiftModal: React.FC<LuxuryGiftModalProps> = ({
                   className="w-full py-3 rounded-2xl bg-gradient-to-r from-pink-600 via-purple-600 to-indigo-600 hover:from-pink-500 hover:to-indigo-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
-                  <span>إرسال هدية - {isOwner ? 'مجاني للمالك' : `${selectedGift.cost.toLocaleString()} كوينز`}</span>
+                  <span>إرسال هدية - {isOwner ? 'مجاني للمالك' : isFreeRoseSelected ? 'مجانية (تجربة أول مرة)' : `${selectedGift.cost.toLocaleString()} كوينز`}</span>
                 </button>
               )}
             </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, CheckCheck } from 'lucide-react';
+import { Check, CheckCheck, Eye } from 'lucide-react';
 import { Message } from '../types/chat';
 
 interface MessageStatusIconProps {
@@ -57,8 +57,8 @@ export const MessageStatusIcon: React.FC<MessageStatusIconProps> = React.memo(({
         ? 'text-[#38bdf8]'
         : 'text-[#0284c7]';
     return (
-      <span className={`inline-flex items-center justify-center shrink-0 ${readCheckClass}`} title="تمت القراءة">
-        <CheckCheck className="w-3.5 h-3.5" strokeWidth={2.3} />
+      <span className={`inline-flex items-center justify-center shrink-0 ${readCheckClass}`} title="شافها">
+        <Eye className="w-3.5 h-3.5" strokeWidth={2.2} />
       </span>
     );
   }

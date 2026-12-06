@@ -125,17 +125,17 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({
           >
         
         {/* Side Drawer Header */}
-        <div className="p-2.5 sm:p-3 pt-[calc(env(safe-area-inset-top,0px)+0.625rem)] bg-gradient-to-l from-teal-600 via-emerald-600 to-cyan-700 text-white border-b border-emerald-500/40 flex items-center justify-between gap-1 shrink-0">
+        <div className="p-2.5 sm:p-3 pt-[calc(env(safe-area-inset-top,0px)+0.625rem)] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 flex items-center justify-between gap-1 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-white/20 border border-white/30 text-white flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-white/80 dark:bg-white/15 border border-purple-200/80 dark:border-white/25 text-purple-700 dark:text-amber-300 flex items-center justify-center shrink-0">
               <Users className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-[11px] sm:text-xs font-black text-white flex items-center gap-1 truncate">
+              <h3 className="text-[11px] sm:text-xs font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1 truncate">
                 <span className="truncate">المتصلون الآن ({filteredUsers.length})</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse shrink-0"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
               </h3>
-              <p className="text-[9.5px] text-emerald-100 truncate">
+              <p className="text-[9.5px] text-purple-800/80 dark:text-amber-200/80 truncate">
                 {roomTitle && activeTab === 'room' ? `${roomTitle} • نشط الآن` : `${filteredUsers.length} عضو متصل`}
               </p>
             </div>
@@ -144,7 +144,7 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-white/90 hover:text-white bg-white/15 hover:bg-white/25 transition shrink-0 cursor-pointer"
+            className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/20 transition shrink-0 cursor-pointer"
             title="إغلاق القائمة الجانبية"
           >
             <X className="w-3.5 h-3.5" />
@@ -261,7 +261,7 @@ export const OnlineUsersModal: React.FC<OnlineUsersModalProps> = ({
 
                   <div className="text-right min-w-0 flex-1">
                     <div className="flex items-center gap-1 min-w-0">
-                      <span className={`text-[11px] truncate ${rankMeta.nameColorClass}`}>
+                      <span className={`text-[11px] truncate ${rankMeta.nameFontClass} ${rankMeta.nameColorClass}`}>
                         {user.name}
                       </span>
                       <VerifiedBadge verified={user.verified} size="xs" />

@@ -38,21 +38,21 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-emerald-600 via-teal-600 to-cyan-700 dark:from-emerald-950 dark:via-teal-950 dark:to-slate-950 border-b border-emerald-400/40 dark:border-slate-700 text-white flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center backdrop-blur-xs">
+            <div className="w-9 h-9 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center">
               <UserPlus className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-white drop-shadow-xs">طلبات الصداقة الواردة</h3>
-              <p className="text-[11px] text-emerald-50">
+              <h3 className="text-sm font-black text-[#2A1747] dark:text-amber-100">طلبات الصداقة الواردة</h3>
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 font-semibold">
                 لديك {requests.length} طلبات جديدة
               </p>
             </div>
           </div>
           <button 
             onClick={onClose} 
-            className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 active:scale-90 transition-all cursor-pointer backdrop-blur-xs"
+            className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 active:scale-90 transition-all cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

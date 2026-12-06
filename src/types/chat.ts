@@ -72,6 +72,15 @@ export interface User {
   hasCustomAvatar?: boolean;
   googleDisplayName?: string;
   googlePhotoURL?: string;
+  authProvider?: 'google' | 'guest' | 'phone';
+  roomsCreatedCount?: number;
+  blockedUsers?: string[];
+  warningsCount?: number;
+  mutedUntil?: number | null;
+  muteReason?: string;
+  streakDays?: number;
+  lastLoginDateKey?: string;
+  referredBy?: string;
 }
 
 export interface ChatWallpaper {
@@ -341,6 +350,9 @@ export interface StoryItem {
   imageUrl?: string;
   caption: string;
   bgGradient?: string;
+  musicTrackId?: string;
+  musicUrl?: string;
+  musicTitle?: string;
   createdAt: number;
   expiresAt: number;
   likedBy?: string[];

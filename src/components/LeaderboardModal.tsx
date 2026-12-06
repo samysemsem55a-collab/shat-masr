@@ -45,17 +45,17 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         className="w-full max-w-lg bg-gradient-to-b from-[#0f172a] via-[#111827] to-[#090d16] border border-amber-400/35 rounded-3xl shadow-2xl overflow-hidden text-white flex flex-col max-h-[88vh]"
       >
         {/* Luxury Top Banner */}
-        <div className="bg-gradient-to-l from-amber-500 via-yellow-500 to-purple-700 px-4 py-3.5 flex items-center justify-between text-slate-950">
+        <div className="bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 px-4 py-3.5 flex items-center justify-between text-[#2A1747] dark:text-amber-50">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-slate-950/20 flex items-center justify-center shadow-inner">
-              <Trophy className="w-5 h-5 text-white" />
+            <div className="w-9 h-9 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center shadow-xs text-amber-600 dark:text-amber-300">
+              <Trophy className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
+              <h2 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-1.5">
                 <span>قائمة الكبار — Top 10</span>
-                <Crown className="w-4 h-4 text-yellow-200" />
+                <Crown className="w-4 h-4 text-amber-500 dark:text-amber-300" />
               </h2>
-              <p className="text-[10.5px] font-bold text-amber-50">
+              <p className="text-[10.5px] font-bold text-purple-800/80 dark:text-amber-200/85">
                 ترتيب النخبة والـ VIP والأكثر تفاعلاً في شات مصر لحظياً
               </p>
             </div>
@@ -63,7 +63,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-black/25 hover:bg-black/40 text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 text-[#2A1747] dark:text-amber-50 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

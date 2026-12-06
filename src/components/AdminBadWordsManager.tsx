@@ -81,23 +81,23 @@ export const AdminBadWordsManager: React.FC = () => {
   return (
     <div className="space-y-4 text-right">
       {/* Header Info */}
-      <div className="p-3.5 rounded-2xl bg-gradient-to-r from-red-50 via-white to-amber-50 border border-red-200 flex items-center justify-between gap-3 shadow-sm">
-        <div>
-          <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-red-600" />
-            <span>نظام فلترة وحجب الكلمات غير اللائقة</span>
-            <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-bold border border-red-200">
+      <div className="p-4 rounded-2xl bg-gradient-to-r from-red-50 via-white to-amber-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+        <div className="min-w-0 space-y-1">
+          <h4 className="text-sm font-black text-slate-900 flex flex-wrap items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+            <span>نظام فلترة ومنع الكلمات غير اللائقة</span>
+            <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-bold border border-red-200 shrink-0">
               {bannedWords.length} كلمة محظورة
             </span>
           </h4>
-          <p className="text-xs text-slate-600 mt-1">
-            يتم حجب أي كلمة في هذه القائمة تلقائياً واستبدالها بنجوم (***) فورياً في واجهة الشات لكافة الغرف والمستخدمين.
+          <p className="text-xs text-slate-600 leading-relaxed">
+            يتم منع إرسال أي رسالة تحتوي على كلمة من هذه القائمة فوراً مع تنبيه العضو، ويتم كتمه 10 دقائق تلقائياً عند تكرار التحذير 3 مرات.
           </p>
         </div>
 
         <button
           onClick={handleResetDefaults}
-          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all active:scale-95 ${
+          className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 self-start sm:self-center transition-all active:scale-95 cursor-pointer ${
             confirmReset
               ? 'bg-red-600 border-red-600 text-white'
               : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'

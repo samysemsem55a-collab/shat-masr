@@ -175,8 +175,8 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
       </div>
 
       {/* Chart 1: Messages & Voice Activity Area Chart */}
-      <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3 overflow-hidden min-w-0">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <h5 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
             <MessageSquare className="w-4 h-4 text-indigo-600" />
             <span>حجم الرسائل اليومية المرسلة</span>
@@ -184,7 +184,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
           <span className="text-[10px] text-slate-500">بيانات الأيام الـ 7 الماضية</span>
         </div>
 
-        <div className="w-full h-52 sm:h-60">
+        <div className="w-full h-52 sm:h-60 min-w-0">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={weeklyData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
               <defs>
@@ -217,7 +217,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
       {/* Chart 2: Voice Activity & New Users */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {/* Voice Room Minutes */}
-        <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3 overflow-hidden min-w-0">
           <div className="flex items-center justify-between">
             <h5 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
               <Mic className="w-4 h-4 text-purple-600" />
@@ -225,7 +225,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
             </h5>
           </div>
 
-          <div className="w-full h-44 sm:h-52">
+          <div className="w-full h-44 sm:h-52 min-w-0">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={weeklyData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -241,7 +241,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
         </div>
 
         {/* New Users Growth */}
-        <div className="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3 overflow-hidden min-w-0">
           <div className="flex items-center justify-between">
             <h5 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
               <Users className="w-4 h-4 text-emerald-600" />
@@ -249,7 +249,7 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
             </h5>
           </div>
 
-          <div className="w-full h-44 sm:h-52">
+          <div className="w-full h-44 sm:h-52 min-w-0">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={weeklyData} margin={{ top: 5, right: 5, left: -25, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />

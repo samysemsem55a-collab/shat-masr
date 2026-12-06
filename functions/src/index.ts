@@ -1,5 +1,5 @@
 import { onRequest } from "firebase-functions/v2/https";
-import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import * as admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import * as crypto from "crypto";
@@ -121,6 +121,124 @@ export const evaluateUserBadges = onDocumentWritten(
         badges: updatedBadgesList,
         lastBadgeEvaluation: admin.firestore.FieldValue.serverTimestamp(),
       });
+    }
+  }
+);
+
+/**
+ * Cloud Function: Notify friends when a new Forum Post is created (deduplicated per postId)
+ */
+export const notifyFriendsOnForumPostCreated = onDocumentCreated(
+  {
+    document: "forum_posts/{postId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const post = snap.data() || {};
+    const postId = event.params.postId;
+    const authorId = String(post.authorId || "").trim();
+    if (!authorId || !postId) return;
+
+    const authorName = String(post.authorName || "صديقك").trim() || "صديقك";
+    const authorAvatar = String(post.authorAvatar || "");
+    const rawText = String(post.text || "").trim();
+    const preview = rawText ? rawText.slice(0, 80) : "نشر منشوراً جديداً في المنتدى";
+    const friendsSnap = await db.collection("users").doc(authorId).collection("friends").get();
+    if (friendsSnap.empty) return;
+
+    const notifId = `forum_post_${postId}`;
+    const createdAt = Date.now();
+    const batch = db.batch();
+    let count = 0;
+
+    for (const friendDoc of friendsSnap.docs) {
+      const friendData = friendDoc.data() || {};
+      const friendId = String(friendData.friendId || friendDoc.id || "").trim();
+      if (!friendId || friendId === authorId) continue;
+      const notifRef = db.collection("users").doc(friendId).collection("notifications").doc(notifId);
+      batch.set(
+        notifRef,
+        {
+          id: notifId,
+          type: "forum_post",
+          title: `نشر ${authorName} منشوراً جديداً`,
+          body: preview,
+          fromUserId: authorId,
+          fromUserName: authorName,
+          fromUserAvatar: authorAvatar,
+          postId,
+          read: false,
+          createdAt,
+        },
+        { merge: true }
+      );
+      count++;
+      if (count >= 400) break;
+    }
+
+    if (count > 0) {
+      await batch.commit();
+    }
+  }
+);
+
+/**
+ * Cloud Function: Notify friends when a new 24h Story is created (deduplicated per storyId)
+ */
+export const notifyFriendsOnStoryCreated = onDocumentCreated(
+  {
+    document: "stories/{storyId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const story = snap.data() || {};
+    const storyId = event.params.storyId;
+    const authorId = String(story.userId || story.authorId || "").trim();
+    if (!authorId || !storyId) return;
+
+    const authorName = String(story.userName || story.authorName || "صديقك").trim() || "صديقك";
+    const authorAvatar = String(story.userAvatar || story.authorAvatar || "");
+    const caption = String(story.caption || "").trim();
+    const preview = caption ? caption.slice(0, 80) : "أضاف قصة جديدة على الحائط";
+    const friendsSnap = await db.collection("users").doc(authorId).collection("friends").get();
+    if (friendsSnap.empty) return;
+
+    const notifId = `story_${storyId}`;
+    const createdAt = Date.now();
+    const batch = db.batch();
+    let count = 0;
+
+    for (const friendDoc of friendsSnap.docs) {
+      const friendData = friendDoc.data() || {};
+      const friendId = String(friendData.friendId || friendDoc.id || "").trim();
+      if (!friendId || friendId === authorId) continue;
+      const notifRef = db.collection("users").doc(friendId).collection("notifications").doc(notifId);
+      batch.set(
+        notifRef,
+        {
+          id: notifId,
+          type: "story",
+          title: `أضاف ${authorName} قصة جديدة`,
+          body: preview,
+          fromUserId: authorId,
+          fromUserName: authorName,
+          fromUserAvatar: authorAvatar,
+          storyId,
+          read: false,
+          createdAt,
+        },
+        { merge: true }
+      );
+      count++;
+      if (count >= 400) break;
+    }
+
+    if (count > 0) {
+      await batch.commit();
     }
   }
 );

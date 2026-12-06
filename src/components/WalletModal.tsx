@@ -14,7 +14,9 @@ import {
   Clock,
   QrCode,
   FileText,
-  Hourglass
+  Hourglass,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-react';
 import { User } from '../types/chat';
 import { isUserAdminOrOwner } from '../data/seedData';
@@ -22,6 +24,7 @@ import { sounds } from '../utils/soundEffects';
 import { submitPaymentRequest, PendingPaymentOrder } from '../services/firebase';
 import { maskPhone, maskTransactionId } from '../utils/maskData';
 import { formatArabicDateTime } from '../utils/dateFormat';
+import { compressImageFile } from '../utils/imageCompression';
 
 interface WalletModalProps {
   isOpen: boolean;
@@ -51,11 +54,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'instapay' | 'vodafone_cash'>('instapay');
   const [senderPhone, setSenderPhone] = useState<string>('');
   const [senderName, setSenderName] = useState<string>('');
+  const [transactionRef, setTransactionRef] = useState<string>('');
+  const [screenshotUrl, setScreenshotUrl] = useState<string>('');
+  const [isUploadingScreenshot, setIsUploadingScreenshot] = useState<boolean>(false);
   const [transferNote, setTransferNote] = useState<string>('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const checkoutSectionRef = useRef<HTMLDivElement | null>(null);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const screenshotInputRef = useRef<HTMLInputElement | null>(null);
   
   // Pending orders history
   const [myOrders, setMyOrders] = useState<PendingPaymentOrder[]>(() => {
@@ -80,10 +87,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   if (!isOpen || isUserAdminOrOwner(currentUser)) return null;
 
   const rechargePackages: RechargePackage[] = [
-    { coins: 1000, price: '50 ج.م', priceEgp: 50, usd: '$1.05', badge: 'باقة المبتدئ 💫' },
-    { coins: 5000, price: '200 ج.م', priceEgp: 200, usd: '$4.20', badge: 'الأكثر طلباً 🔥' },
-    { coins: 10000, price: '350 ج.م', priceEgp: 350, usd: '$7.35', badge: 'باقة التوفير الملكية 👑' },
-    { coins: 25000, price: '800 ج.م', priceEgp: 800, usd: '$16.80', badge: 'باقة كبار الشخصيات VIP 💎' },
+    { coins: 1000, price: '50 ج.م', priceEgp: 50, usd: '$1.05', badge: 'باقة برونز 🥉' },
+    { coins: 3000, price: '100 ج.م', priceEgp: 100, usd: '$2.10', badge: 'الأكثر طلباً 🔥' },
+    { coins: 10000, price: '350 ج.م', priceEgp: 350, usd: '$7.35', badge: 'الباقة الذهبية 👑' },
+    { coins: 25000, price: '800 ج.م', priceEgp: 800, usd: '$16.80', badge: 'باقة الماسي 💎' },
   ];
 
   const handleCopyReferral = () => {
@@ -111,16 +118,40 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     }, 80);
   };
 
-  // Submit Payment Request (Strict Pending status - NO instant coin grant!)
+  const handleScreenshotSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError(null);
+    setIsUploadingScreenshot(true);
+    try {
+      const compressed = await compressImageFile(file, { maxWidth: 1000, maxHeight: 1000, quality: 0.78 });
+      setScreenshotUrl(compressed);
+    } catch {
+      setFormError('تعذر معالجة صورة الإيصال، يرجى اختيار صورة صالحة.');
+    } finally {
+      setIsUploadingScreenshot(false);
+    }
+  };
+
+  // Submit Payment Request (Strict Pending status + required transactionRef & screenshot)
   const handleSubmitPaymentRequest = async () => {
     if (!selectedPackage) return;
     setFormError(null);
 
     const cleanPhone = senderPhone.trim();
+    const cleanRef = transactionRef.trim();
     const cleanName = senderName.trim();
 
     if (!cleanPhone) {
       setFormError('يرجى إدخال رقم المحفظة أو الحساب المحول منه.');
+      return;
+    }
+    if (!cleanRef) {
+      setFormError('يرجى إدخال رقم مرجع العملية (Transaction Ref).');
+      return;
+    }
+    if (!screenshotUrl) {
+      setFormError('يرجى رفع صورة إيصال التحويل (سكرين شوت) للمراجعة.');
       return;
     }
 
@@ -137,8 +168,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         coinsAmount: selectedPackage.coins,
         paymentMethod: paymentMethod,
         senderAccountOrPhone: cleanPhone,
+        transactionRef: cleanRef,
+        screenshotUrl,
         ...(cleanName ? { senderName: cleanName } : {}),
-        note: `شحن كوينز: ${selectedPackage.coins.toLocaleString()} كوينز (${selectedPackage.priceEgp} ج.م) - ${methodLabel} من ${cleanPhone}${cleanName ? ` (${cleanName})` : ''}${transferNote ? ` - ملاحظة: ${transferNote}` : ''}`
+        note: `شحن كوينز: ${selectedPackage.coins.toLocaleString()} كوينز (${selectedPackage.priceEgp} ج.م) - ${methodLabel} - مرجع: ${cleanRef}${transferNote ? ` - ${transferNote}` : ''}`
       };
 
       const result = await submitPaymentRequest(orderData);
@@ -161,6 +194,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         itemName: `${selectedPackage.coins.toLocaleString()} كوينز`,
         paymentMethod: paymentMethod,
         senderAccountOrPhone: cleanPhone,
+        transactionRef: cleanRef,
+        screenshotUrl,
         note: orderData.note,
         status: 'pending',
         timestamp: Date.now()
@@ -172,6 +207,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       setSelectedPackage(null);
       setSenderPhone('');
       setSenderName('');
+      setTransactionRef('');
+      setScreenshotUrl('');
       setTransferNote('');
     } catch (e) {
       console.warn("Payment request submission notice:", e);
@@ -186,23 +223,23 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       <div className="w-full max-w-lg bg-white border border-amber-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-slate-900">
         
         {/* Header Bar */}
-        <div className="p-4 bg-gradient-to-l from-amber-600 via-orange-600 to-yellow-600 dark:from-amber-900 dark:via-orange-950 dark:to-slate-950 border-b border-amber-400/50 text-white flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/95 text-amber-600 flex items-center justify-center font-black shadow-md border border-amber-200">
+            <div className="w-10 h-10 rounded-2xl bg-white/80 dark:bg-white/10 text-amber-600 dark:text-amber-300 flex items-center justify-center font-black shadow-xs border border-amber-200 dark:border-amber-300/30">
               <Coins className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-1.5 drop-shadow-xs">
+              <h3 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-1.5">
                 <span>شحن الكوينز والمحفظة الرسمية</span>
-                <Sparkles className="w-4 h-4 text-amber-200" />
+                <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-300" />
               </h3>
-              <p className="text-[11px] text-amber-50">
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 font-semibold">
                 التحويل المعتمد عبر InstaPay أو المحفظة الإلكترونية ⚡
               </p>
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
+          <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -445,6 +482,58 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                   <div>
                     <label className="text-[11px] text-slate-700 font-bold block mb-1">
+                      رقم مرجع العملية (Transaction Ref) <span className="text-rose-500">*</span>:
+                    </label>
+                    <input
+                      type="text"
+                      value={transactionRef}
+                      onChange={(e) => setTransactionRef(e.target.value)}
+                      placeholder="رقم المرجع الظاهر في الإيصال"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 focus:bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-slate-700 font-bold block mb-1">
+                      صورة إيصال التحويل (سكرين شوت) <span className="text-rose-500">*</span>:
+                    </label>
+                    <input
+                      ref={screenshotInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleScreenshotSelect}
+                      className="hidden"
+                    />
+                    {screenshotUrl ? (
+                      <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img src={screenshotUrl} alt="إيصال التحويل" className="w-11 h-11 rounded-lg object-cover border border-emerald-300 shrink-0" />
+                          <span className="text-[11px] font-black text-emerald-800 truncate">تم إرفاق صورة الإيصال ✅</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => screenshotInputRef.current?.click()}
+                          className="px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[10.5px] font-bold text-emerald-800 cursor-pointer shrink-0"
+                        >
+                          تغيير
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isUploadingScreenshot}
+                        onClick={() => screenshotInputRef.current?.click()}
+                        className="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/50 hover:bg-amber-50 text-amber-800 text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{isUploadingScreenshot ? 'جاري رفع الصورة...' : 'رفع صورة إيصال التحويل'}</span>
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-slate-700 font-bold block mb-1">
                       اسم المحوّل (اختياري):
                     </label>
                     <input
@@ -584,15 +673,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
                   <Share2 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>دعوة الأصدقاء (+250 كوينز مجاناً)</span>
+                  <span>دعوة الأصدقاء (+200 لك و+100 لصديقك)</span>
                 </span>
                 <span className="text-[10px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-bold">
-                  مكافأة فورية
+                  مكافأة إحالة حقيقية
                 </span>
               </div>
 
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                شارك رابط دعوتك الخاص مع أصدقائك في واتساب ومواقع التواصل. عند انضمام أي صديق عبر رابطك، ستحصل تلقائياً على 250 كوينز مجانية تشجيعية!
+                شارك رابط دعوتك الخاص مع أصدقائك. عندما يسجل صديقك بحساب Google عبر رابطك، تحصل على <strong>200 كوينز</strong> ويحصل صديقك على <strong>100 كوينز</strong>!
               </p>
 
               <div className="flex items-center justify-between bg-white border border-slate-200 p-2 rounded-xl">

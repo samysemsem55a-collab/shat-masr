@@ -82,21 +82,21 @@ export const DailyMissionsModal: React.FC<DailyMissionsModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-4 bg-gradient-to-l from-amber-600 via-orange-600 to-rose-600 border-b border-amber-400/40 text-white flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-amber-200 backdrop-blur-xs">
+            <div className="w-10 h-10 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-amber-600 dark:text-amber-300">
               <Target className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-black text-white flex items-center gap-1.5 drop-shadow-xs">
+              <h3 className="text-base font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-1.5">
                 المهام والمكافآت
-                <Sparkles className="w-4 h-4 text-amber-200" />
+                <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-300" />
               </h3>
-              <p className="text-xs text-amber-50">أكمل مهامك واحصل على كوينز مجانية 🪙</p>
+              <p className="text-xs text-purple-800/80 dark:text-amber-200/85 font-semibold">أكمل مهامك واحصل على كوينز مجانية 🪙</p>
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-white bg-white/15 hover:bg-white/25 border border-white/25 transition cursor-pointer backdrop-blur-xs">
+          <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>

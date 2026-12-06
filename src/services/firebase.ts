@@ -160,9 +160,11 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   }
 }
 
-export const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const PUBLIC_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const DM_MESSAGE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 export const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const ATTACHMENT_MEDIA_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?: number }, defaultTtlMs: number): boolean {
   const now = getServerNowMs();
@@ -1103,7 +1105,7 @@ function persistDeletedIdStorage(storageKey: string, id: string, cap = 250): voi
 export function subscribeToRoomMessages(
   roomId: string,
   onMessages: (messages: Message[], meta?: { fromFirestore: boolean; fromCache: boolean }) => void,
-  initialLimit: number = 30
+  initialLimit: number = 100
 ): () => void {
   const localKey = `messages_room_${roomId}`;
   const deletedStorageKey = `shat_masr_deleted_room_msgs_${roomId}`;
@@ -1608,7 +1610,54 @@ function saveCustomProfileOverrides(user: Partial<User> & { id?: string }): void
   } catch {}
 }
 
-// Sync/Save User Profile in Firestore `users/{user.id}` and RTDB `presence/{user.id}` metadata
+function isGoogleAuthenticatedRecord(docId: string, data: Record<string, any>): boolean {
+  if (!data) return false;
+  if (data.authProvider === 'google') return true;
+  if (data.authProvider === 'guest' || data.isGuest === true || data.role === 'guest') return false;
+  const role = String(data.role || '');
+  if (
+    role === 'owner' ||
+    role === 'super_admin' ||
+    role === 'admin' ||
+    role === 'vip_diamond' ||
+    role === 'vip_gold' ||
+    role === 'vip_silver' ||
+    role === 'vip_bronze'
+  ) {
+    return true;
+  }
+  if (data.isEmailVerified === true || Boolean(data.googleDisplayName) || Boolean(data.googlePhotoURL)) {
+    return true;
+  }
+  const cleanId = String(docId || '');
+  if (role === 'member' && cleanId && !cleanId.startsWith('guest_') && !cleanId.startsWith('usr_')) {
+    return true;
+  }
+  return false;
+}
+
+export async function syncPrivateUserPII(
+  userId: string,
+  pii: { email?: string; phoneNumber?: string }
+): Promise<void> {
+  if (!db || !userId) return;
+  const cleanEmail = (pii.email || '').trim();
+  const cleanPhone = (pii.phoneNumber || '').trim();
+  if (!cleanEmail && !cleanPhone) return;
+  try {
+    await setDoc(
+      doc(db, 'users', userId, 'private', 'pii'),
+      {
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        ...(cleanPhone ? { phoneNumber: cleanPhone } : {}),
+        updatedAt: getServerNowMs(),
+      },
+      { merge: true }
+    );
+  } catch {}
+}
+
+// Sync/Save User Profile in Firestore `users/{user.id}` (PII-free) and owner-only `private/pii`
 export async function syncUserProfileToFirebase(user: User): Promise<void> {
   const nowTs = getServerNowMs();
   const savedCustom = readSavedCustomProfile(user.id);
@@ -1628,6 +1677,28 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
         user.avatar.trim() !== user.googlePhotoURL.trim()
     );
 
+  const isOwnerEmail =
+    (user.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com' ||
+    (auth?.currentUser?.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com';
+  const isGoogleAuthed =
+    isOwnerEmail ||
+    user.authProvider === 'google' ||
+    Boolean(user.email || user.isEmailVerified || user.googleDisplayName || auth?.currentUser?.providerData?.some((p) => p.providerId === 'google.com'));
+
+  const resolvedAuthProvider: 'google' | 'guest' | 'phone' = isGoogleAuthed
+    ? 'google'
+    : user.isPhoneVerified
+    ? 'phone'
+    : 'guest';
+
+  const resolvedRole = isOwnerEmail
+    ? 'owner'
+    : isGoogleAuthed
+    ? user.role && user.role !== 'guest'
+      ? user.role
+      : 'member'
+    : 'guest';
+
   const profilePayload = {
     id: user.id,
     name: user.name,
@@ -1638,9 +1709,11 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     countryFlag: user.countryFlag,
     gender: user.gender || 'male',
     ...(typeof user.age === 'number' ? { age: user.age } : {}),
-    role: user.role,
-    vipBadge: user.vipBadge,
-    verified: Boolean(user.verified || user.role === 'owner'),
+    role: resolvedRole,
+    authProvider: resolvedAuthProvider,
+    roomsCreatedCount: Number(user.roomsCreatedCount) || 0,
+    vipBadge: resolvedRole === 'guest' ? '' : user.vipBadge || '',
+    verified: Boolean((user.verified || resolvedRole === 'owner') && isGoogleAuthed),
     zodiacSign: user.zodiacSign || '',
     profileVisitsCount: Number(user.profileVisitsCount) || 0,
     xp: Number(user.xp) || 0,
@@ -1650,7 +1723,7 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     coins: user.coins,
     earningsEgp: user.earningsEgp,
     earningsUsd: user.earningsUsd,
-    badges: user.badges || [],
+    badges: resolvedRole === 'guest' ? [] : user.badges || [],
     ratingPoints: user.ratingPoints || 0,
     isBanned: Boolean(user.isBanned),
     bannedUntil: user.bannedUntil ?? null,
@@ -1661,7 +1734,7 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     favoriteMusicUrl: user.favoriteMusicUrl || '',
     status: user.status || 'online',
     sessionId: user.sessionId || '',
-    isGuest: !!user.isGuest,
+    isGuest: !isGoogleAuthed,
     hasCustomName: inferredCustomName,
     hasCustomAvatar: inferredCustomAvatar,
     ...(user.googleDisplayName ? { googleDisplayName: user.googleDisplayName } : {}),
@@ -1682,6 +1755,9 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
   try {
     localStorage.setItem('arab_chat_user', JSON.stringify({
       ...user,
+      role: resolvedRole,
+      authProvider: resolvedAuthProvider,
+      isGuest: !isGoogleAuthed,
       hasCustomName: inferredCustomName,
       hasCustomAvatar: inferredCustomAvatar,
     }));
@@ -1715,6 +1791,9 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
   if (db && user.id) {
     try {
       await setDoc(doc(db, 'users', user.id), profilePayload, { merge: true });
+      if (user.email || user.phoneNumber) {
+        await syncPrivateUserPII(user.id, { email: user.email, phoneNumber: user.phoneNumber });
+      }
     } catch (e) {
       console.warn('Firestore user profile sync error:', e);
     }
@@ -1806,32 +1885,36 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
             const lastSeen =
               resolveTimestampMs(data.updatedAt) ??
               resolveTimestampMs(data.lastSeenMs ?? data.lastSeen);
+            const googleAuthed = isGoogleAuthenticatedRecord(docSnap.id, data);
+            const resolvedRole = googleAuthed ? (data.role && data.role !== 'guest' ? data.role : 'member') : 'guest';
             sharedFsUsersCache.set(docSnap.id, {
               id: docSnap.id,
-              name: data.name || 'عضو شات مصر',
+              name: data.name || (googleAuthed ? 'عضو شات مصر' : 'زائر شات مصر'),
               username: data.username || 'user',
               avatar: data.avatar || '',
               countryFlag: data.countryFlag || '🇪🇬',
               country: data.country || 'مصر',
               gender: data.gender || 'male',
               ...(typeof data.age === 'number' ? { age: data.age } : {}),
-              role: data.role || 'member',
-              vipBadge: data.vipBadge || '',
+              role: resolvedRole,
+              authProvider: googleAuthed ? 'google' : 'guest',
+              roomsCreatedCount: Number(data.roomsCreatedCount) || 0,
+              vipBadge: resolvedRole === 'guest' ? '' : data.vipBadge || '',
               coins: Number(data.coins) || 0,
               earningsEgp: Number(data.earningsEgp) || 0,
-              badges: Array.isArray(data.badges) ? data.badges : [],
+              badges: resolvedRole === 'guest' ? [] : Array.isArray(data.badges) ? data.badges : [],
               ratingPoints: Number(data.ratingPoints) || 0,
               giftsReceivedCount: Number(data.giftsReceivedCount) || 0,
               level: Number(data.level) || 1,
               xp: Number(data.xp) || 0,
-              verified: Boolean(data.verified || data.role === 'owner'),
+              verified: Boolean((data.verified || resolvedRole === 'owner') && googleAuthed),
               zodiacSign: data.zodiacSign || '',
               profileVisitsCount: Number(data.profileVisitsCount) || 0,
               isBanned: Boolean(data.isBanned),
               bannedUntil: typeof data.bannedUntil === 'number' ? data.bannedUntil : null,
               banReason: data.banReason || '',
               isMuted: Boolean(data.isMuted),
-              isGuest: Boolean(data.isGuest),
+              isGuest: !googleAuthed,
               frameStyle: data.frameStyle || '',
               profileBanner: data.profileBanner || '',
               favoriteMusicUrl: data.favoriteMusicUrl || '',
@@ -1959,6 +2042,8 @@ export async function adminUpdateUser(
     if (updates.bannedUntil !== undefined) rtdbPresencePatch.bannedUntil = updates.bannedUntil;
     if (updates.banReason !== undefined) rtdbPresencePatch.banReason = updates.banReason;
     if (updates.isMuted !== undefined) rtdbPresencePatch.isMuted = updates.isMuted;
+    if (updates.mutedUntil !== undefined) rtdbPresencePatch.mutedUntil = updates.mutedUntil;
+    if (updates.warningsCount !== undefined) rtdbPresencePatch.warningsCount = updates.warningsCount;
     if (updates.coins !== undefined) rtdbPresencePatch.coins = updates.coins;
     if (updates.countryFlag !== undefined) rtdbPresencePatch.countryFlag = updates.countryFlag;
     if (Object.keys(rtdbPresencePatch).length > 0) {
@@ -2126,9 +2211,12 @@ export interface PendingPaymentOrder {
   itemName?: string;
   coins?: number;
   vipTierId?: string;
+  durationDays?: number;
+  offerType?: 'standard' | 'early_renewal' | 'three_months' | 'upgrade_diff';
   paymentMethod?: 'instapay' | 'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'we_pay' | 'e_wallet' | 'fawry';
   senderAccountOrPhone?: string;
   transactionRef?: string;
+  screenshotUrl?: string;
   status: 'pending' | 'approved' | 'rejected';
   timestamp: number;
 }
@@ -2142,9 +2230,12 @@ export async function submitPaymentRequest(order: {
   amountEgp: number;
   coinsAmount?: number;
   vipTierId?: string;
+  durationDays?: number;
+  offerType?: 'standard' | 'early_renewal' | 'three_months' | 'upgrade_diff';
   paymentMethod: 'instapay' | 'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'we_pay' | 'e_wallet' | 'fawry';
   senderAccountOrPhone: string;
   transactionRef?: string;
+  screenshotUrl?: string;
   note?: string;
 }): Promise<{ success: boolean; orderId: string; duplicate?: boolean }> {
   const cleanPhone = (order.senderAccountOrPhone || '').trim();
@@ -2183,8 +2274,12 @@ export async function submitPaymentRequest(order: {
     itemName: order.itemName,
     ...(typeof order.coinsAmount === 'number' ? { coins: order.coinsAmount } : {}),
     ...(order.vipTierId ? { vipTierId: order.vipTierId } : {}),
+    ...(typeof order.durationDays === 'number' ? { durationDays: order.durationDays } : {}),
+    ...(order.offerType ? { offerType: order.offerType } : {}),
     paymentMethod: order.paymentMethod as any,
     senderAccountOrPhone: cleanPhone,
+    ...(order.transactionRef ? { transactionRef: order.transactionRef.trim() } : {}),
+    ...(order.screenshotUrl ? { screenshotUrl: order.screenshotUrl } : {}),
     note: (order.note || `${order.itemName} - ${order.paymentMethod}`).trim(),
     status: 'pending',
     timestamp: now
@@ -2303,9 +2398,12 @@ export function subscribeToPendingPayments(
               itemName: data.itemName,
               coins: typeof data.coins === 'number' ? data.coins : undefined,
               vipTierId: data.vipTierId,
+              durationDays: typeof data.durationDays === 'number' ? data.durationDays : undefined,
+              offerType: data.offerType,
               paymentMethod: data.paymentMethod,
               senderAccountOrPhone: data.senderAccountOrPhone || '',
               transactionRef: data.transactionRef || '',
+              screenshotUrl: data.screenshotUrl || '',
               status: data.status || 'pending',
               timestamp:
                 Number(data.timestamp) ||
@@ -2370,10 +2468,10 @@ export function subscribeToPendingPayments(
 }
 
 function getVipBadgeForTierId(vipTierId?: string): string {
-  if (vipTierId === 'vip_diamond') return 'VIP ماسي 💎';
-  if (vipTierId === 'vip_gold') return 'VIP ذهبي 👑';
-  if (vipTierId === 'vip_silver') return 'VIP فضي 🥈';
-  if (vipTierId === 'vip_bronze') return 'VIP برونزي 🥉';
+  if (vipTierId === 'vip_diamond') return '💎 ماسي VIP';
+  if (vipTierId === 'vip_gold') return '👑 ذهبي VIP';
+  if (vipTierId === 'vip_silver') return '🥈 فضي VIP';
+  if (vipTierId === 'vip_bronze') return '🥉 برونزي VIP';
   return 'VIP';
 }
 
@@ -2381,11 +2479,24 @@ export async function approvePendingPayment(
   paymentId: string,
   userId: string,
   coinsToAdd: number,
-  vipTierId?: string
+  vipTierId?: string,
+  durationDaysArg?: number,
+  offerType?: string
 ): Promise<void> {
   const now = Date.now();
-  const vipDurationDays = 30;
-  const vipExpiresAt = now + vipDurationDays * 24 * 60 * 60 * 1000;
+  const vipDurationDays = durationDaysArg && durationDaysArg > 0 ? durationDaysArg : 30;
+  let existingExpiresAt = 0;
+  if (db) {
+    try {
+      const existingUserSnap = await getDoc(doc(db, 'users', userId));
+      if (existingUserSnap.exists()) {
+        existingExpiresAt = Number(existingUserSnap.data()?.vipExpiresAt || 0);
+      }
+    } catch {}
+  }
+  const baseStart =
+    offerType === 'early_renewal' && existingExpiresAt > now ? existingExpiresAt : now;
+  const vipExpiresAt = baseStart + vipDurationDays * 24 * 60 * 60 * 1000;
   const tierBadge = vipTierId ? getVipBadgeForTierId(vipTierId) : undefined;
   let updatedCoinsForSocket: number | undefined = undefined;
 
@@ -2397,6 +2508,7 @@ export async function approvePendingPayment(
         status: 'approved',
         coinsGranted: coinsToAdd,
         vipTierGranted: vipTierId || null,
+        vipDurationDays,
         approvedAt: now
       });
 
@@ -2436,6 +2548,7 @@ export async function approvePendingPayment(
         status: 'approved',
         coinsGranted: coinsToAdd,
         vipTierGranted: vipTierId || null,
+        vipDurationDays,
         approvedAt: serverTimestamp()
       }, { merge: true });
 
@@ -2454,6 +2567,22 @@ export async function approvePendingPayment(
         userUpdates.vipDurationDays = vipDurationDays;
       }
       await setDoc(userDocRef, userUpdates, { merge: true });
+
+      const txId = `pay_tx_${paymentId}`;
+      const txRecord = {
+        id: txId,
+        paymentId,
+        userId,
+        type: vipTierId ? 'vip_activation' : 'coins_topup',
+        vipTierId: vipTierId || null,
+        coinsAmount: coinsToAdd,
+        durationDays: vipTierId ? vipDurationDays : 0,
+        offerType: offerType || 'standard',
+        status: 'approved',
+        createdAt: now,
+      };
+      setDoc(doc(db, 'users', userId, 'transactions', txId), txRecord).catch(() => {});
+      setDoc(doc(db, 'transactions', txId), txRecord).catch(() => {});
     } catch (e) {
       console.warn("Approve payment Firestore error:", e);
     }
@@ -2475,6 +2604,9 @@ export async function approvePendingPayment(
   if (vipTierId && tierBadge) {
     adminSocketUpdates.role = vipTierId as User['role'];
     adminSocketUpdates.vipBadge = tierBadge;
+    adminSocketUpdates.vipStartedAt = now;
+    adminSocketUpdates.vipExpiresAt = vipExpiresAt;
+    adminSocketUpdates.vipDurationDays = vipDurationDays;
   }
   if (Object.keys(adminSocketUpdates).length > 0) {
     realtimeSocket.sendAdminAction(userId, adminSocketUpdates);
@@ -2485,6 +2617,8 @@ export async function approvePendingPayment(
     userId,
     coinsToAdd,
     vipTierId,
+    vipDurationDays,
+    vipExpiresAt,
     paymentId
   });
 }
@@ -2573,23 +2707,64 @@ export async function sendFriendRequest(
     localStorage.setItem(localKey, JSON.stringify(filtered));
   } catch {}
 
+  const localCooldownKey = `shat_masr_freq_cooldown_${sender.id}_${receiverId}`;
+  try {
+    const cooldownRaw = localStorage.getItem(localCooldownKey);
+    if (cooldownRaw && now - Number(cooldownRaw) < 24 * 60 * 60 * 1000) {
+      throw new Error('FRIEND_COOLDOWN_24H');
+    }
+  } catch (err: any) {
+    if (err?.message === 'FRIEND_COOLDOWN_24H') throw err;
+  }
+
+  if (sender.blockedUsers?.includes(receiverId)) {
+    throw new Error('BLOCKED_USER');
+  }
+
   if (db) {
     try {
-      const [friendSnap, existingReqSnap, reverseReqSnap] = await Promise.all([
+      const [friendSnap, existingReqSnap, reverseReqSnap, senderSnap, receiverSnap] = await Promise.all([
         getDoc(doc(db, 'users', sender.id, 'friends', receiverId)),
         getDoc(doc(db, 'friendRequests', reqId)),
         getDoc(doc(db, 'friendRequests', `freq_${receiverId}_${sender.id}`)),
+        getDoc(doc(db, 'users', sender.id)).catch(() => null),
+        getDoc(doc(db, 'users', receiverId)).catch(() => null),
       ]);
+      const senderBlocked: string[] = Array.isArray(senderSnap?.data()?.blockedUsers) ? senderSnap!.data()!.blockedUsers : [];
+      const receiverBlocked: string[] = Array.isArray(receiverSnap?.data()?.blockedUsers) ? receiverSnap!.data()!.blockedUsers : [];
+      if (senderBlocked.includes(receiverId) || receiverBlocked.includes(sender.id)) {
+        throw new Error('BLOCKED_USER');
+      }
       if (friendSnap.exists()) {
         return true;
       }
-      if (existingReqSnap.exists() && existingReqSnap.data()?.status === 'pending') {
-        return true;
+      if (existingReqSnap.exists()) {
+        const reqData = existingReqSnap.data();
+        if (reqData?.status === 'pending') {
+          return true;
+        }
+        if (reqData?.status === 'declined' || reqData?.status === 'rejected') {
+          const respondedMs =
+            resolveTimestampMs(reqData.respondedAtMs) ||
+            resolveTimestampMs(reqData.respondedAt) ||
+            resolveTimestampMs(reqData.updatedAt) ||
+            0;
+          if (respondedMs > 0 && now - respondedMs < 24 * 60 * 60 * 1000) {
+            try {
+              localStorage.setItem(localCooldownKey, String(respondedMs));
+            } catch {}
+            throw new Error('FRIEND_COOLDOWN_24H');
+          }
+        }
       }
       if (reverseReqSnap.exists() && reverseReqSnap.data()?.status === 'pending') {
         return true;
       }
-    } catch {}
+    } catch (err: any) {
+      if (err?.message === 'FRIEND_COOLDOWN_24H' || err?.message === 'BLOCKED_USER') {
+        throw err;
+      }
+    }
     try {
       await setDoc(doc(db, 'friendRequests', reqId), {
         id: reqId,
@@ -3448,13 +3623,19 @@ export async function declineFriendRequestInDB(
         } catch {}
       }
 
+      if (senderId) {
+        try {
+          localStorage.setItem(`shat_masr_freq_cooldown_${senderId}_${currentUserId}`, String(now));
+        } catch {}
+      }
       const batch = writeBatch(db);
       candidateReqIds.forEach((id) => {
         batch.set(
           doc(db!, 'friendRequests', id),
           {
             status: 'declined',
-            respondedAt: serverTimestamp()
+            respondedAt: serverTimestamp(),
+            respondedAtMs: now,
           },
           { merge: true }
         );
@@ -4378,6 +4559,7 @@ export async function signInWithGoogle(
       googleDisplayName,
       googlePhotoURL,
       isEmailVerified: Boolean(firebaseUser.emailVerified),
+      authProvider: 'google',
       isGuest: false,
       role: nextRole,
       vipBadge: nextVipBadge,
@@ -4492,7 +4674,7 @@ export function subscribeToDirectMessages(
   userId1: string,
   userId2: string,
   onMessages: (messages: Message[], meta?: { fromFirestore: boolean; fromCache: boolean }) => void,
-  initialLimit: number = 30
+  initialLimit: number = 100
 ): () => void {
   if (!userId1 || !userId2) {
     onMessages([], { fromFirestore: false, fromCache: false });
@@ -4896,6 +5078,23 @@ export async function sendDirectMessage(
     throw new Error('OFFLINE');
   }
 
+  // Enforce bilateral block check before sending direct messages
+  if (db) {
+    try {
+      const [sSnap, rSnap] = await Promise.all([
+        getDoc(doc(db, 'users', userId1)).catch(() => null),
+        getDoc(doc(db, 'users', userId2)).catch(() => null),
+      ]);
+      const sBlocked: string[] = Array.isArray(sSnap?.data()?.blockedUsers) ? sSnap!.data()!.blockedUsers : [];
+      const rBlocked: string[] = Array.isArray(rSnap?.data()?.blockedUsers) ? rSnap!.data()!.blockedUsers : [];
+      if (sBlocked.includes(userId2) || rBlocked.includes(userId1)) {
+        throw new Error('BLOCKED_USER');
+      }
+    } catch (err: any) {
+      if (err?.message === 'BLOCKED_USER') throw err;
+    }
+  }
+
   const convId = getConversationId(userId1, userId2);
   const localKey = `direct_messages_${convId}`;
   const now = getServerNowMs();
@@ -4976,8 +5175,10 @@ export async function sendDirectMessage(
   // 2. Persist to Firestore `privateChats/{convId}/messages/{messageId}` & parent `privateChats/{convId}`
   if (db) {
     try {
-      const batch = writeBatch(db);
       const parentDocRef = doc(db, 'privateChats', convId);
+      const existingConvSnap = await getDoc(parentDocRef).catch(() => null);
+      const isFirstConversation = !existingConvSnap || !existingConvSnap.exists();
+      const batch = writeBatch(db);
       batch.set(
         parentDocRef,
         {
@@ -5011,6 +5212,32 @@ export async function sendDirectMessage(
         },
         { merge: true }
       );
+
+      if (isFirstConversation) {
+        const welcomeId = `welcome_${convId}`;
+        batch.set(
+          doc(db, 'privateChats', convId, 'messages', welcomeId),
+          {
+            id: welcomeId,
+            senderId: 'system',
+            senderName: 'شات مصر',
+            senderAvatar: '',
+            senderRole: 'member',
+            senderVipBadge: '',
+            type: 'system_welcome',
+            isPrivate: true,
+            recipientId: userId2,
+            content: 'يمكنكما التواصل الآن',
+            text: 'يمكنكما التواصل الآن',
+            timestamp: Math.max(1, now - 1),
+            createdAtMs: Math.max(1, now - 1),
+            createdAt: Math.max(1, now - 1),
+            status: 'seen',
+            chatId: convId
+          },
+          { merge: true }
+        );
+      }
 
       const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
       batch.set(msgDocRef, {
@@ -6140,25 +6367,31 @@ export function syncCumulativeVisitorsRealtime(
         }
       );
 
-      // Perform session increment atomically using Firestore increment(1)
-      if (shouldIncrementThisSession) {
-        getDoc(visitorsDocRef)
-          .then(async (snap) => {
-            if (!snap.exists() || Number(snap.data()?.totalVisitors || 0) <= 0) {
-              const seedVal = Math.max(currentMax, BASE);
-              await setDoc(
-                visitorsDocRef,
-                { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
-                { merge: true }
-              );
-              emitValue(seedVal + 1, true);
-            } else {
-              await setDoc(
-                visitorsDocRef,
-                { totalVisitors: increment(1), updatedAt: serverTimestamp() },
-                { merge: true }
-              );
-            }
+      // Perform unique first-time device visit increment atomically via visitors_devices/{deviceId}
+      if (shouldIncrementThisSession && visitToken) {
+        const deviceRef = doc(db, 'visitors_devices', visitToken);
+        runTransaction(db, async (tx) => {
+          const devSnap = await tx.get(deviceRef);
+          if (devSnap.exists()) {
+            return;
+          }
+          const statsSnap = await tx.get(visitorsDocRef);
+          const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
+          const seedVal = Math.max(currentRemote, currentMax, BASE);
+          tx.set(deviceRef, {
+            deviceId: visitToken,
+            firstVisitAt: Date.now()
+          });
+          tx.set(
+            visitorsDocRef,
+            { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        })
+          .then(() => {
+            try {
+              localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
+            } catch {}
           })
           .catch((err) => {
             handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
@@ -6389,21 +6622,23 @@ export function subscribeToRegisteredUsersCount(
   } catch {}
 
   return subscribeSharedFirestoreUsers((usersMap, meta) => {
-    const users = Array.from(usersMap.values());
+    // Count strictly ranked Google-authenticated members (excluding guests "زائر")
+    const rankedUsers = Array.from(usersMap.values()).filter(
+      (u) => u && u.role !== 'guest' && !u.isGuest && u.authProvider !== 'guest'
+    );
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    // Never downgrade from a partial cache/offline snapshot, but accept authoritative server truth
     if (meta?.fromCache || !isBrowserOnline) {
-      if (users.length === 0 && lastCount > 0) return;
-      if (users.length <= 1 && lastCount > 1) return;
+      if (rankedUsers.length === 0 && lastCount > 0) return;
+      if (rankedUsers.length <= 1 && lastCount > 1) return;
     }
     const nextCount = (!meta?.fromCache && isBrowserOnline)
-      ? users.length
-      : Math.max(lastCount, users.length);
+      ? rankedUsers.length
+      : Math.max(lastCount, rankedUsers.length);
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
     } catch {}
-    onUpdate(nextCount, users);
+    onUpdate(nextCount, rankedUsers);
   });
 }
 
@@ -6616,7 +6851,15 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
 export async function createStory(
   user: User,
-  payload: { mediaType: 'image' | 'text'; imageUrl?: string; caption: string; bgGradient?: string }
+  payload: {
+    mediaType: 'image' | 'text';
+    imageUrl?: string;
+    caption: string;
+    bgGradient?: string;
+    musicTrackId?: string;
+    musicUrl?: string;
+    musicTitle?: string;
+  }
 ): Promise<StoryItem> {
   const now = getServerNowMs();
   const id = `story_${now}_${Math.random().toString(36).slice(2, 7)}`;
@@ -6632,6 +6875,9 @@ export async function createStory(
     ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
     caption: payload.caption.trim(),
     bgGradient: payload.bgGradient || 'from-indigo-600 via-purple-600 to-fuchsia-600',
+    ...(payload.musicTrackId ? { musicTrackId: payload.musicTrackId } : {}),
+    ...(payload.musicUrl ? { musicUrl: payload.musicUrl } : {}),
+    ...(payload.musicTitle ? { musicTitle: payload.musicTitle } : {}),
     createdAt: now,
     expiresAt: now + 24 * 60 * 60 * 1000,
     likedBy: [],
@@ -6664,6 +6910,13 @@ export async function createStory(
       console.warn('Firestore story write notice:', err);
     }
   }
+  recordMyContentArchive(user.id, 'story', {
+    id,
+    title: payload.caption.trim() || (payload.mediaType === 'image' ? 'قصة مصورة' : 'قصة جديدة'),
+    imageUrl: payload.imageUrl || '',
+    createdAt: now,
+    expiresAt: now + STORY_TTL_MS,
+  }).catch(() => {});
   return story;
 }
 
@@ -7019,6 +7272,7 @@ export async function deleteStory(storyId: string): Promise<void> {
       handleFirestoreError(err, OperationType.DELETE, `stories/${storyId}`);
     }
   }
+  markMyContentArchiveDeleted('story', storyId).catch(() => {});
 }
 
 export interface ProfileVisitorItem {
@@ -7947,6 +8201,13 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
       console.warn('Firestore forum write notice:', err);
     }
   }
+  recordMyContentArchive(user.id, 'post', {
+    id,
+    title: text.trim().slice(0, 140) || 'منشور جديد',
+    imageUrl: imageUrl || '',
+    createdAt: now,
+    expiresAt: now + FORUM_POST_TTL_MS,
+  }).catch(() => {});
   return post;
 }
 
@@ -8263,6 +8524,7 @@ export async function deleteForumPost(postId: string): Promise<void> {
       handleFirestoreError(err, OperationType.DELETE, `forum_posts/${postId}`);
     }
   }
+  markMyContentArchiveDeleted('post', postId).catch(() => {});
 }
 
 // ==========================================
@@ -9874,6 +10136,146 @@ export async function recordGiftRecipientStats(recipientId: string, giftCost: nu
   }
 }
 
+export async function distributeGiftCoinsAtomic(params: {
+  senderId: string;
+  senderName: string;
+  recipientId?: string;
+  recipientName?: string;
+  giftCost: number;
+  giftName: string;
+  isFreeTrialOrOwner?: boolean;
+}): Promise<{ recipientShare: number; ownerCut: number }> {
+  const cost = Math.max(0, Math.floor(Number(params.giftCost) || 0));
+  const shouldCreditCoins = !params.isFreeTrialOrOwner && cost > 0;
+  const recipientShare = shouldCreditCoins ? Math.floor(cost * 0.8) : 0;
+  const ownerCut = shouldCreditCoins ? Math.max(0, cost - recipientShare) : 0;
+  const ratingGain = Math.max(10, Math.round(cost / 2));
+  const now = getServerNowMs();
+
+  if (params.recipientId && params.recipientId !== params.senderId) {
+    if (db) {
+      try {
+        const updates: Record<string, any> = {
+          giftsReceivedCount: increment(1),
+          ratingPoints: increment(ratingGain),
+          updatedAt: serverTimestamp(),
+        };
+        if (recipientShare > 0) {
+          updates.coins = increment(recipientShare);
+        }
+        await setDoc(doc(db, 'users', params.recipientId), updates, { merge: true });
+      } catch {}
+    }
+    if (rtdb) {
+      try {
+        const snap = await get(ref(rtdb, `users/${params.recipientId}`));
+        if (snap.exists()) {
+          const d = snap.val();
+          await update(ref(rtdb, `users/${params.recipientId}`), {
+            giftsReceivedCount: (Number(d.giftsReceivedCount) || 0) + 1,
+            ratingPoints: (Number(d.ratingPoints) || 0) + ratingGain,
+            ...(recipientShare > 0 ? { coins: (Number(d.coins) || 0) + recipientShare } : {}),
+          });
+        }
+      } catch {}
+    }
+  }
+
+  if (ownerCut > 0 && db) {
+    try {
+      const ownerSnap = await getDocs(
+        query(collection(db, 'users'), where('email', '==', PRIMARY_OWNER_EMAIL), limit(1))
+      );
+      if (!ownerSnap.empty) {
+        const ownerDoc = ownerSnap.docs[0];
+        if (ownerDoc.id !== params.senderId && ownerDoc.id !== params.recipientId) {
+          await setDoc(
+            doc(db, 'users', ownerDoc.id),
+            { coins: increment(ownerCut), updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        } else if (ownerDoc.id === params.recipientId && recipientShare > 0) {
+          // Owner was recipient too: credit remaining 20%
+          await setDoc(
+            doc(db, 'users', ownerDoc.id),
+            { coins: increment(ownerCut), updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        }
+      }
+
+      const txId = `gift_tx_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      await setDoc(doc(db, 'transactions', txId), {
+        id: txId,
+        type: 'gift_commission',
+        giftName: params.giftName,
+        senderId: params.senderId,
+        senderName: params.senderName,
+        recipientId: params.recipientId || null,
+        recipientName: params.recipientName || null,
+        grossCost: cost,
+        recipientShare,
+        ownerCut,
+        createdAt: now,
+      });
+    } catch {}
+  }
+
+  return { recipientShare, ownerCut };
+}
+
+export interface OwnerAuditLedgersSnapshot {
+  freeTrials: Array<Record<string, any>>;
+  referrals: Array<Record<string, any>>;
+  transactions: Array<Record<string, any>>;
+}
+
+export function subscribeToOwnerAuditLedgers(
+  callback: (data: OwnerAuditLedgersSnapshot) => void
+): () => void {
+  if (!db) {
+    callback({ freeTrials: [], referrals: [], transactions: [] });
+    return () => {};
+  }
+  const state: OwnerAuditLedgersSnapshot = {
+    freeTrials: [],
+    referrals: [],
+    transactions: [],
+  };
+  const emit = () => callback({ ...state });
+
+  const unsubTrials = onSnapshot(
+    query(collection(db, 'freeTrials'), limit(100)),
+    (snap) => {
+      state.freeTrials = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      emit();
+    },
+    () => {}
+  );
+  const unsubReferrals = onSnapshot(
+    query(collection(db, 'referrals'), orderBy('createdAt', 'desc'), limit(100)),
+    (snap) => {
+      state.referrals = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      emit();
+    },
+    () => {}
+  );
+  const unsubTransactions = onSnapshot(
+    query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(100)),
+    (snap) => {
+      state.transactions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      emit();
+    },
+    () => {}
+  );
+
+  return () => {
+    unsubTrials();
+    unsubReferrals();
+    unsubTransactions();
+  };
+}
+
 export async function propagateUserIdentityAcrossApp(user: User): Promise<void> {
   if (!user?.id) return;
   await syncUserProfileToFirebase(user);
@@ -10491,7 +10893,7 @@ export interface RealtimeUserNotification {
   actorId: string;
   actorName: string;
   actorAvatar?: string;
-  kind: 'forum_like' | 'forum_comment' | 'story_like' | 'story_comment' | 'friend_request' | 'app_update' | 'info';
+  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'friend_request' | 'app_update' | 'info';
   type?: string;
   message: string;
   refId?: string;
@@ -10503,8 +10905,11 @@ export interface RealtimeUserNotification {
 const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'forum_like',
   'forum_comment',
+  'forum_post',
   'story_like',
   'story_comment',
+  'story',
+  'room_created',
   'friend_request',
   'app_update',
   'info',
@@ -10777,11 +11182,14 @@ function createIsolatedNotificationSubscription(params: {
         (snap) => {
           snap.docs.forEach((d) => {
             const data = d.data() as any;
-            const kind = String(data.kind || data.type || 'info');
+            const kind =
+              data.type === 'room_created'
+                ? 'room_created'
+                : String(data.kind || data.type || 'info');
             if (!allowedKinds.has(kind)) return;
             const recipient = String(data.recipientId || data.ownerId || data.targetUserId || userId);
             if (recipient !== userId) return;
-            const actorId = String(data.actorId || '');
+            const actorId = String(data.actorId || data.fromUserId || '');
             if (actorId && actorId === recipient) return;
             const id = data.id || d.id;
             if (deletedIds.has(id)) return;
@@ -10795,12 +11203,12 @@ function createIsolatedNotificationSubscription(params: {
               recipientId: recipient,
               ownerId: recipient,
               actorId,
-              actorName: data.actorName || 'عضو شات مصر',
-              actorAvatar: data.actorAvatar || '',
+              actorName: data.actorName || data.fromUserName || 'عضو شات مصر',
+              actorAvatar: data.actorAvatar || data.fromUserAvatar || '',
               kind: kind as RealtimeUserNotification['kind'],
               type: kind,
-              message: data.message || '',
-              refId: data.refId || '',
+              message: data.message || data.title || data.body || '',
+              refId: data.refId || data.postId || data.storyId || data.roomId || '',
               isRead,
               read: isRead,
               createdAt: resolvedTs
@@ -11435,6 +11843,484 @@ export async function stopAdminTicker(): Promise<void> {
 }
 
 // Leaderboard, TicTacToe, and Ludo services live in src/modules/games/ and src/modules/ludo/
+
+export async function checkStarterPerkUsed(userId: string, deviceId: string): Promise<boolean> {
+  if (typeof window !== 'undefined') {
+    if (
+      localStorage.getItem(`shat_masr_starter_perk_used_u_${userId}`) === '1' ||
+      localStorage.getItem(`shat_masr_starter_perk_used_d_${deviceId}`) === '1'
+    ) {
+      return true;
+    }
+  }
+  if (!db) return false;
+  try {
+    const keys = [
+      userId ? `uid_${userId}` : '',
+      deviceId ? `dev_${deviceId}` : '',
+    ].filter(Boolean);
+    const snaps = await Promise.all(keys.map((k) => getDoc(doc(db!, 'starter_trials', k)).catch(() => null)));
+    const used = snaps.some((s) => Boolean(s && s.exists()));
+    if (used && typeof window !== 'undefined') {
+      if (userId) localStorage.setItem(`shat_masr_starter_perk_used_u_${userId}`, '1');
+      if (deviceId) localStorage.setItem(`shat_masr_starter_perk_used_d_${deviceId}`, '1');
+    }
+    return used;
+  } catch {
+    return false;
+  }
+}
+
+export async function consumeStarterPerk(
+  userId: string,
+  deviceId: string,
+  feature: string
+): Promise<boolean> {
+  if (!userId && !deviceId) return false;
+  if (typeof window !== 'undefined') {
+    if (userId) localStorage.setItem(`shat_masr_starter_perk_used_u_${userId}`, '1');
+    if (deviceId) localStorage.setItem(`shat_masr_starter_perk_used_d_${deviceId}`, '1');
+  }
+  if (!db) return true;
+  try {
+    const now = Date.now();
+    const writes: Promise<any>[] = [];
+    if (userId) {
+      writes.push(
+        setDoc(doc(db, 'starter_trials', `uid_${userId}`), {
+          userId,
+          deviceId,
+          feature,
+          consumedAt: now,
+        })
+      );
+    }
+    if (deviceId) {
+      writes.push(
+        setDoc(doc(db, 'starter_trials', `dev_${deviceId}`), {
+          userId,
+          deviceId,
+          feature,
+          consumedAt: now,
+        })
+      );
+    }
+    await Promise.all(writes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function notifyFriendsRoomCreated(creator: User, room: Room): Promise<void> {
+  if (!creator?.id || !room?.id || !db) return;
+  try {
+    const friendsSnap = await getDocs(collection(db, 'users', creator.id, 'friends')).catch(() => null);
+    if (!friendsSnap || friendsSnap.empty) return;
+    const notifId = `room_create_${room.id}`;
+    const nowMs = getServerNowMs();
+    const msgText = `أنشأ صديقك ${creator.name || 'صديقك'} غرفة، أرسل له طلب انضمام`;
+    const batch = writeBatch(db);
+    let count = 0;
+
+    friendsSnap.docs.forEach((fDoc) => {
+      const fData = fDoc.data() || {};
+      const friendId = String(fData.friendId || fDoc.id || '').trim();
+      if (!friendId || friendId === creator.id) return;
+      const item: RealtimeUserNotification = {
+        id: notifId,
+        targetUserId: friendId,
+        recipientId: friendId,
+        ownerId: friendId,
+        actorId: creator.id,
+        actorName: creator.name || 'صديقك',
+        actorAvatar: creator.avatar || '',
+        kind: 'room_created',
+        type: 'room_created',
+        message: msgText,
+        refId: room.id,
+        isRead: false,
+        read: false,
+        createdAt: nowMs,
+      };
+      realtimeSocket.sendUserNotification(item);
+      const refDoc = doc(db!, 'users', friendId, 'notifications', notifId);
+      batch.set(
+        refDoc,
+        {
+          ...item,
+          roomId: room.id,
+          createdAt: serverTimestamp(),
+          createdAtMs: nowMs,
+        },
+        { merge: true }
+      );
+      count++;
+    });
+
+    if (count > 0) {
+      await batch.commit().catch(() => {});
+    }
+  } catch {}
+}
+
+export async function getForumPostById(postId: string): Promise<ForumPost | null> {
+  if (!postId) return null;
+  const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
+  if (deleted.has(postId)) return null;
+  if (db) {
+    try {
+      const snap = await getDoc(doc(db, 'forum_posts', postId));
+      if (!snap.exists()) return null;
+      const data = snap.data({ serverTimestamps: 'estimate' }) || {};
+      const createdAt =
+        resolveTimestampMs(data.createdAtMs) ??
+        resolveTimestampMs(data.createdAt) ??
+        resolveTimestampMs(data.timestamp) ??
+        0;
+      if (createdAt > 0 && getServerNowMs() - createdAt > FORUM_POST_TTL_MS) {
+        return null;
+      }
+      return { id: snap.id, ...data, createdAt } as ForumPost;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function getStoryById(storyId: string): Promise<StoryItem | null> {
+  if (!storyId) return null;
+  const deleted = readDeletedIdsStorage(DELETED_STORIES_KEY);
+  if (deleted.has(storyId)) return null;
+  if (db) {
+    try {
+      const snap = await getDoc(doc(db, 'stories', storyId));
+      if (!snap.exists()) return null;
+      const data = snap.data() as any;
+      const createdAt = resolveTimestampMs(data.createdAt) ?? getServerNowMs();
+      const expiresAt = resolveTimestampMs(data.expiresAt) ?? (createdAt + 86400000);
+      if (expiresAt <= getServerNowMs()) {
+        return null;
+      }
+      return { id: snap.id, ...data, createdAt, expiresAt } as StoryItem;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function blockUserInDB(
+  currentUserId: string,
+  targetUserId: string
+): Promise<string[]> {
+  if (!currentUserId || !targetUserId || currentUserId === targetUserId) return [];
+  const localKey = `shat_masr_blocked_users_${currentUserId}`;
+  let nextList: string[] = [];
+  try {
+    const raw = localStorage.getItem(localKey);
+    const prev: string[] = raw ? JSON.parse(raw) : [];
+    nextList = Array.from(new Set([...prev, targetUserId]));
+    localStorage.setItem(localKey, JSON.stringify(nextList));
+  } catch {
+    nextList = [targetUserId];
+  }
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, 'users', currentUserId),
+        { blockedUsers: arrayUnion(targetUserId), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      const snap = await getDoc(doc(db, 'users', currentUserId));
+      const serverList = snap.data()?.blockedUsers;
+      if (Array.isArray(serverList)) nextList = serverList;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${currentUserId}`);
+    }
+  }
+  return nextList;
+}
+
+export async function unblockUserInDB(
+  currentUserId: string,
+  targetUserId: string
+): Promise<string[]> {
+  if (!currentUserId || !targetUserId) return [];
+  const localKey = `shat_masr_blocked_users_${currentUserId}`;
+  let nextList: string[] = [];
+  try {
+    const raw = localStorage.getItem(localKey);
+    const prev: string[] = raw ? JSON.parse(raw) : [];
+    nextList = prev.filter((id) => id !== targetUserId);
+    localStorage.setItem(localKey, JSON.stringify(nextList));
+  } catch {
+    nextList = [];
+  }
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, 'users', currentUserId),
+        { blockedUsers: arrayRemove(targetUserId), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      const snap = await getDoc(doc(db, 'users', currentUserId));
+      const serverList = snap.data()?.blockedUsers;
+      if (Array.isArray(serverList)) nextList = serverList;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${currentUserId}`);
+    }
+  }
+  return nextList;
+}
+
+export async function checkPeerBlockedStatus(
+  currentUserId: string,
+  peerId: string
+): Promise<{ iBlocked: boolean; peerBlockedMe: boolean }> {
+  let iBlocked = false;
+  let peerBlockedMe = false;
+  try {
+    const raw = localStorage.getItem(`shat_masr_blocked_users_${currentUserId}`);
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    if (list.includes(peerId)) iBlocked = true;
+  } catch {}
+  if (db && currentUserId && peerId) {
+    try {
+      const [meSnap, peerSnap] = await Promise.all([
+        getDoc(doc(db, 'users', currentUserId)).catch(() => null),
+        getDoc(doc(db, 'users', peerId)).catch(() => null),
+      ]);
+      const myBlocked: string[] = Array.isArray(meSnap?.data()?.blockedUsers) ? meSnap!.data()!.blockedUsers : [];
+      const theirBlocked: string[] = Array.isArray(peerSnap?.data()?.blockedUsers) ? peerSnap!.data()!.blockedUsers : [];
+      iBlocked = iBlocked || myBlocked.includes(peerId);
+      peerBlockedMe = theirBlocked.includes(currentUserId);
+    } catch {}
+  }
+  return { iBlocked, peerBlockedMe };
+}
+
+export async function recordSelfWarningAndAutoMute(
+  userId: string,
+  matchedWord: string
+): Promise<{ warningsCount: number; autoMuted: boolean; mutedUntil?: number }> {
+  if (!userId) return { warningsCount: 0, autoMuted: false };
+  const localWarnKey = `shat_masr_self_warnings_${userId}`;
+  let nextWarnings = 1;
+  try {
+    nextWarnings = (parseInt(localStorage.getItem(localWarnKey) || '0', 10) || 0) + 1;
+    localStorage.setItem(localWarnKey, String(nextWarnings));
+  } catch {}
+
+  let autoMuted = nextWarnings >= 3;
+  let mutedUntil = autoMuted ? getServerNowMs() + 10 * 60 * 1000 : undefined;
+
+  if (db) {
+    try {
+      const userSnap = await getDoc(doc(db, 'users', userId)).catch(() => null);
+      const serverWarnings = Number(userSnap?.data()?.warningsCount || 0);
+      nextWarnings = Math.max(nextWarnings, serverWarnings + 1);
+      try {
+        localStorage.setItem(localWarnKey, String(nextWarnings));
+      } catch {}
+      autoMuted = nextWarnings >= 3;
+      mutedUntil = autoMuted ? getServerNowMs() + 10 * 60 * 1000 : undefined;
+      await adminUpdateUser(userId, {
+        warningsCount: nextWarnings,
+        ...(autoMuted
+          ? {
+              isMuted: true,
+              mutedUntil,
+              muteReason: `كتم تلقائي 10 دقائق بعد 3 مخالفات (${matchedWord})`,
+            }
+          : {}),
+      });
+    } catch {}
+  }
+  return { warningsCount: nextWarnings, autoMuted, mutedUntil };
+}
+
+export interface MyContentArchiveItem {
+  id: string;
+  kind: 'post' | 'story';
+  title: string;
+  imageUrl?: string;
+  createdAt: number;
+  expiresAt: number;
+  isDeleted?: boolean;
+}
+
+const LOCAL_MY_ARCHIVE_PREFIX = 'shat_masr_my_content_archive_';
+
+export async function recordMyContentArchive(
+  userId: string,
+  kind: 'post' | 'story',
+  item: Omit<MyContentArchiveItem, 'kind'>
+): Promise<void> {
+  if (!userId || !item?.id) return;
+  const full: MyContentArchiveItem = { ...item, kind, isDeleted: false };
+  try {
+    const key = `${LOCAL_MY_ARCHIVE_PREFIX}${userId}`;
+    const raw = localStorage.getItem(key);
+    const list: MyContentArchiveItem[] = raw ? JSON.parse(raw) : [];
+    const next = [full, ...list.filter((x) => x.id !== full.id)].slice(0, 60);
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {}
+  if (db) {
+    try {
+      await setDoc(doc(db, 'users', userId, 'content_archive', item.id), full, { merge: true });
+    } catch {}
+  }
+}
+
+export async function markMyContentArchiveDeleted(
+  _kind: 'post' | 'story',
+  itemId: string,
+  userId?: string
+): Promise<void> {
+  if (!itemId) return;
+  const uid = userId || currentAuthUid || (typeof window !== 'undefined' ? localStorage.getItem('arab_chat_userId') || '' : '');
+  if (!uid) return;
+  try {
+    const key = `${LOCAL_MY_ARCHIVE_PREFIX}${uid}`;
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const list: MyContentArchiveItem[] = JSON.parse(raw);
+      localStorage.setItem(
+        key,
+        JSON.stringify(list.map((x) => (x.id === itemId ? { ...x, isDeleted: true } : x)))
+      );
+    }
+  } catch {}
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, 'users', uid, 'content_archive', itemId),
+        { isDeleted: true },
+        { merge: true }
+      );
+    } catch {}
+  }
+}
+
+export function subscribeToMyContentArchive(
+  userId: string,
+  onUpdate: (items: MyContentArchiveItem[]) => void
+): () => void {
+  if (!userId) {
+    onUpdate([]);
+    return () => {};
+  }
+  const itemsMap = new Map<string, MyContentArchiveItem>();
+  const activePostIds = new Set<string>();
+  const activeStoryIds = new Set<string>();
+  let loadedLivePosts = false;
+  let loadedLiveStories = false;
+
+  const emit = () => {
+    const now = getServerNowMs();
+    const list = Array.from(itemsMap.values())
+      .map((item) => {
+        const isExpired = item.expiresAt > 0 && item.expiresAt <= now;
+        const missingFromLive =
+          (item.kind === 'post' && loadedLivePosts && !activePostIds.has(item.id)) ||
+          (item.kind === 'story' && loadedLiveStories && !activeStoryIds.has(item.id));
+        return {
+          ...item,
+          isDeleted: Boolean(item.isDeleted || isExpired || missingFromLive),
+        };
+      })
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    onUpdate(list);
+  };
+
+  try {
+    const raw = localStorage.getItem(`${LOCAL_MY_ARCHIVE_PREFIX}${userId}`);
+    if (raw) {
+      (JSON.parse(raw) as MyContentArchiveItem[]).forEach((x) => {
+        if (x?.id) itemsMap.set(x.id, x);
+      });
+    }
+  } catch {}
+  emit();
+
+  let unsubArchive: (() => void) | null = null;
+  let unsubMyPosts: (() => void) | null = null;
+  let unsubMyStories: (() => void) | null = null;
+
+  if (db) {
+    try {
+      unsubArchive = onSnapshot(
+        query(collection(db, 'users', userId, 'content_archive'), orderBy('createdAt', 'desc'), limit(60)),
+        (snap) => {
+          snap.docs.forEach((d) => {
+            const data = d.data() as MyContentArchiveItem;
+            if (data?.id) itemsMap.set(data.id, { ...itemsMap.get(data.id), ...data });
+          });
+          emit();
+        },
+        () => {}
+      );
+      unsubMyPosts = onSnapshot(
+        query(collection(db, 'forum_posts'), where('authorId', '==', userId), limit(40)),
+        (snap) => {
+          loadedLivePosts = true;
+          activePostIds.clear();
+          snap.docs.forEach((d) => {
+            activePostIds.add(d.id);
+            const data = d.data({ serverTimestamps: 'estimate' }) as any;
+            const createdAt = resolveTimestampMs(data.createdAtMs) ?? resolveTimestampMs(data.createdAt) ?? Date.now();
+            if (!itemsMap.has(d.id)) {
+              itemsMap.set(d.id, {
+                id: d.id,
+                kind: 'post',
+                title: String(data.text || '').slice(0, 140) || 'منشور في المنتدى',
+                imageUrl: data.imageUrl || '',
+                createdAt,
+                expiresAt: createdAt + FORUM_POST_TTL_MS,
+              });
+            }
+          });
+          emit();
+        },
+        () => {}
+      );
+      unsubMyStories = onSnapshot(
+        query(collection(db, 'stories'), where('userId', '==', userId), limit(40)),
+        (snap) => {
+          loadedLiveStories = true;
+          activeStoryIds.clear();
+          snap.docs.forEach((d) => {
+            activeStoryIds.add(d.id);
+            const data = d.data() as any;
+            const createdAt = resolveTimestampMs(data.createdAt) ?? Date.now();
+            if (!itemsMap.has(d.id)) {
+              itemsMap.set(d.id, {
+                id: d.id,
+                kind: 'story',
+                title: String(data.caption || '').slice(0, 140) || 'قصة يومية',
+                imageUrl: data.imageUrl || '',
+                createdAt,
+                expiresAt: resolveTimestampMs(data.expiresAt) ?? createdAt + STORY_TTL_MS,
+              });
+            }
+          });
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
+  return () => {
+    unsubArchive?.();
+    unsubMyPosts?.();
+    unsubMyStories?.();
+  };
+}
+
+
 
 
 

@@ -44,7 +44,9 @@ import {
   updateUserActivityStatus,
   subscribeToProfileVisitors,
   subscribeToProfileVisitsCount,
+  subscribeToMyContentArchive,
   ProfileVisitorItem,
+  MyContentArchiveItem,
 } from '../services/firebase';
 import { compressImageFile, cropBannerToDataUrl } from '../utils/imageCompression';
 import { checkImpersonationAttempt, VerifiedBadge } from '../utils/verifiedBadge';
@@ -100,7 +102,7 @@ const ACTIVITY_STATUS_OPTIONS: {
 }[] = [
   {
     value: 'online',
-    label: 'متاح',
+    label: 'متصل',
     emoji: '🟢',
     dotClass: 'bg-emerald-500',
     badgeClass: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800',
@@ -113,18 +115,11 @@ const ACTIVITY_STATUS_OPTIONS: {
     badgeClass: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800',
   },
   {
-    value: 'dnd',
-    label: 'لا تزعجني',
-    emoji: '🔴',
-    dotClass: 'bg-rose-500',
-    badgeClass: 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800',
-  },
-  {
-    value: 'in_mic',
-    label: 'متواجد في مجلس صوتي',
-    emoji: '🎙️',
-    dotClass: 'bg-purple-500',
-    badgeClass: 'text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 border-purple-200 dark:border-purple-800',
+    value: 'offline',
+    label: 'مختفي',
+    emoji: '⚪',
+    dotClass: 'bg-slate-400',
+    badgeClass: 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700',
   },
 ];
 
@@ -185,6 +180,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [profileVisitors, setProfileVisitors] = useState<ProfileVisitorItem[]>([]);
   const [liveVisitsCount, setLiveVisitsCount] = useState<number>(currentUser.profileVisitsCount || 0);
   const [isVisitorsModalOpen, setIsVisitorsModalOpen] = useState(false);
+  const [myArchiveItems, setMyArchiveItems] = useState<MyContentArchiveItem[]>([]);
+  const [myActivityTab, setMyActivityTab] = useState<'posts' | 'stories'>('posts');
 
   // Custom Banner / Phone Cover Live Preview & Crop Modal State
   const [bannerCropModal, setBannerCropModal] = useState<{
@@ -231,9 +228,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     if (!currentUser.id) return;
     const unsub = subscribeToProfileVisitors(currentUser.id, setProfileVisitors);
     const unsubCount = subscribeToProfileVisitsCount(currentUser.id, setLiveVisitsCount);
+    const unsubArchive = subscribeToMyContentArchive(currentUser.id, setMyArchiveItems);
     return () => {
       unsub();
       unsubCount();
+      unsubArchive();
     };
   }, [currentUser.id]);
 
@@ -564,7 +563,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="px-4 sm:px-6 pb-5 pt-0 relative -mt-14 flex flex-col items-center text-center gap-3.5">
           <div className="flex flex-col items-center justify-center gap-2.5 w-full max-w-md mx-auto min-w-0">
             <div
-              className="relative group cursor-pointer shrink-0 mx-auto w-fit p-1 rounded-full bg-white dark:bg-slate-900 ring-2 ring-amber-300/65 shadow-lg"
+              className={`relative group cursor-pointer shrink-0 mx-auto w-fit rounded-full shadow-lg ${
+                rankMeta.isPrivileged ? '' : 'ring-2 ring-amber-300/65 bg-white dark:bg-slate-900'
+              }`}
               onClick={() => {
                 setShowAvatarModal(true);
                 setAvatarModalMode('choose');
@@ -588,10 +589,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="w-full flex flex-col items-center text-center space-y-2 min-w-0">
               <div className="flex items-center justify-center gap-1.5 flex-wrap w-full min-w-0">
                 <h2
-                  className={`text-lg sm:text-xl font-black leading-snug break-words text-center ${
+                  className={`text-lg sm:text-xl font-black leading-snug break-words text-center ${rankMeta.nameFontClass} ${
                     rankMeta.isPrivileged
                       ? `${rankMeta.nameColorClass} py-[1px]`
-                      : 'text-slate-900 dark:text-slate-100'
+                      : rankMeta.nameColorClass
                   }`}
                 >
                   {name}
@@ -1132,6 +1133,85 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
       </form>
+
+      {/* منشوراتي & قصصي (Live tabs with اتمسح indicator if deleted or expired) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm">
+        <div className="p-2 bg-slate-50 dark:bg-slate-950/50 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMyActivityTab('posts')}
+            className={`flex-1 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              myActivityTab === 'posts'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+            }`}
+          >
+            منشوراتي ({myArchiveItems.filter((i) => i.kind === 'post').length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMyActivityTab('stories')}
+            className={`flex-1 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              myActivityTab === 'stories'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+            }`}
+          >
+            قصصي ({myArchiveItems.filter((i) => i.kind === 'story').length})
+          </button>
+        </div>
+
+        <div className="p-3.5 space-y-2 max-h-72 overflow-y-auto">
+          {(() => {
+            const targetKind = myActivityTab === 'posts' ? 'post' : 'story';
+            const filtered = myArchiveItems.filter((i) => i.kind === targetKind);
+            if (filtered.length === 0) {
+              return (
+                <p className="py-6 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                  {myActivityTab === 'posts' ? 'لم تنشر أي منشورات في المنتدى بعد.' : 'لم تنشر أي قصص بعد.'}
+                </p>
+              );
+            }
+            return filtered.map((item) => (
+              <div
+                key={item.id}
+                className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2.5 ${
+                  item.isDeleted
+                    ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200/80 dark:border-rose-900/50 opacity-85'
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {item.imageUrl && !item.isDeleted && (
+                    <img
+                      src={item.imageUrl}
+                      alt=""
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {item.title}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {formatVisitorRelativeTime(item.createdAt)}
+                    </p>
+                  </div>
+                </div>
+                {item.isDeleted ? (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-black shrink-0">
+                    اتمسح
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-black shrink-0">
+                    نشط
+                  </span>
+                )}
+              </div>
+            ));
+          })()}
+        </div>
+      </div>
 
       {/* Profile Visitors Modal (z-[200]) */}
       {isVisitorsModalOpen && (

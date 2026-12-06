@@ -211,17 +211,17 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
       >
         
         {/* Header */}
-        <div className="p-3.5 sm:p-4 bg-gradient-to-r from-indigo-50 via-white to-purple-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between shrink-0">
+        <div className="p-3.5 sm:p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 text-purple-700 dark:text-amber-300 flex items-center justify-center shrink-0">
               <Palette className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+              <h3 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 flex items-center gap-1.5 truncate">
                 <span>خلفيات وألوان الشات</span>
-                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-300 shrink-0" />
               </h3>
-              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] sm:text-xs text-purple-800/80 dark:text-amber-200/85 truncate font-semibold">
                 {modalMode === 'room' && roomTitle
                   ? `عاين واختر خلفية تظهر لجميع المتواجدين في ${roomTitle}`
                   : modalMode === 'notifications'
@@ -231,7 +231,7 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-full text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition shrink-0 cursor-pointer">
+          <button onClick={onClose} className="p-1.5 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition shrink-0 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>

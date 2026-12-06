@@ -113,6 +113,22 @@ export function subscribeToBannedWords(callback: (words: string[]) => void): () 
   };
 }
 
+export function containsBannedWord(text: string): string | null {
+  if (!text || typeof text !== 'string') return null;
+  const normalized = text.replace(/[\u064B-\u065F\u0670]/g, '').trim();
+  if (!normalized) return null;
+  for (const badWord of activeBannedWords) {
+    if (!badWord || badWord.length < 2) continue;
+    const escaped = badWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(^|\\s|[^\\w\\u0600-\\u06FF])(${escaped})([^\\w\\u0600-\\u06FF]|\\s|$)`, 'i');
+    const match = normalized.match(regex);
+    if (match && match[2]) {
+      return match[2];
+    }
+  }
+  return null;
+}
+
 /**
  * Filters inappropriate content by masking bad words with asterisks (***)
  * Case-insensitive and handles Arabic variations (e.g. alef with/without hamza, taa marbuta/haa)

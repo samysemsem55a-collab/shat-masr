@@ -168,16 +168,16 @@ export const MusicRadioModal: React.FC<MusicRadioModalProps> = ({
         className="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-slate-900 dark:text-slate-100 text-right"
       >
         {/* Header */}
-        <div className="p-3 sm:p-4 bg-gradient-to-l from-indigo-600 via-purple-600 to-amber-500 text-white flex items-center justify-between gap-2 shrink-0 overflow-hidden">
+        <div className="p-3 sm:p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2 shrink-0 overflow-hidden">
           <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
-            <div className="w-10 h-10 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-white shrink-0">
+            <div className="w-10 h-10 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-purple-700 dark:text-amber-300 shrink-0">
               <Disc3 className={`w-5 h-5 ${isPlaying ? 'animate-spin' : ''}`} />
             </div>
             <div className="min-w-0 flex-1 overflow-hidden text-right">
-              <h3 className="text-sm sm:text-base font-black text-white whitespace-nowrap overflow-hidden text-ellipsis leading-[1.4]">
+              <h3 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 whitespace-nowrap overflow-hidden text-ellipsis leading-[1.4]">
                 مشغل المكتبة الموسيقية وراديو FM
               </h3>
-              <p className="text-xs text-white/90 font-semibold whitespace-nowrap overflow-hidden text-ellipsis leading-[1.4]">
+              <p className="text-xs text-purple-800/80 dark:text-amber-200/85 font-semibold whitespace-nowrap overflow-hidden text-ellipsis leading-[1.4]">
                 يستمر التشغيل في الشريط السفلي عند التنقل داخل التطبيق
               </p>
             </div>
@@ -186,7 +186,7 @@ export const MusicRadioModal: React.FC<MusicRadioModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/15 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             title="تصغير إلى الشريط السفلي"
             aria-label="تصغير إلى الشريط السفلي"
           >

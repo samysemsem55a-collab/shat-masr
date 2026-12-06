@@ -29,6 +29,7 @@ import { VerifiedBadge } from '../../utils/verifiedBadge';
 import { sounds } from '../../utils/soundEffects';
 import { toast } from '../../utils/appToast';
 import { isUserAdminOrOwner } from '../../data/seedData';
+import { realtimeSocket } from '../../services/realtimeSocket';
 import {
   ActiveLudoRef,
   LudoColor,
@@ -672,6 +673,26 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const pendingMatchWriteRef = useRef<Promise<void>>(Promise.resolve());
   const prevCommittedTokensRef = useRef<Record<LudoColor, number[]> | null>(null);
   const localSteppingKeyRef = useRef<string | null>(null);
+  const lastRemoteSteppedKeyRef = useRef<string>('');
+  const [transientAmanKeys, setTransientAmanKeys] = useState<Record<string, number>>({});
+  const transientAmanTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const remoteRollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerTransientAman = (color: LudoColor, tokenIdx: number) => {
+    const key = `${color}_${tokenIdx}`;
+    const existingTimer = transientAmanTimersRef.current[key];
+    if (existingTimer) clearTimeout(existingTimer);
+    setTransientAmanKeys((prev) => ({ ...prev, [key]: Date.now() }));
+    transientAmanTimersRef.current[key] = setTimeout(() => {
+      setTransientAmanKeys((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      delete transientAmanTimersRef.current[key];
+    }, 1850);
+  };
 
   const triggerBoardBurst = (row: number, col: number, label: string, tone: 'star' | 'home' | 'capture') => {
     const id = Date.now() + Math.random();
@@ -698,6 +719,9 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       if (botTimerRef.current) clearTimeout(botTimerRef.current);
       if (golden7BotTimerRef.current) clearTimeout(golden7BotTimerRef.current);
       if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
+      if (remoteRollTimeoutRef.current) clearTimeout(remoteRollTimeoutRef.current);
+      Object.values(transientAmanTimersRef.current).forEach((t) => clearTimeout(t));
+      transientAmanTimersRef.current = {};
       clearStepTimers();
       if (ludoMicStreamRef.current) {
         ludoMicStreamRef.current.getTracks().forEach((tr) => {
@@ -833,7 +857,71 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
   useEffect(() => {
     prevCommittedTokensRef.current = null;
+    lastRemoteSteppedKeyRef.current = '';
   }, [onlineHostRef?.hostId, onlineHostRef?.matchId]);
+
+  useEffect(() => {
+    if (matchMode !== 'online' || !onlineHostRef?.matchId) return;
+    const matchId = onlineHostRef.matchId;
+    const unsubSync = realtimeSocket.subscribeToLudoSync(matchId, ({ event, patch }) => {
+      if (!event || event.actorId === currentUser.id) return;
+      if (event.type === 'dice_rolling') {
+        setIsRolling(true);
+        if (!isLudoSoundMutedRef.current) sounds.playDiceRoll();
+        if (remoteRollTimeoutRef.current) clearTimeout(remoteRollTimeoutRef.current);
+        remoteRollTimeoutRef.current = setTimeout(() => {
+          setIsRolling(false);
+        }, 700);
+        return;
+      }
+      if (event.type === 'dice_result') {
+        if (remoteRollTimeoutRef.current) {
+          clearTimeout(remoteRollTimeoutRef.current);
+          remoteRollTimeoutRef.current = null;
+        }
+        setIsRolling(false);
+        if (patch) {
+          setActiveMatch((prev) => (prev ? { ...prev, ...patch } : prev));
+        }
+        return;
+      }
+      if (event.type === 'token_move_start') {
+        const { color, tokenIdx, fromProg, toProg } = event as {
+          color: LudoColor;
+          tokenIdx: number;
+          fromProg: number;
+          toProg: number;
+        };
+        if (!color || typeof tokenIdx !== 'number' || typeof fromProg !== 'number' || typeof toProg !== 'number') {
+          return;
+        }
+        const sig = `${color}_${tokenIdx}_${fromProg}_${toProg}`;
+        lastRemoteSteppedKeyRef.current = `${sig}|${Date.now()}`;
+        runSquareBySquareSteps(color, tokenIdx, fromProg, toProg, () => {
+          if (toProg >= 0 && toProg <= 50) {
+            const gIdx = getGlobalTrackIndex(color, toProg);
+            if (gIdx !== null && SAFE_TRACK_INDICES.has(gIdx)) {
+              triggerTransientAman(color, tokenIdx);
+            }
+          }
+        });
+        return;
+      }
+      if (event.type === 'match_patch' && patch) {
+        if (patch.tokens) {
+          prevCommittedTokensRef.current = patch.tokens;
+        }
+        setActiveMatch((prev) => (prev ? { ...prev, ...patch } : prev));
+      }
+    });
+    return () => {
+      unsubSync();
+      if (remoteRollTimeoutRef.current) {
+        clearTimeout(remoteRollTimeoutRef.current);
+        remoteRollTimeoutRef.current = null;
+      }
+    };
+  }, [matchMode, onlineHostRef?.matchId, currentUser.id]);
 
   useLudoMatchSubscription(onlineHostRef?.hostId, onlineHostRef?.matchId, (match) => {
     if (!match) return;
@@ -857,7 +945,20 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       });
       if (remoteMoved) {
         const rm = remoteMoved as { color: LudoColor; tokenIdx: number; from: number; to: number };
-        runSquareBySquareSteps(rm.color, rm.tokenIdx, rm.from, rm.to);
+        const [lastSig, lastTsStr] = (lastRemoteSteppedKeyRef.current || '').split('|');
+        const expectedSig = `${rm.color}_${rm.tokenIdx}_${rm.from}_${rm.to}`;
+        const recentlyAnimatedViaSocket =
+          lastSig === expectedSig && Date.now() - Number(lastTsStr || 0) < 2800;
+        if (!recentlyAnimatedViaSocket) {
+          runSquareBySquareSteps(rm.color, rm.tokenIdx, rm.from, rm.to, () => {
+            if (rm.to >= 0 && rm.to <= 50) {
+              const gIdx = getGlobalTrackIndex(rm.color, rm.to);
+              if (gIdx !== null && SAFE_TRACK_INDICES.has(gIdx)) {
+                triggerTransientAman(rm.color, rm.tokenIdx);
+              }
+            }
+          });
+        }
       }
     }
     prevCommittedTokensRef.current = match.tokens;
@@ -1311,6 +1412,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     prevCommittedTokensRef.current = nextState.tokens;
     setActiveMatch(nextState);
     if (matchMode === 'online' && onlineHostRef) {
+      const targetUserIds = (nextState.seats || [])
+        .map((s) => s.userId)
+        .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
+      realtimeSocket.sendLudoSync(
+        onlineHostRef.hostId,
+        onlineHostRef.matchId,
+        { type: 'match_patch', actorId: currentUser.id },
+        patch,
+        targetUserIds
+      );
       pendingMatchWriteRef.current = updateLudoMatch(onlineHostRef.hostId, onlineHostRef.matchId, patch).catch(
         () => {}
       );
@@ -1450,8 +1561,28 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
     const color = seat.color;
     const myTokens = [...(matchSnapshot.tokens[color] || [-1, -1, -1, -1])];
+    if (matchMode === 'online' && onlineHostRef) {
+      const targetUserIds = (matchSnapshot.seats || [])
+        .map((s) => s.userId)
+        .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
+      realtimeSocket.sendLudoSync(
+        onlineHostRef.hostId,
+        onlineHostRef.matchId,
+        {
+          type: 'token_move_start',
+          actorId: currentUser.id,
+          color,
+          tokenIdx: safeJumpTarget.tokenIdx,
+          fromProg: safeJumpTarget.fromProg,
+          toProg: safeJumpTarget.toProg,
+        },
+        undefined,
+        targetUserIds
+      );
+    }
     runSquareBySquareSteps(color, safeJumpTarget.tokenIdx, safeJumpTarget.fromProg, safeJumpTarget.toProg, () => {
       myTokens[safeJumpTarget.tokenIdx] = safeJumpTarget.toProg;
+      triggerTransientAman(color, safeJumpTarget.tokenIdx);
       const nextTokens: Record<LudoColor, number[]> = {
         ...matchSnapshot.tokens,
         [color]: myTokens,
@@ -1485,6 +1616,26 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const curProg = myTokens[tokenIdx];
     const nextProg = curProg === -1 ? 0 : curProg + dice;
     if (nextProg > 56) return;
+
+    if (matchMode === 'online' && onlineHostRef) {
+      const targetUserIds = (matchSnapshot.seats || [])
+        .map((s) => s.userId)
+        .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
+      realtimeSocket.sendLudoSync(
+        onlineHostRef.hostId,
+        onlineHostRef.matchId,
+        {
+          type: 'token_move_start',
+          actorId: currentUser.id,
+          color,
+          tokenIdx,
+          fromProg: curProg,
+          toProg: nextProg,
+        },
+        undefined,
+        targetUserIds
+      );
+    }
 
     runSquareBySquareSteps(color, tokenIdx, curProg, nextProg, () => {
       myTokens[tokenIdx] = nextProg;
@@ -1536,6 +1687,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         showFloatingReaction(funnyCapture.reaction);
       } else if (landedOnSafeStar) {
         if (!isLudoSoundMutedRef.current) sounds.playLudoStarLand();
+        triggerTransientAman(color, tokenIdx);
         triggerBoardBurst(targetCoords[0], targetCoords[1], '⭐ أمان!', 'star');
       }
 
@@ -1628,6 +1780,21 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
     setIsRolling(true);
     if (!isLudoSoundMutedRef.current) sounds.playDiceRoll();
+    const targetUserIds =
+      matchMode === 'online' && onlineHostRef
+        ? (matchSnapshot.seats || [])
+            .map((s) => s.userId)
+            .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id)
+        : [];
+    if (matchMode === 'online' && onlineHostRef) {
+      realtimeSocket.sendLudoSync(
+        onlineHostRef.hostId,
+        onlineHostRef.matchId,
+        { type: 'dice_rolling', actorId: currentUser.id, seatColor: seat.color },
+        undefined,
+        targetUserIds
+      );
+    }
     setTimeout(() => {
       setIsRolling(false);
       const golden7Caps = getGolden7Capabilities(matchSnapshot);
@@ -1648,21 +1815,27 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         if (seat.userId === currentUser.id) {
           toast.success('✨ ظهر الرقم الذهبي النادر 7! اختر (قتل الخصم) أو (أقرب مكان أمان) أسفل اللوحة ✨');
         }
-        const goldenState: LudoMatchState = {
-          ...matchSnapshot,
+        const goldenPatch: Partial<LudoMatchState> = {
           diceValue: 7,
           phase: 'move',
           consecutiveSixes: 0,
           golden7Used: true,
           lastActionText: `✨ الرقم الذهبي 7 لـ ${seat.name}! اختر الميزة الخاصة أسفل اللوحة`,
         };
-        persistMatchPatch(goldenState, {
-          diceValue: 7,
-          phase: 'move',
-          consecutiveSixes: 0,
-          golden7Used: true,
-          lastActionText: goldenState.lastActionText,
-        });
+        const goldenState: LudoMatchState = {
+          ...matchSnapshot,
+          ...goldenPatch,
+        };
+        if (matchMode === 'online' && onlineHostRef) {
+          realtimeSocket.sendLudoSync(
+            onlineHostRef.hostId,
+            onlineHostRef.matchId,
+            { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: 7 },
+            goldenPatch,
+            targetUserIds
+          );
+        }
+        persistMatchPatch(goldenState, goldenPatch);
         return;
       }
 
@@ -1682,25 +1855,41 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           turnIndex: nextTurn,
           lastActionText: `⚠️ ثلاث ستات متتالية لـ ${seat.name}! انتقل الدور إلى ${nextSeat?.name}`,
         };
+        if (matchMode === 'online' && onlineHostRef) {
+          realtimeSocket.sendLudoSync(
+            onlineHostRef.hostId,
+            onlineHostRef.matchId,
+            { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: 6 },
+            patch,
+            targetUserIds
+          );
+        }
         persistMatchPatch({ ...matchSnapshot, ...patch }, patch);
         return;
       }
 
       const legal = getMovableTokenIndices(matchSnapshot.tokens[seat.color] || [-1, -1, -1, -1], rolled);
       if (legal.length === 0) {
-        const rolledState: LudoMatchState = {
-          ...matchSnapshot,
+        const noMovePatch: Partial<LudoMatchState> = {
           diceValue: rolled,
           phase: 'move',
           consecutiveSixes: nextSixes,
           lastActionText: `🎲 رمى ${seat.name} (${rolled}) — لا توجد حركة متاحة`,
         };
-        persistMatchPatch(rolledState, {
-          diceValue: rolled,
-          phase: 'move',
-          consecutiveSixes: nextSixes,
-          lastActionText: rolledState.lastActionText,
-        });
+        const rolledState: LudoMatchState = {
+          ...matchSnapshot,
+          ...noMovePatch,
+        };
+        if (matchMode === 'online' && onlineHostRef) {
+          realtimeSocket.sendLudoSync(
+            onlineHostRef.hostId,
+            onlineHostRef.matchId,
+            { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: rolled },
+            noMovePatch,
+            targetUserIds
+          );
+        }
+        persistMatchPatch(rolledState, noMovePatch);
         if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
         noMoveTimerRef.current = setTimeout(() => {
           const nextTurn = getNextActiveTurnIndex(
@@ -1721,26 +1910,37 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         return;
       }
 
+      const seatArr = matchSnapshot.tokens[seat.color] || [-1, -1, -1, -1];
+      const allLegalIdenticalPos =
+        legal.length > 0 &&
+        legal.every((idx) => (seatArr[idx] ?? -1) === (seatArr[legal[0]] ?? -1));
       const isSingleHumanAutoMove =
         seat.playerType === 'human' &&
         seat.userId === currentUser.id &&
-        legal.length === 1;
+        allLegalIdenticalPos;
 
-      const moveState: LudoMatchState = {
-        ...matchSnapshot,
+      const movePatch: Partial<LudoMatchState> = {
         diceValue: rolled,
         phase: 'move',
         consecutiveSixes: nextSixes,
         lastActionText: isSingleHumanAutoMove
-          ? `🎲 حصل ${seat.name} على ${rolled} — تحريك تلقائي للحجر الوحيد المتاح`
+          ? `🎲 حصل ${seat.name} على ${rolled} — تحريك تلقائي للحجر المتاح`
           : `🎲 حصل ${seat.name} على ${rolled}! اختر حجراً للتحريك`,
       };
-      persistMatchPatch(moveState, {
-        diceValue: rolled,
-        phase: 'move',
-        consecutiveSixes: nextSixes,
-        lastActionText: moveState.lastActionText,
-      });
+      const moveState: LudoMatchState = {
+        ...matchSnapshot,
+        ...movePatch,
+      };
+      if (matchMode === 'online' && onlineHostRef) {
+        realtimeSocket.sendLudoSync(
+          onlineHostRef.hostId,
+          onlineHostRef.matchId,
+          { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: rolled },
+          movePatch,
+          targetUserIds
+        );
+      }
+      persistMatchPatch(moveState, movePatch);
     }, 360);
   };
 
@@ -1748,7 +1948,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (!activeMatch || activeMatch.status !== 'playing' || activeMatch.phase !== 'move') return;
     if (!isMyTurn || isStepping || isRolling) return;
     if (!activeMatch.diceValue || activeMatch.diceValue === 7) return;
-    if (movableTokenIndices.length !== 1) return;
+    if (movableTokenIndices.length === 0) return;
+
+    const curSeat = activeMatch.seats[activeMatch.turnIndex];
+    const curTokens = curSeat ? (activeMatch.tokens[curSeat.color] || [-1, -1, -1, -1]) : [-1, -1, -1, -1];
+    const allMovableSamePos = movableTokenIndices.every(
+      (idx) => (curTokens[idx] ?? -1) === (curTokens[movableTokenIndices[0]] ?? -1)
+    );
+    if (!allMovableSamePos) return;
 
     const autoKey = `${activeMatch.id}_${activeMatch.turnIndex}_${activeMatch.diceValue}_${activeMatch.updatedAt}`;
     if (autoMovedTurnKeyRef.current === autoKey) return;
@@ -1899,8 +2106,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const handleExitMatch = () => {
     if (botTimerRef.current) clearTimeout(botTimerRef.current);
     if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
+    if (remoteRollTimeoutRef.current) clearTimeout(remoteRollTimeoutRef.current);
+    Object.values(transientAmanTimersRef.current).forEach((t) => clearTimeout(t));
+    transientAmanTimersRef.current = {};
+    setTransientAmanKeys({});
     clearStepTimers();
     stopLudoMic();
+    setIsRolling(false);
     setIsStepping(false);
     setSteppingTokens({});
     setVerifiedWinCoins(0);
@@ -2110,16 +2322,16 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
       >
-        <div className="p-4 bg-gradient-to-l from-indigo-600 via-blue-600 to-violet-600 text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-white/70 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center shrink-0 text-purple-700 dark:text-amber-300">
               <UserPlus className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-black truncate">
                 {isInviteModalHostAllowed ? 'دعوة صديق لطاولة اللودو 🎲' : 'طاولة اللودو'}
               </h3>
-              <p className="text-[11px] text-indigo-100">
+              <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85">
                 المتصلون الآن: {availableOnlineUsers.length} • طاولة {activeMatch ? activeMatch.playerCount : playerCount} لاعبين
               </p>
             </div>
@@ -2127,7 +2339,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           <button
             type="button"
             onClick={() => setShowInvitePicker(false)}
-            className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer transition"
+            className="p-1.5 rounded-full bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/15 cursor-pointer transition"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -2226,13 +2438,13 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         {invitePickerModal}
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-          <div className="flex items-start justify-between gap-3 rounded-2xl bg-gradient-to-l from-[#0b2f75] via-[#1346a8] to-[#b45309] text-white border border-amber-300/60 p-3 shadow-sm">
+          <div className="flex items-start justify-between gap-3 rounded-2xl bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border border-purple-200/80 dark:border-amber-400/25 p-3 shadow-sm">
             <div>
-              <h2 className="text-base sm:text-lg font-black text-amber-200 flex items-center gap-2.5 drop-shadow-xs">
+              <h2 className="text-base sm:text-lg font-black text-[#2A1747] dark:text-amber-200 flex items-center gap-2.5">
                 <LudoRoyalLogo className="w-10 h-10" />
                 <span>لعبة اللودو الملكية (2 – 4 لاعبين)</span>
               </h2>
-              <p className="text-xs text-sky-100 mt-0.5">
+              <p className="text-xs text-purple-900/75 dark:text-amber-100/85 mt-0.5 font-semibold">
                 نرد ثلاثي الأبعاد، حركة فائقة السلاسة {adaptiveTiming.hz}Hz، ومفاجأة الرقم الذهبي 7!
               </p>
             </div>
@@ -2240,7 +2452,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               <button
                 type="button"
                 onClick={() => setExitConfirmMode('close_window')}
-                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/30 text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95 backdrop-blur-xs"
+                className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 text-[#2A1747] dark:text-amber-50 border border-purple-200/80 dark:border-white/20 text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95"
               >
                 <ArrowRight className="w-3.5 h-3.5" />
                 <span>رجوع</span>
@@ -2882,8 +3094,11 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
                   }}
                   className={`relative flex items-center justify-center shrink-0 pointer-events-none ${pinSizeClass}`}
                 >
-                  {token.isOnSafeStar && !token.isInactiveSeat && !token.isStepActive && (
-                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1 py-[0.5px] rounded-full bg-amber-300/95 text-slate-950 border border-white/85 text-[6.5px] font-black leading-none shadow-xs whitespace-nowrap pointer-events-none z-50">
+                  {Boolean(transientAmanKeys[token.key]) && !token.isInactiveSeat && !token.isStepActive && (
+                    <span
+                      key={transientAmanKeys[token.key]}
+                      className="aman-transient-badge absolute -top-3 left-1/2 px-1.5 py-[1px] rounded-full bg-amber-300/95 text-slate-950 border border-white/90 text-[7px] font-black leading-none shadow-sm whitespace-nowrap pointer-events-none z-50"
+                    >
                       أمان
                     </span>
                   )}

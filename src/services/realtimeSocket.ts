@@ -80,11 +80,12 @@ class RealtimeSocketManager {
   private ticTacToeSignalListeners: Set<(signal: any) => void> = new Set();
   private ludoInviteListeners: Set<(invite: any) => void> = new Set();
   private ludoAcceptListeners: Set<(accept: any) => void> = new Set();
+  private ludoSyncListeners: Map<string, Set<(data: { matchId: string; hostId?: string; event: any; patch?: any }) => void>> = new Map();
   private liveAudioStageListeners: Map<string, Set<(raisedHandUserIds: string[]) => void>> = new Map();
   private liveAudioSpeakersListeners: Map<string, Set<(speakers: any[]) => void>> = new Map();
   private liveAudioSpeakingListeners: Map<string, Set<(data: { userId: string; speaking: boolean }) => void>> = new Map();
   private liveAudioSignalListeners: Map<string, Set<(signal: any) => void>> = new Map();
-  private roomClosedListeners: Set<(data: { roomId: string; closedBy?: string }) => void> = new Set();
+  private roomClosedListeners: Set<(data: { roomId: string; closedBy?: string; reason?: string }) => void> = new Set();
   private forumUpdatedListeners: Set<(post: any) => void> = new Set();
   private storiesUpdatedListeners: Set<(story: any) => void> = new Set();
   private adminTickerListeners: Set<(ticker: any | null) => void> = new Set();
@@ -853,6 +854,19 @@ class RealtimeSocketManager {
         break;
       }
 
+      case 'LUDO_SYNC': {
+        if (action.matchId && action.event) {
+          const payloadData = {
+            matchId: String(action.matchId),
+            hostId: action.hostId ? String(action.hostId) : undefined,
+            event: action.event,
+            patch: action.patch || null
+          };
+          this.ludoSyncListeners.get(payloadData.matchId)?.forEach(cb => cb(payloadData));
+        }
+        break;
+      }
+
       case 'LIVE_AUDIO_STAGE_UPDATE': {
         if (action.roomId && Array.isArray(action.raisedHandUserIds)) {
           this.liveAudioStageListeners.get(action.roomId)?.forEach((cb) => cb(action.raisedHandUserIds));
@@ -885,7 +899,7 @@ class RealtimeSocketManager {
 
       case 'ROOM_CLOSED': {
         if (action.roomId) {
-          this.roomClosedListeners.forEach((cb) => cb({ roomId: action.roomId, closedBy: action.closedBy }));
+          this.roomClosedListeners.forEach((cb) => cb({ roomId: action.roomId, closedBy: action.closedBy, reason: action.reason }));
         }
         break;
       }
@@ -1580,11 +1594,11 @@ class RealtimeSocketManager {
     };
   }
 
-  sendRoomClosed(roomId: string, closedBy?: string) {
-    this.send('ROOM_CLOSED', { roomId, closedBy });
+  sendRoomClosed(roomId: string, closedBy?: string, reason?: string) {
+    this.send('ROOM_CLOSED', { roomId, closedBy, reason: reason || 'تم إغلاق الغرفة بواسطة المضيف' });
   }
 
-  subscribeToRoomClosed(callback: (data: { roomId: string; closedBy?: string }) => void): () => void {
+  subscribeToRoomClosed(callback: (data: { roomId: string; closedBy?: string; reason?: string }) => void): () => void {
     this.roomClosedListeners.add(callback);
     return () => {
       this.roomClosedListeners.delete(callback);
@@ -1685,6 +1699,30 @@ class RealtimeSocketManager {
     this.ludoAcceptListeners.add(callback);
     return () => {
       this.ludoAcceptListeners.delete(callback);
+    };
+  }
+
+  sendLudoSync(
+    hostId: string,
+    matchId: string,
+    event: any,
+    patch?: any,
+    targetUserIds?: string[]
+  ) {
+    if (!matchId || !event) return;
+    this.send('LUDO_SYNC', { hostId, matchId, event, patch: patch || null, targetUserIds });
+  }
+
+  subscribeToLudoSync(
+    matchId: string,
+    callback: (data: { matchId: string; hostId?: string; event: any; patch?: any }) => void
+  ): () => void {
+    if (!this.ludoSyncListeners.has(matchId)) {
+      this.ludoSyncListeners.set(matchId, new Set());
+    }
+    this.ludoSyncListeners.get(matchId)!.add(callback);
+    return () => {
+      this.ludoSyncListeners.get(matchId)?.delete(callback);
     };
   }
 

@@ -278,6 +278,7 @@ interface RoomPublicMessageRowProps {
   msg: Message;
   isMe: boolean;
   isPrivateMsg: boolean;
+  isSamePrevSender?: boolean;
   isDarkRoomBg: boolean;
   isHighlightedTarget: boolean;
   isPinnedMsg: boolean;
@@ -302,6 +303,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   msg,
   isMe,
   isPrivateMsg,
+  isSamePrevSender = false,
   isDarkRoomBg,
   isHighlightedTarget,
   isPinnedMsg,
@@ -336,8 +338,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
 
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
   const senderNameClass = senderStyle.isPrivileged
-    ? `${senderStyle.name} inline-block font-black max-w-full`
-    : `${senderStyle.name} inline font-bold`;
+    ? `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline-block font-black max-w-full`
+    : `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline font-bold`;
   const msgTextOutlineClass = isDarkRoomBg ? 'chat-text-outline-strong-dark' : 'chat-text-outline-strong';
 
   const highlightOpt = msg.isHighlighted
@@ -359,7 +361,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-0.5 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} ${isSamePrevSender ? 'mt-[3px]' : 'mt-[6px]'} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-0.5 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -1460,6 +1462,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       systemDismissTimersRef.current.clear();
       joinDismissTimersRef.current.forEach((timer) => clearTimeout(timer));
       joinDismissTimersRef.current.clear();
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach((t) => t.stop());
+        audioStreamRef.current = null;
+      }
     };
   }, [room.id]);
 
@@ -2645,13 +2655,13 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     <div style={getRoomContainerStyle(room.id, currentUser.chatWallpaper, effectiveRoomBackground, effectiveDarkMode)} className={`relative flex flex-col h-full w-full bg-[#f6f8fc] dark:bg-slate-950 overflow-hidden overscroll-none select-none transition-all duration-500 ${isDarkRoomBg ? 'text-white' : 'text-slate-900'}`}>
       
       {/* 1. COMPACT HARMONIZED PINNED PUBLIC ROOM HEADER */}
-      <header className="relative backdrop-blur-md border-b px-1.5 sm:px-3 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.2rem)] flex items-center justify-between gap-1 shrink-0 shadow-md z-30 bg-gradient-to-l from-emerald-700 via-teal-600 to-cyan-700 dark:from-emerald-950 dark:via-teal-950 dark:to-slate-950 border-emerald-400/45 dark:border-teal-800/70 text-white">
+      <header className="relative border-b px-1.5 sm:px-3 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.2rem)] flex items-center justify-between gap-1 shrink-0 shadow-sm z-30 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-purple-200/70 dark:border-amber-700/35 text-[#2A1747] dark:text-amber-50">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
         <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
           <button
             type="button"
             onClick={onBack}
-            className="w-7 h-7 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer backdrop-blur-xs"
+            className="w-7 h-7 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 active:scale-95 transition-all shrink-0 flex items-center justify-center cursor-pointer"
             title="الرجوع للغرف"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -2659,17 +2669,17 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
           <span className={`w-6.5 h-6.5 sm:w-7.5 sm:h-7.5 rounded-full bg-gradient-to-br ${
             room.id === 'room_egypt'
-              ? 'from-emerald-500 via-teal-600 to-cyan-600'
+              ? 'from-purple-600 via-rose-500 to-amber-500'
               : room.id === 'room_egypt2'
-              ? 'from-sky-500 via-blue-600 to-teal-600'
-              : room.iconBg || 'from-emerald-600 to-teal-700'
-          } border-2 border-white shadow-sm flex items-center justify-center text-xs sm:text-sm shrink-0`}>
+              ? 'from-indigo-600 via-purple-600 to-amber-500'
+              : room.iconBg || 'from-purple-600 to-amber-600'
+          } border-2 border-white shadow-sm flex items-center justify-center text-xs sm:text-sm shrink-0 text-white`}>
             {room.icon}
           </span>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1 min-w-0">
-              <h2 className="text-[11.5px] sm:text-[13px] font-black text-white truncate leading-tight drop-shadow-xs">
+              <h2 className="text-[11.5px] sm:text-[13px] font-black text-[#2A1747] dark:text-amber-50 truncate leading-tight">
                 {room.title}
               </h2>
               {liveIsLocked ? (
@@ -2681,35 +2691,35 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                   <span className="hidden sm:inline">مقفلة</span>
                 </span>
               ) : room.isPrivate ? (
-                <Lock className="w-3 h-3 text-amber-200 shrink-0" />
+                <Lock className="w-3 h-3 text-amber-600 dark:text-amber-300 shrink-0" />
               ) : null}
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             </div>
 
             <div className="flex items-center gap-1.5 mt-0.5">
               <button
                 type="button"
                 onClick={onOpenOnlineUsers}
-                className="px-1.5 py-0 rounded-lg bg-white/95 hover:bg-white border border-emerald-200 text-emerald-800 text-[9px] font-black flex items-center gap-1 active:scale-95 shrink-0 tabular-nums cursor-pointer transition-colors shadow-2xs"
+                className="px-1.5 py-0 rounded-lg bg-white/95 dark:bg-white/15 hover:bg-white border border-emerald-300/80 dark:border-emerald-400/30 text-emerald-800 dark:text-emerald-200 text-[9px] font-black flex items-center gap-1 active:scale-95 shrink-0 tabular-nums cursor-pointer transition-colors shadow-2xs"
                 title="عرض قائمة المتصلين الآن"
               >
-                <Users className="w-2.5 h-2.5 text-emerald-600" />
+                <Users className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-300" />
                 <span>{Math.max(1, Number(room.activeUsers) || 0)} متصل</span>
               </button>
 
               <span
-                className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-white/20 backdrop-blur-xs border border-white/30 text-white text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums"
+                className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-white/80 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums"
                 title="زوار المنصة"
               >
-                <Eye className="w-2.5 h-2.5 text-amber-200" />
+                <Eye className="w-2.5 h-2.5 text-amber-600 dark:text-amber-300" />
                 <span>{room.visitorsCount ?? '0'}</span>
               </span>
 
               <span
-                className="inline-flex px-1.5 py-0.2 rounded bg-white/95 border border-white/80 text-teal-900 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums shadow-2xs"
+                className="inline-flex px-1.5 py-0.2 rounded bg-white/95 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-purple-900 dark:text-amber-100 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums shadow-2xs"
                 title={`رسائل ${room.title}`}
               >
-                <MessageCircle className="w-2.5 h-2.5 text-teal-700" />
+                <MessageCircle className="w-2.5 h-2.5 text-purple-700 dark:text-amber-300" />
                 <span>{activeRoomPublicMsgCount.toLocaleString()}</span>
               </span>
             </div>
@@ -2728,8 +2738,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               }}
               className={`h-7.5 w-7.5 rounded-xl flex items-center justify-center active:scale-95 shrink-0 transition cursor-pointer ${
                 isSearchOpen
-                  ? 'bg-white text-teal-700 shadow-xs'
-                  : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
+                  ? 'bg-purple-700 text-white shadow-xs'
+                  : 'bg-white/85 dark:bg-white/15 hover:bg-white text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/20'
               }`}
               title="بحث في رسائل الغرفة"
             >
@@ -2749,7 +2759,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               className={`h-7.5 w-7.5 rounded-xl flex items-center justify-center active:scale-95 shrink-0 transition cursor-pointer ${
                 muteJoinNotices
                   ? 'bg-rose-500/90 text-white border border-rose-300/70'
-                  : 'bg-white/15 hover:bg-white/25 text-white border border-white/25'
+                  : 'bg-white/85 dark:bg-white/15 hover:bg-white text-[#2A1747] dark:text-amber-50 border border-purple-200/70 dark:border-white/20'
               }`}
               title={muteJoinNotices ? 'تفعيل إشعارات الدخول' : 'كتم إشعارات الدخول'}
             >
@@ -2762,10 +2772,10 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 setWallpapersModalMode('room');
                 setIsWallpapersModalOpen(true);
               }}
-              className="h-7.5 px-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
+              className="h-7.5 px-2 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 text-[10.5px] font-black flex items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
               title="خلفيات الغرفة"
             >
-              <Palette className="w-3.5 h-3.5 text-amber-200" />
+              <Palette className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
               <span>خلفيات</span>
             </button>
 
@@ -2865,7 +2875,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <button
               type="button"
               onClick={onOpenNotifications}
-              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs"
+              className="relative h-7.5 w-7.5 sm:h-8 sm:w-8 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 flex items-center justify-center active:scale-95 shrink-0 cursor-pointer"
               title="الإشعارات"
               aria-label="الإشعارات"
             >
@@ -2882,7 +2892,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           <button
             type="button"
             onClick={handleShareRoom}
-            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer backdrop-blur-xs"
+            className="hidden sm:flex h-8 px-2.5 rounded-xl bg-white/85 dark:bg-white/15 hover:bg-white border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 text-[10.5px] font-black items-center justify-center gap-1 active:scale-95 shrink-0 cursor-pointer"
             title="مشاركة رابط الغرفة"
             aria-label="مشاركة رابط الغرفة"
           >
@@ -3717,7 +3727,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         <div
           ref={messagesScrollRef}
           onScroll={handleMessagesScroll}
-          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1.5 pl-2.5 sm:pr-2 sm:pl-3.5 py-2 space-y-0.5 text-right"
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-1.5 pl-2.5 sm:pr-2 sm:pl-3.5 py-2 text-right"
         >
         {hasMoreOlderMessages && onLoadOlderMessages && (
           <div className="flex justify-center py-1">
@@ -3738,22 +3748,28 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             </button>
           </div>
         )}
-        <AnimatePresence initial={false}>
         {displayedMessages.map((msg, idx) => {
           const isMe = msg.senderId === currentUser.id;
           const isPrivateMsg = msg.type === 'private' || msg.isPrivate;
+          const prevMsg = idx > 0 ? displayedMessages[idx - 1] : null;
+          const isSamePrevSender = Boolean(
+            prevMsg &&
+            prevMsg.senderId === msg.senderId &&
+            prevMsg.type !== 'system_welcome' &&
+            prevMsg.type !== 'join' &&
+            prevMsg.type !== 'gift' &&
+            msg.type !== 'system_welcome' &&
+            msg.type !== 'join' &&
+            msg.type !== 'gift'
+          );
           const uniqueKey = msg.id || `msg_${idx}_${msg.senderId || 'u'}_${msg.timestamp || 0}`;
 
           // Automated System Conduct Notice Banner (Auto-hides after 5 seconds)
           if (msg.type === 'system_welcome' && msg.senderId === 'system_bot') {
             if (dismissedSystemMsgIds.includes(msg.id)) return null;
             return (
-              <motion.div
+              <div
                 key={uniqueKey}
-                initial={{ opacity: 0, y: 10, scale: 0.94 }}
-                animate={{ opacity: [0, 1, 1], y: [10, -1, 0], scale: [0.94, 1.025, 1] }}
-                exit={{ opacity: 0, y: -6, scale: 0.95, transition: { duration: 0.15 } }}
-                transition={{ duration: 0.38, times: [0, 0.55, 1], ease: 'easeOut' }}
                 className="px-3 py-1.5 my-1 rounded-2xl bg-amber-50/95 border border-amber-200 text-amber-950 flex items-center justify-between gap-2 shadow-2xs"
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -3770,7 +3786,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
-              </motion.div>
+              </div>
             );
           }
 
@@ -3781,18 +3797,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             }
             if (dismissedSystemMsgIds.includes(msg.id)) return null;
             return (
-              <motion.div 
+              <div 
                 key={uniqueKey} 
-                initial={{ opacity: 0, y: 12, scale: 0.92 }}
-                animate={{ opacity: [0, 1, 1], y: [12, -1, 0], scale: [0.92, 1.035, 1] }}
-                exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
-                transition={{ duration: 0.4, times: [0, 0.55, 1], ease: 'easeOut' }}
                 className="flex justify-center my-1"
               >
-                <div className="max-w-[90%] px-3 py-1 rounded-full bg-slate-200/85 border border-slate-300/80 text-slate-700 text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs backdrop-blur-sm truncate">
+                <div className="max-w-[90%] px-3 py-1 rounded-full bg-slate-200/85 border border-slate-300/80 text-slate-700 text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs truncate">
                   <span className="truncate">{filterInappropriateText(msg.content)}</span>
                 </div>
-              </motion.div>
+              </div>
             );
           }
 
@@ -3802,12 +3814,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             const isPrivilegedJoin = hasPrivilegedRank(msg.senderRole);
             if (!isPrivilegedJoin) {
               return (
-                <motion.div
+                <div
                   key={uniqueKey}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                  transition={{ duration: 0.2, ease: 'easeOut' }}
                   className="flex justify-center my-1 px-2"
                 >
                   <div
@@ -3816,7 +3824,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                   >
                     انضم {msg.senderName || 'عضو'} إلى الشات
                   </div>
-                </motion.div>
+                </div>
               );
             }
             const joinMeta = getRankDisplayMeta(msg.senderRole, msg.senderVipBadge);
@@ -3827,17 +3835,13 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                 ? 'px-3 py-1.5 text-[11.5px]'
                 : 'px-3 py-1.5 text-[11px]';
             return (
-              <motion.div
+              <div
                 key={uniqueKey}
-                initial={{ opacity: 0, y: 10, scale: 0.94 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.94, transition: { duration: 0.2 } }}
-                transition={{ duration: 0.25, ease: 'easeOut' }}
                 className="flex justify-center my-1.5 px-2 chat-dark-bg"
               >
                 <div
                   dir="rtl"
-                  className={`max-w-[94%] sm:max-w-lg ${inlineRankScale} rounded-2xl border font-black leading-[1.4] flex flex-col items-center justify-center text-center gap-1 backdrop-blur-md ${joinMeta.joinBannerClass}`}
+                  className={`max-w-[94%] sm:max-w-lg ${inlineRankScale} rounded-2xl border font-black leading-[1.4] flex flex-col items-center justify-center text-center gap-1 ${joinMeta.joinBannerClass}`}
                 >
                   <div className="flex items-center justify-center gap-1.5">
                     <AvatarWithFrame
@@ -3859,10 +3863,10 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                     </span>
                   </div>
                   <span className="whitespace-normal break-words text-center">
-                    انضم <span className={joinMeta.nameColorDarkClass}>{msg.senderName || 'عضو'}</span> إلى الشات
+                    انضم <span className={`${joinMeta.nameFontClass} ${joinMeta.nameColorDarkClass}`}>{msg.senderName || 'عضو'}</span> إلى الشات
                   </span>
                 </div>
-              </motion.div>
+              </div>
             );
           }
 
@@ -3880,12 +3884,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             };
 
             return (
-              <motion.div
+              <div
                 key={uniqueKey}
-                initial={{ opacity: 0, scale: 0.95, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
-                transition={{ duration: 0.25, ease: 'easeOut' }}
                 className="flex justify-center my-1.5 px-1"
               >
                 <div
@@ -3945,7 +3945,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                     </div>
                   </div>
                 </div>
-              </motion.div>
+              </div>
             );
           }
 
@@ -3955,6 +3955,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               msg={msg}
               isMe={isMe}
               isPrivateMsg={Boolean(isPrivateMsg)}
+              isSamePrevSender={isSamePrevSender}
               isDarkRoomBg={isDarkRoomBg}
               isHighlightedTarget={highlightedMsgId === msg.id}
               isPinnedMsg={pinnedMessage?.id === msg.id}
@@ -3976,7 +3977,6 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             />
           );
         })}
-        </AnimatePresence>
         <div ref={messagesEndRef} />
         </div>
 
@@ -4870,18 +4870,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh] text-right"
           >
-            <div className="p-4 bg-gradient-to-r from-indigo-600 to-sky-600 text-white flex items-center justify-between gap-2 shrink-0">
+            <div className="p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-4 h-4 text-purple-700 dark:text-amber-300" />
                 <div>
                   <h3 className="text-sm font-black">دعوة أعضاء إلى الغرفة</h3>
-                  <p className="text-[11px] text-indigo-100 truncate max-w-[220px]">{room.title}</p>
+                  <p className="text-[11px] text-purple-900/75 dark:text-amber-100/75 truncate max-w-[220px]">{room.title}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsInviteModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-white/80 dark:bg-white/15 hover:bg-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5016,18 +5016,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[86vh] text-right"
           >
-            <div className="p-3.5 bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 text-white flex items-center justify-between gap-2 shrink-0">
+            <div className="p-3.5 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <Gamepad2 className="w-4 h-4 shrink-0" />
+                <Gamepad2 className="w-4 h-4 text-purple-700 dark:text-amber-300 shrink-0" />
                 <div className="min-w-0">
                   <h3 className="text-sm font-black truncate">ألعاب الغرفة التفاعلية</h3>
-                  <p className="text-[10.5px] text-rose-100 truncate">{room.title}</p>
+                  <p className="text-[10.5px] text-purple-900/75 dark:text-amber-100/75 truncate">{room.title}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsRoomGamesOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-white/80 dark:bg-white/15 hover:bg-white flex items-center justify-center cursor-pointer"
                 aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
