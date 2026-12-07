@@ -101,8 +101,8 @@ export const CHAT_WALLPAPERS: ChatWallpaper[] = [
   },
   {
     id: 'wp_egypt_gold',
-    name: 'أهرامات الجيزة وسحر مصر 🏺',
-    description: 'خلفية أيقونية مستوحاة من حضارة مصر والأهرامات الذهبية.',
+    name: 'الأهرامات وأبو الهول والنيل 🏺',
+    description: 'خلفية أيقونية مستوحاة من حضارة مصر والأهرامات وأبو الهول ونهر النيل.',
     thumbnail: '🏺',
     style: {
       backgroundImage:
@@ -216,7 +216,7 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
   },
   {
     id: 'scene_giza_pyramids',
-    name: 'أهرامات الجيزة والنيل 🏺',
+    name: 'الأهرامات وأبو الهول والنيل 🏺',
     category: 'scenic',
     previewLabel: 'معلم • مصر',
     style: {

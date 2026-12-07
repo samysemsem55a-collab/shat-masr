@@ -507,6 +507,66 @@
         "lastMessageId": { "type": "string", "maxLength": 128 }
       },
       "required": ["roomId", "lastReadAtMs"]
+    },
+    "FreeTrialLedger": {
+      "title": "FreeTrialLedger",
+      "description": "8-feature one-time free trial ledger bound per UID and deviceId",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 160 },
+        "trials": { "type": "object" },
+        "welcomeBonusClaimed": { "type": "boolean" },
+        "referralClaimed": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      }
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Verified referral link reward ledger (+200 referrer / +100 referred)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "referrerId": { "type": "string", "maxLength": 128 },
+        "referredUserId": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 160 },
+        "referrerReward": { "type": "number" },
+        "referredReward": { "type": "number" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["referrerId", "referredUserId"]
+    },
+    "ContentArchiveItem": {
+      "title": "ContentArchiveItem",
+      "description": "Per-user archive of published forum posts and 24h stories",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 200 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "isDeleted": { "type": "boolean" }
+      },
+      "required": ["id", "kind", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Real-time per-user notification for forum, stories, room replies, and invites",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "kind": { "type": "string", "maxLength": 40 },
+        "message": { "type": "string", "maxLength": 500 },
+        "refId": { "type": "string", "maxLength": 200 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "targetUserId", "kind"]
     }
   },
   "firestore": {
@@ -665,6 +725,66 @@
     "/users/{userId}/ludo_matches/{matchId}": {
       "schema": "LudoMatch",
       "description": "Live multiplayer Ludo match documents hosted by userId"
+    },
+    "/users/{userId}/ludo_invites/{inviteId}": {
+      "schema": "LudoMatch",
+      "description": "Incoming Ludo invitations targeting userId"
+    },
+    "/users/{userId}/ludo_accepts/{acceptId}": {
+      "schema": "LudoMatch",
+      "description": "Ludo acceptance notifications targeting host userId"
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": "UserNotification",
+      "description": "General real-time notifications for userId"
+    },
+    "/users/{userId}/forum_notifications/{notifId}": {
+      "schema": "UserNotification",
+      "description": "Forum interaction notifications for userId"
+    },
+    "/users/{userId}/story_notifications/{notifId}": {
+      "schema": "UserNotification",
+      "description": "Story interaction notifications for userId"
+    },
+    "/users/{userId}/content_archive/{itemId}": {
+      "schema": "ContentArchiveItem",
+      "description": "Per-user archive of posts and stories"
+    },
+    "/freeTrials/{trialKey}": {
+      "schema": "FreeTrialLedger",
+      "description": "8-feature one-time free trial ledger bound per UID and deviceId"
+    },
+    "/referrals/{referralId}": {
+      "schema": "ReferralRecord",
+      "description": "Verified referral link reward records"
+    },
+    "/admin_ticker/{docId}": {
+      "schema": "AppConfig",
+      "description": "Live global admin ticker banner"
+    },
+    "/users/{userId}/game_challenges/{matchId}": {
+      "schema": "TicTacToeMatch",
+      "description": "Incoming Tic-Tac-Toe game challenges targeting userId"
+    },
+    "/users/{userId}/room_invites/{inviteId}": {
+      "schema": "RoomSettings",
+      "description": "Incoming room invitation notifications targeting userId"
+    },
+    "/users/{userId}/room_join_requests/{requestId}": {
+      "schema": "FriendRequest",
+      "description": "Private room join requests sent to room owner"
+    },
+    "/transactions/{transactionId}": {
+      "schema": "PaymentRequest",
+      "description": "Global transaction ledger for coins, VIP, and rewards"
+    },
+    "/vip_requests/{orderId}": {
+      "schema": "PaymentRequest",
+      "description": "VIP subscription requests"
+    },
+    "/friends/{friendshipId}": {
+      "schema": "Friend",
+      "description": "Top-level legacy friendship index"
     }
   }
 }

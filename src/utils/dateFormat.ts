@@ -141,7 +141,7 @@ export interface VipDurationInfo {
 
 export function getVipDurationInfo(user?: Partial<User> | null, nowMs: number = getServerNowMs()): VipDurationInfo {
   const role = user?.role;
-  const isPermanent = role === 'owner' || role === 'super_admin' || role === 'admin';
+  const isPermanent = role === 'owner' || role === 'admin';
   const isVipTier =
     role === 'vip_bronze' || role === 'vip_silver' || role === 'vip_gold' || role === 'vip_diamond';
 

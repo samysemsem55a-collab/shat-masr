@@ -29,7 +29,6 @@ import {
   Unlock,
   SlidersHorizontal,
   Search,
-  Hand,
   Ban,
   Image as ImageIcon,
   Loader2,
@@ -57,7 +56,8 @@ import { ChatWallpapersModal } from './ChatWallpapersModal';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { MessageStatusIcon } from './MessageStatusIcon';
 import { BlurredChatImage } from './BlurredChatImage';
-import { getRankDisplayMeta, hasPrivilegedRank } from '../utils/userRanks';
+import { VoiceStage } from './VoiceStage';
+import { getRankDisplayMeta, getUsernameOrnaments, hasPrivilegedRank } from '../utils/userRanks';
 import { InlineRichText } from './InlineRichText';
 import { offlineQueue } from '../services/offlineQueue';
 import { buildSmartAssistantReply } from '../utils/translateMessage';
@@ -92,7 +92,8 @@ import {
   sendFriendRequest,
   uploadPrivateChatMedia,
   sendRoomInvitation,
-  subscribeToRoomPublicMessageCount
+  subscribeToRoomPublicMessageCount,
+  notifyRoomMessageReply
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { formatArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
@@ -337,6 +338,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   }, []);
 
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
+  const nameOrnaments = getUsernameOrnaments(msg.senderRole);
   const senderNameClass = senderStyle.isPrivileged
     ? `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline-block font-black max-w-full`
     : `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline font-bold`;
@@ -361,7 +363,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} ${isSamePrevSender ? 'mt-[3px]' : 'mt-[6px]'} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-0.5 pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} ${isSamePrevSender ? 'mt-[1px]' : 'mt-[3px]'} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-[1px] pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -503,8 +505,8 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         )}
 
         {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Anchored Directly at Far-Left End */}
-        <div className="min-h-[38px] flex items-end justify-between gap-1.5">
-          <div className="flex-1 min-w-0 text-right leading-[1.45] self-center">
+        <div className="min-h-[34px] flex items-end justify-between gap-1.5">
+          <div className="flex-1 min-w-0 text-right leading-[1.42] self-center">
             <button
               type="button"
               onClick={(e) => {
@@ -513,7 +515,9 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               }}
               className="inline-flex items-center align-middle ml-1.5 text-[13px] cursor-pointer hover:underline max-w-[68%] shrink-0"
             >
+              {nameOrnaments.prefix && <span className="ml-0.5 shrink-0">{nameOrnaments.prefix}</span>}
               <span className={`${senderNameClass} truncate py-[1px]`}>{msg.senderName || 'عضو شات مصر'}</span>
+              {nameOrnaments.suffix && <span className="mr-0.5 shrink-0">{nameOrnaments.suffix}</span>}
             </button>
 
             {isPrivateMsg && (
@@ -559,8 +563,12 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               </span>
             ) : (
               <span
-                className={`inline align-middle text-[13.5px] sm:text-sm font-bold whitespace-pre-wrap break-words ${
-                  isDarkRoomBg ? 'text-white chat-text-outline-dark' : 'text-slate-950 chat-text-outline-light'
+                className={`inline align-middle text-[13.5px] sm:text-sm whitespace-pre-wrap break-words ${
+                  msg.senderRole === 'owner'
+                    ? 'font-extrabold owner-chat-text-shimmer'
+                    : isDarkRoomBg
+                    ? 'font-bold text-white chat-text-outline-dark'
+                    : 'font-bold text-slate-950 chat-text-outline-light'
                 }`}
               >
                 <InlineRichText text={filterInappropriateText(msg.content || msg.text || '')} />
@@ -851,317 +859,16 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [highlightColor, setHighlightColor] = useState<HighlightPaletteKey | null>(null);
   const [muteJoinNotices, setMuteJoinNotices] = useState<boolean>(Boolean(currentUser.muteJoinNotices));
   const [welcomeBannerStage, setWelcomeBannerStage] = useState<'welcome' | 'notice' | null>('welcome');
-  const [raisedHandUserIds, setRaisedHandUserIds] = useState<string[]>([]);
-  const [isHandRaised, setIsHandRaised] = useState(false);
   const isLiveAudioRoom = room.roomType === 'live_audio' || room.category === 'live_audio';
   const lastSentSpamRef = useRef<{ ts: number; recentTexts: string[] }>({ ts: 0, recentTexts: [] });
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [inviteSearch, setInviteSearch] = useState('');
   const [invitedUserIds, setInvitedUserIds] = useState<Record<string, boolean>>({});
   const [isCloseRoomConfirmOpen, setIsCloseRoomConfirmOpen] = useState(false);
-  const [liveSpeakers, setLiveSpeakers] = useState<SpeakerSeat[]>(() =>
-    room.speakers && room.speakers.length > 0
-      ? room.speakers
-      : Array.from({ length: 6 }, (_, i) => ({ seatId: i + 1, user: null, isMuted: false, isTalking: false, isVideo: false }))
-  );
-  const [speakingUserIds, setSpeakingUserIds] = useState<Record<string, boolean>>({});
-  const liveLocalStreamRef = useRef<MediaStream | null>(null);
-  const livePeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
-  const liveAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
-  const liveAudioCtxRef = useRef<AudioContext | null>(null);
-  const liveAnalyserTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastSpeakingEmitRef = useRef<boolean>(false);
 
   useEffect(() => {
     setMuteJoinNotices(Boolean(currentUser.muteJoinNotices));
   }, [currentUser.muteJoinNotices]);
-
-  useEffect(() => {
-    if (room.speakers && room.speakers.length > 0) {
-      setLiveSpeakers(room.speakers);
-    }
-  }, [room.id, room.speakers]);
-
-  const stopLocalMicStageResources = useCallback(() => {
-    if (liveAnalyserTimerRef.current) {
-      clearInterval(liveAnalyserTimerRef.current);
-      liveAnalyserTimerRef.current = null;
-    }
-    if (liveAudioCtxRef.current) {
-      liveAudioCtxRef.current.close().catch(() => {});
-      liveAudioCtxRef.current = null;
-    }
-    if (liveLocalStreamRef.current) {
-      liveLocalStreamRef.current.getTracks().forEach((t) => t.stop());
-      liveLocalStreamRef.current = null;
-    }
-    if (lastSpeakingEmitRef.current) {
-      lastSpeakingEmitRef.current = false;
-      realtimeSocket.sendLiveAudioSpeaking(room.id, currentUser.id, false);
-    }
-    setSpeakingUserIds((prev) => ({ ...prev, [currentUser.id]: false }));
-  }, [room.id, currentUser.id]);
-
-  const cleanupAllLiveAudioStage = useCallback(() => {
-    stopLocalMicStageResources();
-    livePeersRef.current.forEach((pc) => {
-      try {
-        pc.close();
-      } catch {}
-    });
-    livePeersRef.current.clear();
-    liveAudioElsRef.current.forEach((el) => {
-      try {
-        el.pause();
-        el.srcObject = null;
-      } catch {}
-    });
-    liveAudioElsRef.current.clear();
-  }, [stopLocalMicStageResources]);
-
-  const createLiveAudioPeer = useCallback(
-    (peerId: string) => {
-      const existing = livePeersRef.current.get(peerId);
-      if (existing && existing.connectionState !== 'closed') return existing;
-      const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-      });
-      if (liveLocalStreamRef.current) {
-        liveLocalStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, liveLocalStreamRef.current!);
-        });
-      }
-      pc.onicecandidate = (ev) => {
-        if (ev.candidate) {
-          realtimeSocket.sendLiveAudioSignal(room.id, peerId, {
-            kind: 'ice',
-            fromUserId: currentUser.id,
-            candidate: ev.candidate,
-          });
-        }
-      };
-      pc.ontrack = (ev) => {
-        const remoteStream = ev.streams[0] || new MediaStream([ev.track]);
-        let audioEl = liveAudioElsRef.current.get(peerId);
-        if (!audioEl) {
-          audioEl = document.createElement('audio');
-          audioEl.autoplay = true;
-          audioEl.setAttribute('playsinline', 'true');
-          liveAudioElsRef.current.set(peerId, audioEl);
-        }
-        audioEl.srcObject = remoteStream;
-        audioEl.play().catch(() => {});
-      };
-      livePeersRef.current.set(peerId, pc);
-      return pc;
-    },
-    [room.id, currentUser.id]
-  );
-
-  // Subscribe to Live Audio Stage raised hands, speakers, speaking pulse, and WebRTC signaling
-  useEffect(() => {
-    if (!isLiveAudioRoom) return;
-    const unsubHands = realtimeSocket.subscribeToLiveAudioStage(room.id, (ids) => {
-      setRaisedHandUserIds(ids || []);
-      setIsHandRaised((ids || []).includes(currentUser.id));
-    });
-    const unsubSpeakers = realtimeSocket.subscribeToLiveAudioSpeakers(room.id, (nextSpeakers) => {
-      if (Array.isArray(nextSpeakers) && nextSpeakers.length > 0) {
-        setLiveSpeakers(nextSpeakers);
-      }
-    });
-    const unsubSpeaking = realtimeSocket.subscribeToLiveAudioSpeaking(room.id, ({ userId, speaking }) => {
-      if (!userId) return;
-      setSpeakingUserIds((prev) => ({ ...prev, [userId]: Boolean(speaking) }));
-    });
-    const unsubSignals = realtimeSocket.subscribeToLiveAudioSignal(room.id, async (signal) => {
-      if (!signal || !signal.fromUserId || signal.fromUserId === currentUser.id) return;
-      const fromId = signal.fromUserId as string;
-      try {
-        if (signal.kind === 'speaker-ready') {
-          realtimeSocket.sendLiveAudioSignal(room.id, fromId, {
-            kind: 'listener-hello',
-            fromUserId: currentUser.id,
-          });
-        } else if (signal.kind === 'listener-hello' && liveLocalStreamRef.current) {
-          const oldPc = livePeersRef.current.get(fromId);
-          if (oldPc) {
-            try { oldPc.close(); } catch {}
-            livePeersRef.current.delete(fromId);
-          }
-          const pc = createLiveAudioPeer(fromId);
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          realtimeSocket.sendLiveAudioSignal(room.id, fromId, {
-            kind: 'offer',
-            fromUserId: currentUser.id,
-            sdp: offer,
-          });
-        } else if (signal.kind === 'offer' && signal.sdp) {
-          const pc = createLiveAudioPeer(fromId);
-          await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          realtimeSocket.sendLiveAudioSignal(room.id, fromId, {
-            kind: 'answer',
-            fromUserId: currentUser.id,
-            sdp: answer,
-          });
-        } else if (signal.kind === 'answer' && signal.sdp) {
-          const pc = livePeersRef.current.get(fromId);
-          if (pc) {
-            await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-          }
-        } else if (signal.kind === 'ice' && signal.candidate) {
-          const pc = livePeersRef.current.get(fromId);
-          if (pc) {
-            await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-          }
-        }
-      } catch {}
-    });
-
-    // Greet any active speakers already on stage so listeners receive their live audio
-    (room.speakers || []).forEach((s) => {
-      if (s.user?.id && s.user.id !== currentUser.id) {
-        realtimeSocket.sendLiveAudioSignal(room.id, s.user.id, {
-          kind: 'listener-hello',
-          fromUserId: currentUser.id,
-        });
-      }
-    });
-
-    return () => {
-      unsubHands();
-      unsubSpeakers();
-      unsubSpeaking();
-      unsubSignals();
-      cleanupAllLiveAudioStage();
-    };
-  }, [room.id, isLiveAudioRoom, currentUser.id, createLiveAudioPeer, cleanupAllLiveAudioStage]);
-
-  const myLiveSeat = useMemo(
-    () => liveSpeakers.find((s) => s.user?.id === currentUser.id) || null,
-    [liveSpeakers, currentUser.id]
-  );
-
-  // Sync local mic mute state & release mic if removed from seat by moderator
-  useEffect(() => {
-    if (!isLiveAudioRoom) return;
-    if (!myLiveSeat && liveLocalStreamRef.current) {
-      stopLocalMicStageResources();
-    } else if (myLiveSeat && liveLocalStreamRef.current) {
-      liveLocalStreamRef.current.getAudioTracks().forEach((track) => {
-        track.enabled = !myLiveSeat.isMuted;
-      });
-      if (myLiveSeat.isMuted && lastSpeakingEmitRef.current) {
-        lastSpeakingEmitRef.current = false;
-        realtimeSocket.sendLiveAudioSpeaking(room.id, currentUser.id, false);
-        setSpeakingUserIds((prev) => ({ ...prev, [currentUser.id]: false }));
-      }
-    }
-  }, [isLiveAudioRoom, myLiveSeat, room.id, currentUser.id, stopLocalMicStageResources]);
-
-  const handleClaimSpeakerSeat = async (seatId: number) => {
-    if (!isLiveAudioRoom) return;
-    if (liveSpeakers.some((s) => s.user?.id === currentUser.id)) {
-      toast.info('أنت متواجد بالفعل على مقعد التحدث 🎙️');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      liveLocalStreamRef.current = stream;
-
-      // Real speaking volume detection via Web Audio AnalyserNode
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        liveAudioCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        const bins = new Uint8Array(analyser.frequencyBinCount);
-        liveAnalyserTimerRef.current = setInterval(() => {
-          if (!liveLocalStreamRef.current) return;
-          const track = liveLocalStreamRef.current.getAudioTracks()[0];
-          const isMutedTrack = !track || !track.enabled;
-          let speakingNow = false;
-          if (!isMutedTrack) {
-            analyser.getByteFrequencyData(bins);
-            const avg = bins.reduce((a, b) => a + b, 0) / Math.max(1, bins.length);
-            speakingNow = avg > 14;
-          }
-          if (speakingNow !== lastSpeakingEmitRef.current) {
-            lastSpeakingEmitRef.current = speakingNow;
-            realtimeSocket.sendLiveAudioSpeaking(room.id, currentUser.id, speakingNow);
-            setSpeakingUserIds((prev) => ({ ...prev, [currentUser.id]: speakingNow }));
-          }
-        }, 180);
-      }
-
-      const nextSpeakers = liveSpeakers.map((s) =>
-        s.seatId === seatId
-          ? { ...s, user: currentUser, isMuted: false }
-          : s.user?.id === currentUser.id
-          ? { ...s, user: null, isMuted: false }
-          : s
-      );
-      setLiveSpeakers(nextSpeakers);
-      onUpdateSpeakers(nextSpeakers);
-      realtimeSocket.sendLiveAudioSpeakersUpdate(room.id, nextSpeakers);
-      if (isHandRaised) {
-        setIsHandRaised(false);
-        realtimeSocket.sendLiveAudioRaiseHand(room.id, currentUser.id, false);
-      }
-      realtimeSocket.sendLiveAudioSignal(room.id, undefined, {
-        kind: 'speaker-ready',
-        fromUserId: currentUser.id,
-      });
-      sounds.playMicToggle(true);
-      toast.success('تم فتح المايك وصعودك للمنصة الصوتية 🎙️');
-    } catch {
-      toast.error('تعذر الوصول إلى الميكروفون — يرجى السماح بصلاحية الصوت أولاً 🎙️');
-    }
-  };
-
-  const handleLeaveSpeakerSeat = () => {
-    stopLocalMicStageResources();
-    const nextSpeakers = liveSpeakers.map((s) =>
-      s.user?.id === currentUser.id ? { ...s, user: null, isMuted: false } : s
-    );
-    setLiveSpeakers(nextSpeakers);
-    onUpdateSpeakers(nextSpeakers);
-    realtimeSocket.sendLiveAudioSpeakersUpdate(room.id, nextSpeakers);
-    sounds.playMicToggle(false);
-    toast.info('تم النزول من مقعد التحدث');
-  };
-
-  const handleToggleSpeakerMute = (seat: SpeakerSeat) => {
-    const canToggle = seat.user?.id === currentUser.id || isModerator;
-    if (!canToggle || !seat.user) return;
-    const nextMuted = !seat.isMuted;
-    const nextSpeakers = liveSpeakers.map((s) =>
-      s.seatId === seat.seatId ? { ...s, isMuted: nextMuted } : s
-    );
-    setLiveSpeakers(nextSpeakers);
-    onUpdateSpeakers(nextSpeakers);
-    realtimeSocket.sendLiveAudioSpeakersUpdate(room.id, nextSpeakers);
-    sounds.playMicToggle(!nextMuted);
-  };
-
-  const handleKickSpeakerFromSeat = (seat: SpeakerSeat) => {
-    if (!isModerator || !seat.user) return;
-    const nextSpeakers = liveSpeakers.map((s) =>
-      s.seatId === seat.seatId ? { ...s, user: null, isMuted: false } : s
-    );
-    setLiveSpeakers(nextSpeakers);
-    onUpdateSpeakers(nextSpeakers);
-    realtimeSocket.sendLiveAudioSpeakersUpdate(room.id, nextSpeakers);
-    toast.info(`تم إنزال ${seat.user.name} من مقعد المايك`);
-  };
 
   // Cleanup active voice playback & recorder streams on unmount
   useEffect(() => {
@@ -1425,8 +1132,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     room.hostId === currentUser.id ||
     room.moderators?.includes(currentUser.id) ||
     currentUser.role === 'owner' ||
-    currentUser.role === 'admin' ||
-    currentUser.role === 'super_admin';
+    currentUser.role === 'admin';
   const [isModeratorPanelOpen, setIsModeratorPanelOpen] = useState(false);
   const [liveRoomBackgroundTheme, setLiveRoomBackgroundTheme] = useState<string>(() => {
     if (room.backgroundTheme && room.backgroundTheme !== 'default') {
@@ -2020,6 +1726,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       highlightColor: highlightColor || undefined,
       replyTo: replyingTo ? {
         id: replyingTo.id,
+        senderId: replyingTo.senderId,
         senderName: replyingTo.senderName,
         content: replyingTo.content || replyingTo.text || '',
         type: replyingTo.type
@@ -2040,6 +1747,16 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       toast.info('انقطع الاتصال — تم حفظ الرسالة وسيتم إرسالها تلقائياً عند العودة ⏳');
     } else {
       onSendMessage(msgPayload);
+      if (replyingTo?.senderId && replyingTo.senderId !== currentUser.id) {
+        notifyRoomMessageReply({
+          targetUserId: replyingTo.senderId,
+          actor: currentUser,
+          roomId: room.id,
+          roomTitle: room.title,
+          messageId: tempId,
+          replyText: text,
+        }).catch(() => {});
+      }
       const assistantReply = buildSmartAssistantReply(text, currentUser.name);
       if (assistantReply) {
         setTimeout(() => {
@@ -2114,6 +1831,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       uploadProgress: 12,
       replyTo: replyingTo ? {
         id: replyingTo.id,
+        senderId: replyingTo.senderId,
         senderName: replyingTo.senderName,
         content: replyingTo.content || replyingTo.text || '',
         type: replyingTo.type
@@ -2162,6 +1880,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         text: '🖼️ صورة مرفقة',
         replyTo: replyingTo ? {
           id: replyingTo.id,
+          senderId: replyingTo.senderId,
           senderName: replyingTo.senderName,
           content: replyingTo.content || replyingTo.text || '',
           type: replyingTo.type
@@ -2170,6 +1889,16 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         timestamp: now,
         status: navigator.onLine === false ? 'pending_offline' : 'sent',
       });
+      if (replyingTo?.senderId && replyingTo.senderId !== currentUser.id) {
+        notifyRoomMessageReply({
+          targetUserId: replyingTo.senderId,
+          actor: currentUser,
+          roomId: room.id,
+          roomTitle: room.title,
+          messageId: tempId,
+          replyText: '🖼️ صورة مرفقة',
+        }).catch(() => {});
+      }
       updateReplyingTo(null);
       setTimeout(() => {
         try { URL.revokeObjectURL(previewUrl); } catch {}
@@ -2224,6 +1953,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       text: phrase,
       replyTo: replyingTo ? {
         id: replyingTo.id,
+        senderId: replyingTo.senderId,
         senderName: replyingTo.senderName,
         content: replyingTo.content || replyingTo.text || '',
         type: replyingTo.type
@@ -2232,6 +1962,16 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       timestamp: now,
       status: navigator.onLine === false ? 'pending_offline' : 'sent'
     });
+    if (replyingTo?.senderId && replyingTo.senderId !== currentUser.id) {
+      notifyRoomMessageReply({
+        targetUserId: replyingTo.senderId,
+        actor: currentUser,
+        roomId: room.id,
+        roomTitle: room.title,
+        messageId: tempId,
+        replyText: phrase,
+      }).catch(() => {});
+    }
     updateReplyingTo(null);
     setRoomTyping(room.id, currentUser, false);
   };
@@ -3373,127 +3113,30 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
       {/* Live Audio Stage (Only for 'live_audio' Voice & Interactive Rooms) */}
       {isLiveAudioRoom && (
-        <div className="bg-gradient-to-l from-indigo-950 via-slate-900 to-purple-950 text-white border-b border-indigo-500/40 px-3 py-2 shrink-0 z-10 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black flex items-center gap-1 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                <span>LIVE 🎙️</span>
-              </span>
-              <span className="text-xs font-black truncate">منصة الصوت التفاعلية</span>
-              {raisedHandUserIds.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold shrink-0">
-                  ✋ {raisedHandUserIds.length} يطلب المايك
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {myLiveSeat ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSpeakerMute(myLiveSeat)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-black flex items-center gap-1 transition cursor-pointer ${
-                      myLiveSeat.isMuted
-                        ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                    }`}
-                  >
-                    {myLiveSeat.isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                    <span>{myLiveSeat.isMuted ? 'إلغاء الكتم' : 'كتم المايك'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLeaveSpeakerSeat}
-                    className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-rose-600/80 border border-white/20 text-white text-[11px] font-black transition cursor-pointer"
-                  >
-                    مغادرة المايك
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !isHandRaised;
-                    setIsHandRaised(next);
-                    realtimeSocket.sendLiveAudioRaiseHand(room.id, currentUser.id, next);
-                    toast.info(next ? 'تم رفع يدك لطلب التحدث ✋' : 'تم إنزال يدك');
-                  }}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-black flex items-center gap-1 transition cursor-pointer shrink-0 ${
-                    isHandRaised
-                      ? 'bg-amber-400 text-slate-950 shadow-sm'
-                      : 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
-                  }`}
-                >
-                  <Hand className="w-3.5 h-3.5" />
-                  <span>{isHandRaised ? 'تم رفع اليد' : 'رفع اليد'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-0.5">
-            {liveSpeakers.slice(0, 6).map((seat) => {
-              const isSeatOccupied = Boolean(seat.user);
-              const isSeatSpeaking = Boolean(seat.user && !seat.isMuted && speakingUserIds[seat.user.id]);
-              return (
-                <div
-                  key={seat.seatId}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl border shrink-0 transition ${
-                    isSeatSpeaking
-                      ? 'bg-emerald-500/25 border-emerald-400 ring-2 ring-emerald-400/50'
-                      : isSeatOccupied
-                      ? 'bg-white/10 border-white/20'
-                      : 'bg-white/5 hover:bg-white/15 border-white/15'
-                  }`}
-                >
-                  {seat.user ? (
-                    <>
-                      <AvatarWithFrame user={seat.user} size="xs" />
-                      <span className="text-[10.5px] font-bold max-w-[75px] truncate">{seat.user.name}</span>
-                      {seat.isMuted ? (
-                        <MicOff className="w-3 h-3 text-rose-400 shrink-0" />
-                      ) : (
-                        <Mic className={`w-3 h-3 shrink-0 ${isSeatSpeaking ? 'text-emerald-300 animate-pulse' : 'text-emerald-400'}`} />
-                      )}
-                      {(isModerator || seat.user.id === currentUser.id) && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSpeakerMute(seat)}
-                          className="p-0.5 rounded bg-white/15 hover:bg-white/25 cursor-pointer text-[9px] font-bold"
-                          title={seat.isMuted ? 'إلغاء كتم المتحدث' : 'كتم المتحدث'}
-                        >
-                          {seat.isMuted ? '🔊' : '🔇'}
-                        </button>
-                      )}
-                      {isModerator && seat.user.id !== currentUser.id && (
-                        <button
-                          type="button"
-                          onClick={() => handleKickSpeakerFromSeat(seat)}
-                          className="p-0.5 rounded bg-rose-500/30 hover:bg-rose-500/60 text-white cursor-pointer"
-                          title="إنزال من المايك"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleClaimSpeakerSeat(seat.seatId)}
-                      className="text-[10px] text-indigo-100 hover:text-white font-bold flex items-center gap-1 cursor-pointer"
-                      title="انقر للصعود والتحدث بالمايك"
-                    >
-                      <Mic className="w-3 h-3 text-indigo-300" />
-                      <span>مايك #{seat.seatId}</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <VoiceStage
+          room={room}
+          currentUser={currentUser}
+          activeUsersCount={room.activeUsers}
+          onUpdateSpeakers={onUpdateSpeakers}
+          onSendSystemMessage={(content) => {
+            onSendMessage({
+              roomId: room.id,
+              senderId: 'system_bot',
+              senderName: 'نظام الغرفة 🎙️',
+              senderAvatar: currentUser.avatar,
+              senderRole: 'admin',
+              senderVipBadge: '',
+              type: 'system_welcome',
+              content,
+              text: content,
+              timestamp: Date.now(),
+              status: 'delivered',
+            });
+          }}
+          onOpenOnlineUsers={onOpenOnlineUsers}
+          onOpenUserProfile={onOpenUserProfile}
+          onCloseVoiceRoom={onCloseRoom ? () => onCloseRoom(room.id) : undefined}
+        />
       )}
 
       {/* Sequential 1-by-1 Join Notice (Rank-graded with avatar & frame for privileged ranks; plain simple notice for regular members) */}
@@ -3810,7 +3453,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
           // Public Room Join Notice — rank-graded welcome banner for privileged ranks, plain undecorated notice for regular visitors/members
           if (msg.type === 'join') {
-            if (dismissedJoinMsgIds.includes(msg.id) || (muteJoinNotices && msg.senderId !== currentUser.id)) return null;
+            if (msg.senderId === currentUser.id || dismissedJoinMsgIds.includes(msg.id) || muteJoinNotices) return null;
             const isPrivilegedJoin = hasPrivilegedRank(msg.senderRole);
             if (!isPrivilegedJoin) {
               return (

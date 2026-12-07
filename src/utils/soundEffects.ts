@@ -7,6 +7,7 @@ class SoundController {
   private compressor: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private ringInterval: ReturnType<typeof setInterval> | null = null;
+  private activeRingOscs: Set<OscillatorNode> = new Set();
   private audioPools: Map<string, { els: HTMLAudioElement[]; idx: number }> = new Map();
   private iosAudioUnlocked = false;
 
@@ -231,38 +232,80 @@ class SoundController {
     } catch {}
   }
 
-  private playSingleRingBurst() {
+  private scheduleRingOsc(
+    ctx: AudioContext,
+    out: AudioNode,
+    type: OscillatorType,
+    freq: number,
+    start: number,
+    dur: number,
+    peakGain: number
+  ) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(peakGain, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    osc.connect(gain);
+    gain.connect(out);
+    this.activeRingOscs.add(osc);
+    osc.onended = () => {
+      this.activeRingOscs.delete(osc);
+    };
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  }
+
+  // Messenger-style bubbly polyphonic incoming ringtone
+  private playIncomingMessengerBurst() {
     try {
       const ctx = this.getContext();
       const out = this.getOutputNode(ctx);
       const now = ctx.currentTime;
-      [0, 0.24].forEach((offset) => {
-        const osc1 = ctx.createOscillator();
-        const osc2 = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc1.type = 'sine';
-        osc2.type = 'triangle';
-        osc1.frequency.setValueAtTime(523.25, now + offset);
-        osc2.frequency.setValueAtTime(659.25, now + offset);
-        gain.gain.setValueAtTime(0.45, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.21);
-        osc1.connect(gain);
-        osc2.connect(gain);
-        gain.connect(out);
-        osc1.start(now + offset);
-        osc2.start(now + offset);
-        osc1.stop(now + offset + 0.22);
-        osc2.stop(now + offset + 0.22);
+      const notes = [
+        { t: 0.0, f: 587.33, d: 0.14 },  // D5
+        { t: 0.09, f: 739.99, d: 0.14 }, // F#5
+        { t: 0.18, f: 880.0, d: 0.18 },  // A5
+        { t: 0.30, f: 1174.66, d: 0.24 },// D6
+        { t: 0.56, f: 880.0, d: 0.14 },  // A5
+        { t: 0.68, f: 1174.66, d: 0.28 },// D6
+      ];
+      notes.forEach((n) => {
+        this.scheduleRingOsc(ctx, out, 'sine', n.f, now + n.t, n.d, 0.34);
+        this.scheduleRingOsc(ctx, out, 'triangle', n.f * 0.5, now + n.t, n.d, 0.12);
       });
+    } catch {}
+  }
+
+  // Soft Messenger-style outgoing dialing pulse
+  private playOutgoingMessengerPulse() {
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      this.scheduleRingOsc(ctx, out, 'sine', 440, now, 0.36, 0.2);
+      this.scheduleRingOsc(ctx, out, 'sine', 554.37, now + 0.02, 0.34, 0.14);
+      this.scheduleRingOsc(ctx, out, 'sine', 440, now + 0.44, 0.32, 0.16);
+      this.scheduleRingOsc(ctx, out, 'sine', 554.37, now + 0.46, 0.3, 0.11);
     } catch {}
   }
 
   startCallRing() {
     this.stopCallRing();
-    this.playSingleRingBurst();
+    this.playIncomingMessengerBurst();
     this.ringInterval = setInterval(() => {
-      this.playSingleRingBurst();
-    }, 1700);
+      this.playIncomingMessengerBurst();
+    }, 2000);
+  }
+
+  startOutgoingCallRing() {
+    this.stopCallRing();
+    this.playOutgoingMessengerPulse();
+    this.ringInterval = setInterval(() => {
+      this.playOutgoingMessengerPulse();
+    }, 2400);
   }
 
   stopCallRing() {
@@ -270,6 +313,13 @@ class SoundController {
       clearInterval(this.ringInterval);
       this.ringInterval = null;
     }
+    this.activeRingOscs.forEach((osc) => {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {}
+    });
+    this.activeRingOscs.clear();
   }
 
   // Luxury gift fanfare
@@ -375,9 +425,9 @@ class SoundController {
     return buffer;
   }
 
-  // LOUD crisp ivory/acrylic dice shake & wooden board settle sound
+  // Crisp wood & metallic dice clacks across decelerating board bounces
   playDiceRoll() {
-    this.playAudioAsset('/sounds/dice-roll.wav', 1.0, () => this.playDiceRollSynth());
+    this.playDiceRollSynth();
   }
 
   private playDiceRollSynth() {
@@ -387,14 +437,13 @@ class SoundController {
       const now = ctx.currentTime;
       const noiseBuf = this.getNoiseBuffer(ctx);
       const clacks = [
-        { t: 0.0, nFreq: 2650, bodyFreq: 310, vol: 0.45, dur: 0.024 },
-        { t: 0.042, nFreq: 3250, bodyFreq: 380, vol: 0.4, dur: 0.022 },
-        { t: 0.088, nFreq: 2400, bodyFreq: 285, vol: 0.48, dur: 0.026 },
-        { t: 0.138, nFreq: 2980, bodyFreq: 340, vol: 0.42, dur: 0.023 },
-        { t: 0.192, nFreq: 2150, bodyFreq: 250, vol: 0.36, dur: 0.026 },
-        { t: 0.252, nFreq: 2720, bodyFreq: 305, vol: 0.32, dur: 0.022 },
-        { t: 0.325, nFreq: 1850, bodyFreq: 215, vol: 0.34, dur: 0.032 },
-        { t: 0.375, nFreq: 2280, bodyFreq: 265, vol: 0.26, dur: 0.025 },
+        { t: 0.0, nFreq: 3150, woodFreq: 490, metalFreq: 2150, vol: 0.44, dur: 0.022 },
+        { t: 0.045, nFreq: 3750, woodFreq: 560, metalFreq: 2540, vol: 0.42, dur: 0.021 },
+        { t: 0.095, nFreq: 2950, woodFreq: 440, metalFreq: 1980, vol: 0.46, dur: 0.024 },
+        { t: 0.15, nFreq: 3550, woodFreq: 520, metalFreq: 2380, vol: 0.4, dur: 0.022 },
+        { t: 0.215, nFreq: 2700, woodFreq: 410, metalFreq: 1840, vol: 0.35, dur: 0.025 },
+        { t: 0.285, nFreq: 3300, woodFreq: 470, metalFreq: 2200, vol: 0.3, dur: 0.022 },
+        { t: 0.365, nFreq: 2450, woodFreq: 380, metalFreq: 1720, vol: 0.32, dur: 0.028 },
       ];
       clacks.forEach((hit) => {
         const start = now + hit.t;
@@ -403,10 +452,10 @@ class SoundController {
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(hit.nFreq, start);
-        filter.Q.setValueAtTime(3.0, start);
+        filter.Q.setValueAtTime(3.6, start);
         const nGain = ctx.createGain();
         nGain.gain.setValueAtTime(0.001, start);
-        nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.0025);
+        nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.002);
         nGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur);
         src.connect(filter);
         filter.connect(nGain);
@@ -414,18 +463,33 @@ class SoundController {
         src.start(start);
         src.stop(start + hit.dur + 0.006);
 
-        const osc = ctx.createOscillator();
-        const oGain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(hit.bodyFreq, start);
-        osc.frequency.exponentialRampToValueAtTime(hit.bodyFreq * 0.52, start + hit.dur);
-        oGain.gain.setValueAtTime(0.001, start);
-        oGain.gain.linearRampToValueAtTime(hit.vol * 0.72, start + 0.002);
-        oGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur + 0.004);
-        osc.connect(oGain);
-        oGain.connect(out);
-        osc.start(start);
-        osc.stop(start + hit.dur + 0.008);
+        // Warm wooden body thump
+        const woodOsc = ctx.createOscillator();
+        const woodGain = ctx.createGain();
+        woodOsc.type = 'triangle';
+        woodOsc.frequency.setValueAtTime(hit.woodFreq, start);
+        woodOsc.frequency.exponentialRampToValueAtTime(hit.woodFreq * 0.56, start + hit.dur);
+        woodGain.gain.setValueAtTime(0.001, start);
+        woodGain.gain.linearRampToValueAtTime(hit.vol * 0.78, start + 0.002);
+        woodGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur + 0.005);
+        woodOsc.connect(woodGain);
+        woodGain.connect(out);
+        woodOsc.start(start);
+        woodOsc.stop(start + hit.dur + 0.008);
+
+        // Crisp metallic rim click overtone
+        const metalOsc = ctx.createOscillator();
+        const metalGain = ctx.createGain();
+        metalOsc.type = 'sine';
+        metalOsc.frequency.setValueAtTime(hit.metalFreq, start);
+        metalOsc.frequency.exponentialRampToValueAtTime(hit.metalFreq * 0.88, start + 0.016);
+        metalGain.gain.setValueAtTime(0.001, start);
+        metalGain.gain.linearRampToValueAtTime(hit.vol * 0.24, start + 0.0015);
+        metalGain.gain.exponentialRampToValueAtTime(0.001, start + 0.018);
+        metalOsc.connect(metalGain);
+        metalGain.connect(out);
+        metalOsc.start(start);
+        metalOsc.stop(start + 0.02);
       });
     } catch {}
   }

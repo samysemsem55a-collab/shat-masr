@@ -170,10 +170,10 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 flex items-center justify-center shrink-0 shadow-md">
             <Radio className={`w-4.5 h-4.5 ${isQueued ? 'animate-pulse' : ''}`} />
           </div>
-          <div className="min-w-0">
-            <h3 className="text-xs sm:text-sm font-black text-cyan-200 flex items-center gap-1.5 truncate">
-              <span>كنترول اللعب العشوائي المباشر</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-cyan-400/20 text-cyan-200 border border-cyan-300/40 text-[9px] font-black">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-xs sm:text-sm font-black text-cyan-200 flex items-center gap-1.5 flex-wrap">
+              <span className="truncate">كنترول اللعب العشوائي المباشر</span>
+              <span className="shrink-0 px-2 py-0.5 rounded-full bg-cyan-400/20 text-cyan-100 border border-cyan-300/45 text-[9.5px] font-black leading-none">
                 مباشر ({waitingList.length})
               </span>
             </h3>

@@ -665,7 +665,7 @@ export const CallModal: React.FC<CallModalProps> = ({
     };
   }, [isOpen, unlockAndPlayRemoteMedia]);
 
-  // Ringtone management for incoming calls
+  // Ringtone management for incoming and outgoing Messenger calls
   useEffect(() => {
     if (!isOpen) {
       sounds.stopCallRing();
@@ -673,6 +673,8 @@ export const CallModal: React.FC<CallModalProps> = ({
     }
     if (callState === 'incoming') {
       sounds.startCallRing();
+    } else if (callState === 'ringing') {
+      sounds.startOutgoingCallRing();
     } else {
       sounds.stopCallRing();
     }

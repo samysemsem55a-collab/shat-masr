@@ -1,11 +1,10 @@
-export type UserRole = 
-  | 'owner' 
-  | 'super_admin' 
-  | 'admin' 
-  | 'vip_diamond' 
-  | 'vip_gold' 
-  | 'vip_silver' 
-  | 'vip_bronze' 
+export type UserRole =
+  | 'owner'
+  | 'admin'
+  | 'vip_diamond'
+  | 'vip_gold'
+  | 'vip_silver'
+  | 'vip_bronze'
   | 'member'
   | 'guest';
 
@@ -269,6 +268,7 @@ export interface Message {
   replyTo?: {
     id: string;
     messageId?: string;
+    senderId?: string;
     senderName: string;
     content: string;
     text?: string;

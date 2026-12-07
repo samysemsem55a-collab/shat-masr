@@ -10,9 +10,7 @@ import {
   X,
   Lock,
   Activity,
-  Music,
-  Play,
-  Square,
+  Pencil,
   Image as ImageIcon,
   Upload,
   ZoomIn,
@@ -34,8 +32,9 @@ import {
 } from '../data/seedData';
 import {
   getRankDisplayMeta,
+  getUsernameOrnaments,
   hasPrivilegedRank,
-  PROFILE_BANNER_PRESETS,
+  isPaidMembershipRole,
   resolveBannerStyle,
 } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
@@ -66,30 +65,6 @@ const ZODIAC_SIGNS = [
   'الجدي ♑',
   'الدلو ♒',
   'الحوت ♓',
-];
-
-const FAVORITE_MUSIC_PRESETS = [
-  { id: 'none', label: 'بدون موسيقى مفضلة', url: '' },
-  {
-    id: 'umm_kulthum',
-    label: 'أم كلثوم — أنت الحب 🎙️',
-    url: 'https://archive.org/download/umm-kulthum-enta-el-hobal-ahat/01%20Inta%20Al%20Hob.mp3',
-  },
-  {
-    id: 'abdel_halim',
-    label: 'عبد الحليم — على حسب وداد 🎻',
-    url: 'https://archive.org/download/y-2mate.com-ala-hesb-wedad-abdel-halim-hafez_202305/y2mate.com%20-%20Ala%20Hesb%20Wedad%20%20Abdel%20Halim%20Hafez%20%20%D8%B9%D9%84%D9%89%20%D8%AD%D8%B3%D8%A8%20%D9%88%D8%AF%D8%A7%D8%AF%20%D9%82%D9%84%D8%A8%D9%89%20%20%D8%B9%D8%A8%D8%AF%20%D8%A7%D9%84%D8%AD%D9%84%D9%8A%D9%85%20%D8%AD%D8%A7%D9%81%D8%B8.mp3',
-  },
-  {
-    id: 'amr_diab',
-    label: 'عمرو دياب — راجعين 🎵',
-    url: 'https://archive.org/download/ragein/01%20Ragein.mp3',
-  },
-  {
-    id: 'khaleeji',
-    label: 'طرب خليجي — يا ابن الأوادم ✨',
-    url: 'https://archive.org/download/y-2meta.app-amr-diab-amarain-official-music-video-hd-version-128-kbps/Y2meta.app%20-%20%D8%B9%D8%A8%D8%AF%D8%A7%D9%84%D9%85%D8%AC%D9%8A%D8%AF%20%D8%B9%D8%A8%D8%AF%D8%A7%D9%84%D9%84%D9%87%20-%20%D9%8a%D8%A7%20%D8%A3%D8%A8%D9%86%20%D8%A7%D9%84%D8%A7%D9%88%D8%A7%D8%AF%D9%85%20%28%D8%A3%D9%84%D8%A8%D9%88%D9%85%20%D8%B9%D8%A7%D9%84%D9%85%20%D9%85%D9%88%D8%A7%D8%B2%D9%8a%29%20_%202021%20%28128%20kbps%29.mp3',
-  },
 ];
 
 
@@ -157,20 +132,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [selectedWallpaper, setSelectedWallpaper] = useState(
     currentUser.profileWallpaper || '/assets/wallpapers/nature_nile_sunset.jpg'
   );
-  const [selectedFrame, setSelectedFrame] = useState(currentUser.frameStyle || 'border-slate-600');
   const [profileBanner, setProfileBanner] = useState(
     currentUser.profileBanner || currentUser.profileWallpaper || '/assets/wallpapers/nature_nile_sunset.jpg'
   );
-  const [coverFilter, setCoverFilter] = useState<'all' | 'wallpapers' | 'banners'>('all');
-  const [favoriteMusicUrl, setFavoriteMusicUrl] = useState(currentUser.favoriteMusicUrl || '');
   const [avatarUrl, setAvatarUrl] = useState(currentUser.avatar);
   const [allowPrivateMessages, setAllowPrivateMessages] = useState<boolean>(
     currentUser.allowPrivateMessages !== false
   );
   const [isCustomizationOpen, setIsCustomizationOpen] = useState(false);
-
-  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
 
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [avatarModalMode, setAvatarModalMode] = useState<'choose' | 'anime'>('choose');
@@ -215,12 +184,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setAllowPrivateMessages(currentUser.allowPrivateMessages !== false);
     if (currentUser.status) setActivityStatus(currentUser.status);
     if (currentUser.profileWallpaper) setSelectedWallpaper(currentUser.profileWallpaper);
-    if (currentUser.frameStyle) setSelectedFrame(currentUser.frameStyle);
     if (currentUser.profileBanner || currentUser.profileWallpaper) {
       setProfileBanner(currentUser.profileBanner || currentUser.profileWallpaper || '/assets/wallpapers/nature_nile_sunset.jpg');
-    }
-    if (typeof currentUser.favoriteMusicUrl === 'string') {
-      setFavoriteMusicUrl(currentUser.favoriteMusicUrl);
     }
   }, [currentUser]);
 
@@ -243,15 +208,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   }, [openToSupport, onOpenSettings, onConsumeSupportScroll]);
 
-  useEffect(() => {
-    return () => {
-      if (previewAudioRef.current) {
-        previewAudioRef.current.pause();
-        previewAudioRef.current = null;
-      }
-    };
-  }, []);
-
   const currentStatusMeta =
     ACTIVITY_STATUS_OPTIONS.find((opt) => opt.value === activityStatus) || ACTIVITY_STATUS_OPTIONS[0];
 
@@ -266,33 +222,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     });
   };
 
-  const toggleMusicPreview = () => {
-    if (!favoriteMusicUrl.trim()) return;
-    if (isPreviewPlaying && previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      setIsPreviewPlaying(false);
-      return;
-    }
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-    }
-    const audio = new Audio(favoriteMusicUrl.trim());
-    audio.volume = 0.65;
-    audio.onended = () => setIsPreviewPlaying(false);
-    audio.onerror = () => {
-      setIsPreviewPlaying(false);
-      toast.error('تعذر تشغيل هذا الرابط الصوتي حالياً');
-    };
-    previewAudioRef.current = audio;
-    audio
-      .play()
-      .then(() => setIsPreviewPlaying(true))
-      .catch(() => setIsPreviewPlaying(false));
-  };
-
   const isStrictOwner = isUserAdminOrOwner(currentUser);
   const isVipUser = hasPrivilegedRank(currentUser.role) || isStrictOwner;
+  const canCustomizeBanner = isPaidMembershipRole(currentUser.role);
   const rankMeta = getRankDisplayMeta(currentUser.role, currentUser.vipBadge);
+  const ornaments = getUsernameOrnaments(currentUser.role);
 
   const countries = [
     { name: 'مصر', flag: '🇪🇬' },
@@ -315,18 +249,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const wallpapers = [
     { name: 'غروب نيل القاهرة 🌅', url: '/assets/wallpapers/nature_nile_sunset.jpg', isVipOnly: false },
-    { name: 'سماء الأهرامات 🏺', url: '/assets/wallpapers/egypt_chat_bg.jpg', isVipOnly: false },
+    { name: 'الأهرامات وأبو الهول والنيل 🏺', url: '/assets/wallpapers/egypt_chat_bg.jpg', isVipOnly: false },
     { name: 'السماء الصافية ☁️', url: '/assets/wallpapers/nature_clear_sky.jpg', isVipOnly: false },
+    { name: 'بحر الإسكندرية والشاطئ 🌊', url: '/assets/wallpapers/sea_alexandria.jpg', isVipOnly: true },
     { name: 'المروج الخضراء 🌿', url: '/assets/wallpapers/nature_green_meadow.jpg', isVipOnly: true },
     { name: 'ليالي الواحة والنجوم 🌌', url: '/assets/wallpapers/nature_starry_oasis.jpg', isVipOnly: true },
-    { name: 'زخارف شرقية أصيلة 🕌', url: '/assets/wallpapers/doodle_chat_bg.jpg', isVipOnly: true },
-  ];
-
-  const frames = [
-    { name: 'بسيط كلاسيكي', class: 'border-slate-600', isVipOnly: false },
-    { name: 'ألماسي نيون مشع', class: 'border-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.6)]', isVipOnly: true },
-    { name: 'ذهبي ملكي متوهج', class: 'border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.6)]', isVipOnly: true },
-    { name: 'إمبراطوري بنفسجي', class: 'border-purple-400 shadow-[0_0_15px_rgba(168,85,247,0.6)]', isVipOnly: true },
   ];
 
   const handleCustomFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -458,11 +385,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
     updateUserActivityStatus(currentUser.id, activityStatus);
 
-    const allowCustomBannerSave =
-      isVipUser ||
-      profileBanner.startsWith('data:image/') ||
-      profileBanner.startsWith('http') ||
-      profileBanner.startsWith('/');
+    const allowCustomBannerSave = canCustomizeBanner;
 
     const finalName = name.trim() || currentUser.name;
     const isNameCustomized =
@@ -480,9 +403,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       zodiacSign,
       status: activityStatus,
       profileWallpaper: selectedWallpaper,
-      frameStyle: selectedFrame,
       ...(allowCustomBannerSave ? { profileBanner } : {}),
-      ...(isVipUser ? { favoriteMusicUrl: favoriteMusicUrl.trim() } : {}),
       avatar: avatarUrl,
       allowPrivateMessages,
       hasCustomName: isNameCustomized,
@@ -491,12 +412,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     toast.success('تم حفظ كافة التغييرات وتحديث ملفك الشخصي فوراً ✅');
   };
 
-  const hasCustomBannerActive =
-    isVipUser ||
-    profileBanner.startsWith('data:image/') ||
-    profileBanner.startsWith('http') ||
-    profileBanner.startsWith('/');
-  const effectiveHeroCover = hasCustomBannerActive ? profileBanner : selectedWallpaper;
+  const effectiveHeroCover = canCustomizeBanner && profileBanner ? profileBanner : selectedWallpaper;
   const totalVisitsDisplay = Math.max(
     currentUser.profileVisitsCount || 0,
     liveVisitsCount || 0,
@@ -522,7 +438,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       />
 
       {/* Profile Hero Card */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md bg-white dark:bg-slate-900">
+      <div
+        className="relative overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md bg-white dark:bg-slate-900"
+        style={{ fontFamily: "'Cairo', sans-serif" }}
+      >
         {/* Top Cover Wallpaper / Banner */}
         <div
           className="h-40 sm:h-52 w-full overflow-hidden relative"
@@ -539,12 +458,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <button
             type="button"
-            onClick={() => bannerFileInputRef.current?.click()}
-            className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-900/65 hover:bg-slate-900/85 backdrop-blur-sm text-white text-[10.5px] font-black border border-white/25 shadow-sm transition cursor-pointer"
-            title="اختيار بانر أو خلفية من الهاتف"
+            onClick={() => {
+              if (!canCustomizeBanner) {
+                toast.info('تغيير صورة الغلاف متاح لأعضاء VIP والإدارة فقط — قم بالترقية الآن 👑');
+                onOpenVip();
+                return;
+              }
+              bannerFileInputRef.current?.click();
+            }}
+            className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-slate-900/70 hover:bg-slate-900/90 backdrop-blur-sm text-white border border-white/25 shadow-sm flex items-center justify-center transition cursor-pointer"
+            title={canCustomizeBanner ? 'تغيير صورة الغلاف' : 'تغيير الغلاف (متاح لباقات VIP)'}
+            aria-label="تغيير صورة الغلاف"
           >
-            <Camera className="w-3.5 h-3.5 text-amber-300" />
-            <span>تغيير الغلاف من الهاتف</span>
+            <Pencil className="w-3.5 h-3.5 text-amber-300" />
           </button>
 
           {/* Compact Eye + Count Visits Badge (Clickable to open Visitors Modal) */}
@@ -559,13 +485,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
 
-        {/* Profile Info Row: Cleanly Centered Avatar, Name, Rank & Bio */}
-        <div className="px-4 sm:px-6 pb-5 pt-0 relative -mt-14 flex flex-col items-center text-center gap-3.5">
+        {/* Profile Info Row: Cleanly Centered Avatar shifted slightly lower over bottom cover edge, Name in Cairo font, Rank & Bio */}
+        <div className="px-4 sm:px-6 pb-5 pt-0 relative -mt-10 flex flex-col items-center text-center gap-3.5">
           <div className="flex flex-col items-center justify-center gap-2.5 w-full max-w-md mx-auto min-w-0">
             <div
-              className={`relative group cursor-pointer shrink-0 mx-auto w-fit rounded-full shadow-lg ${
-                rankMeta.isPrivileged ? '' : 'ring-2 ring-amber-300/65 bg-white dark:bg-slate-900'
-              }`}
+              className="relative group cursor-pointer shrink-0 mx-auto w-fit rounded-full shadow-lg"
               onClick={() => {
                 setShowAvatarModal(true);
                 setAvatarModalMode('choose');
@@ -575,7 +499,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 user={{
                   ...currentUser,
                   avatar: avatarUrl,
-                  frameStyle: selectedFrame,
                   status: activityStatus,
                 }}
                 size="lg"
@@ -589,13 +512,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="w-full flex flex-col items-center text-center space-y-2 min-w-0">
               <div className="flex items-center justify-center gap-1.5 flex-wrap w-full min-w-0">
                 <h2
-                  className={`text-lg sm:text-xl font-black leading-snug break-words text-center ${rankMeta.nameFontClass} ${
-                    rankMeta.isPrivileged
-                      ? `${rankMeta.nameColorClass} py-[1px]`
-                      : rankMeta.nameColorClass
-                  }`}
+                  className={`text-lg sm:text-xl font-black leading-snug break-words text-center ${rankMeta.nameColorClass} ${ornaments.wrapperClass}`}
+                  style={{ fontFamily: "'Cairo', sans-serif" }}
                 >
-                  {name}
+                  {ornaments.prefix}{name}{ornaments.suffix}
                 </h2>
                 <VerifiedBadge
                   verified={Boolean(currentUser.verified || currentUser.role === 'owner')}
@@ -844,7 +764,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           </div>
 
-          {/* Row 6: Compact Collapsible Cover, Frame & Favorite Music */}
+          {/* Row 6: Compact Collapsible Profile Cover & Wallpapers */}
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             <button
               type="button"
@@ -854,7 +774,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-purple-600 dark:text-purple-400" />
                 <span className="text-xs font-black text-slate-900 dark:text-white">
-                  تخصيص الغلاف، الإطار والموسيقى
+                  تخصيص خلفية الغلاف
                 </span>
               </div>
               {isCustomizationOpen ? (
@@ -865,243 +785,71 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
 
             {isCustomizationOpen && (
-              <div className="p-4 space-y-4 bg-slate-50/50 dark:bg-slate-950/30">
-                {/* Banners & Wallpapers */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                      <Palette className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      <span>بانر وخلفية البروفايل</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => bannerFileInputRef.current?.click()}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
-                    >
-                      <Upload className="w-3 h-3" />
-                      <span>من الهاتف</span>
-                    </button>
-                  </div>
+              <div className="p-4 space-y-3 bg-slate-50/50 dark:bg-slate-950/30">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                    <span>خلفيات غلاف البروفايل</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!canCustomizeBanner) {
+                        toast.info('رفع غلاف مخصص متاح لباقات VIP والإدارة فقط 👑');
+                        onOpenVip();
+                        return;
+                      }
+                      bannerFileInputRef.current?.click();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{canCustomizeBanner ? 'من الهاتف' : 'VIP فقط'}</span>
+                  </button>
+                </div>
 
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-black">
-                    {[
-                      { id: 'all', label: 'الكل' },
-                      { id: 'wallpapers', label: 'خلفيات طبيعية' },
-                      { id: 'banners', label: 'بانرات ملكية' },
-                    ].map((tab) => (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {wallpapers.map((w, idx) => {
+                    const locked = w.isVipOnly && !canCustomizeBanner;
+                    const isSelected = effectiveHeroCover === w.url;
+                    return (
                       <button
-                        key={tab.id}
+                        key={idx}
                         type="button"
-                        onClick={() => setCoverFilter(tab.id as 'all' | 'wallpapers' | 'banners')}
-                        className={`flex-1 py-1.5 px-2 rounded-lg transition cursor-pointer ${
-                          coverFilter === tab.id
-                            ? 'bg-indigo-600 text-white'
-                            : 'text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {(coverFilter === 'all' || coverFilter === 'wallpapers') && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {wallpapers.map((w, idx) => {
-                        const locked = w.isVipOnly && !isVipUser;
-                        const isSelected = effectiveHeroCover === w.url;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => {
-                              if (locked) {
-                                onOpenVip();
-                              } else {
-                                setSelectedWallpaper(w.url);
-                                setProfileBanner(w.url);
-                                onUpdateUser({ profileWallpaper: w.url, profileBanner: w.url });
-                                toast.success(`تم تطبيق "${w.name}" بنجاح 🎨`);
-                              }
-                            }}
-                            className={`relative rounded-xl overflow-hidden cursor-pointer h-14 border-2 transition text-right ${
-                              isSelected
-                                ? 'border-amber-500 ring-2 ring-amber-300/60'
-                                : 'border-slate-200 dark:border-slate-700'
-                            }`}
-                          >
-                            <img
-                              src={w.url}
-                              alt={w.name}
-                              className={`w-full h-full object-cover ${locked ? 'blur-[1px] brightness-50' : ''}`}
-                            />
-                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center text-[10px] text-white font-black text-center px-1">
-                              {locked ? (
-                                <span className="flex items-center gap-1 text-amber-300">
-                                  <Lock className="w-3 h-3" /> {w.name}
-                                </span>
-                              ) : (
-                                w.name
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {(coverFilter === 'all' || coverFilter === 'banners') && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {PROFILE_BANNER_PRESETS.map((preset) => {
-                        const isSelected = isVipUser && effectiveHeroCover === preset.id;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              if (!isVipUser) {
-                                onOpenVip();
-                                return;
-                              }
-                              setProfileBanner(preset.id);
-                              onUpdateUser({ profileBanner: preset.id });
-                              toast.success(`تم تفعيل بانر "${preset.label}" بنجاح 👑`);
-                            }}
-                            style={{ background: preset.preview }}
-                            className={`relative p-2 h-12 rounded-xl text-white text-[10px] font-black flex items-center justify-center gap-1 text-center border-2 transition cursor-pointer ${
-                              isSelected
-                                ? 'border-amber-400 ring-2 ring-amber-300'
-                                : 'border-white/40 opacity-90 hover:opacity-100'
-                            }`}
-                          >
-                            {!isVipUser && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
-                            <span>{preset.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Avatar Frames */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      <Crown className="w-3.5 h-3.5 text-amber-500" />
-                      <span>إطار الصورة الرمزية:</span>
-                    </label>
-                    {!isVipUser && (
-                      <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
-                        <Lock className="w-2.5 h-2.5" /> لـ VIP
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    {frames.map((fr, idx) => {
-                      const locked = fr.isVipOnly && !isVipUser;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            if (locked) {
-                              onOpenVip();
-                            } else {
-                              setSelectedFrame(fr.class);
-                            }
-                          }}
-                          className={`p-2 rounded-xl border text-center font-bold transition text-[11px] flex items-center justify-center gap-1 cursor-pointer ${
-                            selectedFrame === fr.class
-                              ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {locked && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
-                          <span>{fr.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Favorite Music */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                      <Music className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      <span>موسيقى البروفايل المفضلة 🎵</span>
-                    </label>
-                    {!isVipUser && (
-                      <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
-                        <Lock className="w-2.5 h-2.5" /> VIP والإدارة
-                      </span>
-                    )}
-                  </div>
-
-                  {isVipUser ? (
-                    <div className="space-y-2">
-                      <select
-                        value={
-                          FAVORITE_MUSIC_PRESETS.some((p) => p.url === favoriteMusicUrl)
-                            ? favoriteMusicUrl
-                            : '__custom__'
-                        }
-                        onChange={(e) => {
-                          if (e.target.value !== '__custom__') {
-                            setFavoriteMusicUrl(e.target.value);
+                        onClick={() => {
+                          if (locked) {
+                            toast.info('هذه الخلفية متاحة لأعضاء VIP والإدارة 👑');
+                            onOpenVip();
+                          } else {
+                            setSelectedWallpaper(w.url);
+                            setProfileBanner(w.url);
+                            onUpdateUser({ profileWallpaper: w.url, profileBanner: w.url });
+                            toast.success(`تم تطبيق "${w.name}" بنجاح 🎨`);
                           }
                         }}
-                        className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                        className={`relative rounded-xl overflow-hidden cursor-pointer h-14 border-2 transition text-right ${
+                          isSelected
+                            ? 'border-amber-500 ring-2 ring-amber-300/60'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
                       >
-                        {FAVORITE_MUSIC_PRESETS.map((p) => (
-                          <option key={p.id} value={p.url}>
-                            {p.label}
-                          </option>
-                        ))}
-                        {favoriteMusicUrl &&
-                          !FAVORITE_MUSIC_PRESETS.some((p) => p.url === favoriteMusicUrl) && (
-                            <option value="__custom__">رابط مخصص 🎶</option>
-                          )}
-                      </select>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="url"
-                          value={favoriteMusicUrl}
-                          onChange={(e) => setFavoriteMusicUrl(e.target.value)}
-                          placeholder="أو الصق رابط ملف MP3 مباشر..."
-                          className="flex-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-purple-500"
+                        <img
+                          src={w.url}
+                          alt={w.name}
+                          className={`w-full h-full object-cover ${locked ? 'blur-[1px] brightness-50' : ''}`}
                         />
-                        {favoriteMusicUrl.trim() && (
-                          <button
-                            type="button"
-                            onClick={toggleMusicPreview}
-                            className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer"
-                          >
-                            {isPreviewPlaying ? (
-                              <>
-                                <Square className="w-3.5 h-3.5" />
-                                <span>إيقاف</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play className="w-3.5 h-3.5" />
-                                <span>تجربة</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onOpenVip}
-                      className="w-full p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 hover:bg-purple-100 border border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Music className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      <span>متاحة لكبار الشخصيات VIP</span>
-                    </button>
-                  )}
+                        <div className="absolute inset-0 bg-black/35 flex items-center justify-center text-[10px] text-white font-black text-center px-1">
+                          {locked ? (
+                            <span className="flex items-center gap-1 text-amber-300">
+                              <Lock className="w-3 h-3" /> {w.name}
+                            </span>
+                          ) : (
+                            w.name
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}

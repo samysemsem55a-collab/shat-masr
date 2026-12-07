@@ -1627,15 +1627,26 @@ html.dark select option {
   border-color: #fbbf24;
   color: #fef9c3 !important;
 }
-.rank-nameplate-super_admin {
-  background: linear-gradient(110deg, #ffe4e6, #fecdd3, #fed7aa);
-  border: 1px solid #e11d48;
-  color: #881337 !important;
+.owner-chat-text-shimmer {
+  display: inline-block;
+  font-weight: 900;
+  will-change: transform, opacity;
+  animation: ownerGentleBackForth 2.6s ease-in-out alternate infinite;
 }
-.dark .rank-nameplate-super_admin {
-  background: linear-gradient(110deg, #881337, #9f1239, #b45309);
-  border-color: #fb7185;
-  color: #ffe4e6 !important;
+@keyframes ownerGentleBackForth {
+  0% {
+    transform: translate3d(-1.5px, 0, 0);
+    opacity: 0.94;
+  }
+  100% {
+    transform: translate3d(1.5px, 0, 0);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .owner-chat-text-shimmer {
+    animation: none;
+  }
 }
 .rank-nameplate-admin {
   background: linear-gradient(110deg, #e0f2fe, #bae6fd, #e0e7ff);

@@ -124,7 +124,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setFormError(null);
     setIsUploadingScreenshot(true);
     try {
-      const compressed = await compressImageFile(file, { maxWidth: 1000, maxHeight: 1000, quality: 0.78 });
+      const compressed = await compressImageFile(file, { maxWidth: 1000, maxHeight: 1000, initialQuality: 0.78 });
       setScreenshotUrl(compressed);
     } catch {
       setFormError('تعذر معالجة صورة الإيصال، يرجى اختيار صورة صالحة.');

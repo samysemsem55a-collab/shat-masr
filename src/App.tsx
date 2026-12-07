@@ -147,11 +147,17 @@ import {
   AppUpdateNotice,
   subscribeToAdminTicker,
   AdminTickerPayload,
-  checkStarterPerkUsed,
-  consumeStarterPerk,
   notifyFriendsRoomCreated,
   signInWithGoogle,
 } from './services/firebase';
+import {
+  captureReferralFromUrl,
+  checkFreeTrialUsed,
+  consumeFreeTrial,
+  claimWelcomeBonusOnce,
+  claimPendingReferralIfEligible,
+  claimDailyLoginStreakReward,
+} from './services/freeTrialService';
 import { isUserTrulyOnline, getServerNowMs, resolveTimestampMs } from './utils/presenceStatus';
 import { formatArabicDateTime, getVipDurationInfo } from './utils/dateFormat';
 
@@ -1087,6 +1093,38 @@ export default function App() {
       unsubRemoteVersion();
     };
   }, []);
+
+  const claimedOnboardingUidRef = useRef<string>('');
+  useEffect(() => {
+    captureReferralFromUrl();
+  }, []);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser?.id || isGuestUser(currentUser)) return;
+    if (claimedOnboardingUidRef.current === currentUser.id) return;
+    claimedOnboardingUidRef.current = currentUser.id;
+
+    (async () => {
+      let workingUser = currentUserRef.current;
+      const welcome = await claimWelcomeBonusOnce(workingUser, deviceId).catch(() => null);
+      if (welcome?.granted) {
+        workingUser = { ...workingUser, coins: welcome.newCoins };
+        setCurrentUser(workingUser);
+        toast.coins(`🎁 أهلاً بك في شات مصر! حصلت على +${welcome.amount} كوينز ترحيبية`);
+      }
+      const refRes = await claimPendingReferralIfEligible(workingUser, deviceId).catch(() => null);
+      if (refRes?.claimed && refRes.rewardCoins > 0) {
+        workingUser = { ...workingUser, coins: (workingUser.coins || 0) + refRes.rewardCoins };
+        setCurrentUser(workingUser);
+        toast.coins(`🤝 تمت مكافأة الدعوة بنجاح (+${refRes.rewardCoins} كوينز)!`);
+      }
+      const streak = await claimDailyLoginStreakReward(workingUser).catch(() => null);
+      if (streak?.rewarded && streak.updatedUser) {
+        setCurrentUser(streak.updatedUser);
+        toast.coins(`🔥 دخول يومي متتالي (${streak.streakDays} يوم) — ربحت +${streak.rewardCoins} كوينز!`);
+      }
+    })();
+  }, [isProfileReady, currentUser?.id, deviceId]);
 
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
@@ -2278,6 +2316,7 @@ export default function App() {
             const isForumPostKind = item.kind === 'forum_post';
             const isStoryPostKind = item.kind === 'story';
             const isRoomCreatedKind = item.kind === 'room_created';
+            const isRoomReplyKind = item.kind === 'room_reply';
 
             const alreadyAlertedViaFeed =
               (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
@@ -2348,12 +2387,33 @@ export default function App() {
                   }
                 },
               });
+            } else if (isRoomReplyKind) {
+              const targetRoomId = String(item.refId || '').split('::')[0];
+              pushLiveAlertBanner({
+                id: `notif-${item.id}`,
+                senderId: item.actorId || currentUser.id,
+                senderName: item.actorName || 'عضو شات مصر',
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: 'الآن • رد على رسالتك في الغرفة',
+                primaryLabel: 'فتح الغرفة',
+                onPrimary: () => {
+                  const targetRoom = roomsRef.current.find((r) => r.id === targetRoomId);
+                  if (targetRoom) {
+                    handleSelectRoom(targetRoom);
+                  } else {
+                    toast.info('هذه الغرفة أُغلقت ولم تعد متاحة');
+                  }
+                },
+              });
             }
 
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 item.kind === 'friend_request'
                   ? 'طلب صداقة جديد'
+                  : isRoomReplyKind
+                  ? `رد ${item.actorName || 'عضو'} على رسالتك`
                   : isRoomCreatedKind
                   ? `أنشأ ${item.actorName || 'صديقك'} غرفة جديدة`
                   : isStoryPostKind
@@ -3179,17 +3239,17 @@ export default function App() {
       }
       const isPaidRank = !['guest', 'member', ''].includes(String(me.role || ''));
       if (!isPaidRank && gift.cost > 0) {
-        const alreadyUsed = await checkStarterPerkUsed(me.id, deviceId);
+        const alreadyUsed = await checkFreeTrialUsed(me.id, deviceId, `send_gift_${gift.id}`);
         if (alreadyUsed) {
           setIsGiftModalOpen(false);
           setMembershipGateModal({
             kind: 'buy_vip',
             title: 'اشترى عضوية للاستفادة من الميزات',
-            subtitle: 'استخدمت تجربتك المجانية الأولى. اشترك في إحدى الرتب لمواصلة إرسال الهدايا والمزايا الكاملة.',
+            subtitle: 'استخدمت تجربتك المجانية الأولى لهذه الميزة. اشترك في إحدى الرتب لمواصلة إرسال الهدايا والمزايا الكاملة.',
           });
           return;
         }
-        await consumeStarterPerk(me.id, deviceId, `send_gift_${gift.id}`);
+        await consumeFreeTrial(me.id, deviceId, `send_gift_${gift.id}`);
         toast.info('✨ تم استخدام تجربتك المجانية الأولى لهذه الميزة!');
       }
     }
@@ -3405,9 +3465,9 @@ export default function App() {
       if (starterGateBusyRef.current) return;
       starterGateBusyRef.current = true;
       try {
-        const used = await checkStarterPerkUsed(me.id, deviceId);
+        const used = await checkFreeTrialUsed(me.id, deviceId, featureKey);
         if (!used) {
-          await consumeStarterPerk(me.id, deviceId, featureKey);
+          await consumeFreeTrial(me.id, deviceId, featureKey);
           toast.info('✨ تم تفعيل تجربتك المجانية الأولى لهذه الميزة!');
           onProceed();
           return;
@@ -3415,7 +3475,7 @@ export default function App() {
         setMembershipGateModal({
           kind: 'buy_vip',
           title: 'اشترى عضوية للاستفادة من الميزات',
-          subtitle: 'استنفدت تجربتك المجانية الأولى. يمكنك الترقية لإحدى الرتب الآن للاستمتاع بجميع المزايا بلا قيود.',
+          subtitle: 'استنفدت تجربتك المجانية الأولى لهذه الميزة. يمكنك الترقية لإحدى الرتب الآن للاستمتاع بجميع المزايا بلا قيود.',
         });
       } finally {
         starterGateBusyRef.current = false;
@@ -3439,7 +3499,7 @@ export default function App() {
     });
   };
 
-  const handleCreateRoom = (newRoom: Room, cost: number) => {
+  const handleCreateRoom = async (newRoom: Room, cost: number) => {
     const me = currentUserRef.current;
     const isOwnerAccount = isUserAdminOrOwner(me);
     const nextUser: User = {
@@ -3460,7 +3520,11 @@ export default function App() {
       isClosed: false,
     };
     setRooms((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-    saveCreatedRoomToFirestore(created).catch(() => {});
+    try {
+      await saveCreatedRoomToFirestore(created);
+    } catch {
+      toast.warning('تم فتح الغرفة محلياً — يرجى التحقق من اتصال الشبكة للمزامنة');
+    }
     notifyFriendsRoomCreated(nextUser, created).catch(() => {});
     toast.success(`تم إنشاء غرفة "${created.title}" بنجاح ✨`);
     handleSelectRoom(created);
@@ -3741,9 +3805,10 @@ export default function App() {
         openFriendRequests();
         return;
       }
-      if (n.kind === 'room_created') {
+      if (n.kind === 'room_created' || n.kind === 'room_reply') {
         closeAllModals();
-        const targetRoom = roomsRef.current.find((r) => r.id === n.refId);
+        const targetRoomId = String(n.refId || '').split('::')[0];
+        const targetRoom = roomsRef.current.find((r) => r.id === targetRoomId);
         if (targetRoom) {
           handleSelectRoom(targetRoom);
         } else {
@@ -4702,6 +4767,7 @@ export default function App() {
           onOpenSettings={openSettings}
           unreadNotificationsCount={unreadNotificationsCount}
           adminPendingCount={isCurrentAdminOrOwner ? ownerPendingSummary.totalPendingCount : 0}
+          activeSection={currentTab}
         />
       )}
 
@@ -5192,6 +5258,25 @@ export default function App() {
         onClose={() => setSelectedProfileUser(null)}
         onOpenPrivateChatWith={handleOpenPrivateChatWith}
         onSendGiftToUser={handleSendGiftToUser}
+        onInviteToLudo={(target) => {
+          if (!target?.id || target.id === currentUserRef.current.id) return;
+          closeAllModals();
+          setActiveRoom(null);
+          setCurrentTab('games');
+          setQuickLudoInviteUser(target);
+          createAndSendPendingLudoInvite({
+            hostUser: currentUserRef.current,
+            targetUser: target,
+            playerCount: 2,
+            wager: 0,
+          })
+            .then(() => {
+              toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+            })
+            .catch(() => {
+              toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
+            });
+        }}
         onAvatarChanged={handleAvatarChanged}
       />
 

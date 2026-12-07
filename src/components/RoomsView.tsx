@@ -26,9 +26,9 @@ import {
   Share2,
   Radio,
   Mic,
-  Flag,
   RefreshCw,
-  Check
+  Check,
+  Flag
 } from 'lucide-react';
 import { Room, User, ForumPost, ForumComment, SharedRoomMission, Friend } from '../types/chat';
 import {
@@ -96,45 +96,6 @@ interface RoomsViewProps {
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeStoryJump?: () => void;
 }
-
-const REAL_EGYPT_FLAG_SRC = '/assets/aistudio/images__6__6d08eb2b.jpeg';
-const FORUM_FLAG_SRC = '/assets/aistudio/IMG-20261206-WA8488_db88a76c.jpg';
-
-const WavingRealFlagEmblem: React.FC<{
-  variant?: 'egypt' | 'forum';
-  sizeClass?: string;
-}> = ({ variant = 'egypt', sizeClass = 'w-14 h-9 sm:w-16 sm:h-10' }) => {
-  const src = variant === 'forum' ? FORUM_FLAG_SRC : REAL_EGYPT_FLAG_SRC;
-  const label = variant === 'forum' ? 'علم منتدى شات مصر' : 'علم مصر';
-  const slices = 6;
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      className={`flag-wave-emblem relative ${sizeClass} rounded-lg overflow-hidden border border-amber-200/90 shadow-[0_3px_10px_rgba(0,0,0,0.32)] shrink-0 bg-slate-900 select-none`}
-    >
-      <span className="relative flex w-full h-full">
-        {Array.from({ length: slices }).map((_, idx) => {
-          const leftPct = (idx / (slices - 1)) * 100;
-          return (
-            <span
-              key={idx}
-              aria-hidden="true"
-              className="flag-cloth-slice block h-full flex-1 bg-no-repeat"
-              style={{
-                backgroundImage: `url('${src}')`,
-                backgroundSize: `${slices * 100}% 100%`,
-                backgroundPosition: `${leftPct}% 50%`,
-                animationDelay: `${idx * 110}ms`,
-              }}
-            />
-          );
-        })}
-      </span>
-      <span aria-hidden="true" className="flag-wave-sheen absolute inset-0 pointer-events-none" />
-    </span>
-  );
-};
 
 
 const ForumCommentsModal: React.FC<{
@@ -827,7 +788,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   }, [rooms, currentUser]);
 
   const onlineUserIds = useMemo(() => new Set(onlineUsers.map(u => u.id)), [onlineUsers]);
-  const isOwner = isUserAdminOrOwner(currentUser) || currentUser.role === 'admin' || currentUser.role === 'super_admin';
+  const isOwner = isUserAdminOrOwner(currentUser) || currentUser.role === 'admin';
 
   useEffect(() => {
     const unsubForum = subscribeToForumPosts((nextPosts) => {
@@ -1350,147 +1311,104 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-transparent pointer-events-none"
                 />
 
-                {/* Top Cover Header: Icon (with Live Pulse + Numeric Counter on new messages) + Title + Live Counter */}
-                <div className="relative z-10 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative shrink-0">
-                      {isRoomPulsing && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-0 rounded-xl bg-amber-300/75 motion-safe:animate-ping pointer-events-none"
-                        />
-                      )}
-                      {isLiveAudio ? (
-                        <div
-                          className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
-                            isRoomPulsing
-                              ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
-                              : 'bg-white/20 border-white/40'
-                          }`}
-                        >
-                          <Mic className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                        </div>
-                      ) : room.id === 'room_egypt' || room.id === 'room_egypt2' ? (
-                        <div className="relative p-0.5 rounded-xl bg-black/20 backdrop-blur-xs border border-amber-200/60 shadow-sm">
-                          <WavingRealFlagEmblem variant="egypt" sizeClass="w-12 h-8 sm:w-14 sm:h-9" />
-                        </div>
-                      ) : (
-                        <div
-                          className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full backdrop-blur-sm border flex items-center justify-center shadow-sm transition-all ${
-                            isRoomPulsing
-                              ? 'bg-amber-400/35 border-amber-200 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.65)] motion-safe:animate-pulse'
-                              : 'bg-white/20 border-white/40'
-                          }`}
-                        >
-                          {isEgypt1 ? (
-                            <MessageSquare className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                          ) : (
-                            <Flame className={`w-4 h-4 sm:w-5 sm:h-5 ${isRoomPulsing ? 'text-amber-100' : 'text-white'}`} />
-                          )}
-                        </div>
+                {/* Top Cover Header: Status + Centered Large Room Title + Live Online Pill */}
+                <div className="relative z-10 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isLiveAudio && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[9.5px] font-black shrink-0 animate-pulse shadow-xs">
+                          <Radio className="w-2.5 h-2.5" />
+                          <span>صوت مباشر 🎙️</span>
+                        </span>
                       )}
                       {isRoomPulsing && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9.5px] font-black shrink-0 shadow-xs motion-safe:animate-pulse tabular-nums">
+                          <span>{newMsgCount > 1 ? `نشط +${formattedNewMsgCount} 🔥` : 'نشط الآن 🔥'}</span>
+                        </span>
+                      )}
+                      {room.isLocked && (
                         <span
-                          key={newMsgCount}
-                          aria-label={`${newMsgCount} رسالة جديدة نشطة`}
-                          title={`${newMsgCount} رسالة جديدة`}
-                          className="absolute -top-1.5 -left-1.5 z-20 inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-gradient-to-tr from-rose-600 via-orange-500 to-amber-400 text-white text-[10px] leading-none font-black tabular-nums border-[1.5px] border-white shadow-[0_2px_8px_rgba(245,158,11,0.85)] pointer-events-none"
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-rose-500/40 border border-rose-200/80 text-amber-100 shrink-0"
+                          title="الغرفة مقفلة حالياً"
                         >
-                          <span
-                            aria-hidden="true"
-                            className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-65"
-                          />
-                          <span className="relative drop-shadow-xs">{formattedNewMsgCount}</span>
+                          <Lock className="w-3 h-3" />
                         </span>
                       )}
                     </div>
-                    <div className="min-w-0 text-right">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <h3 className="text-xs sm:text-sm font-black truncate drop-shadow-xs">{room.title}</h3>
-                        {isRoomPulsing && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black shrink-0 shadow-xs motion-safe:animate-pulse tabular-nums">
-                            <span>{newMsgCount > 1 ? `نشط +${formattedNewMsgCount} 🔥` : 'نشط الآن 🔥'}</span>
-                          </span>
-                        )}
-                        {isLiveAudio && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black shrink-0 animate-pulse">
-                            <Radio className="w-2.5 h-2.5" />
-                            <span>LIVE 🎙️</span>
-                          </span>
-                        )}
-                        {room.isLocked && (
-                          <span
-                            className="inline-flex items-center justify-center w-4 h-4 rounded-md bg-rose-500/40 border border-rose-200/80 text-amber-100 shrink-0"
-                            title="الغرفة مقفلة حالياً"
-                          >
-                            <Lock className="w-2.5 h-2.5" />
-                          </span>
-                        )}
-                      </div>
-                      <AnimatePresence mode="wait" initial={false}>
-                        {roomTypingUsers.length > 0 ? (
-                          <motion.div
-                            key={`typing-${room.id}-${roomTypingUsers.map((u) => u.id).join(',')}`}
-                            initial={{ opacity: 0, y: 4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -4 }}
-                            transition={{ duration: 0.18 }}
-                            aria-live="polite"
-                            className="mt-0.5 inline-flex items-center gap-1.5 max-w-full px-2 py-0.5 rounded-full bg-emerald-400/25 border border-emerald-200/55 text-emerald-50 text-[10px] font-black shadow-2xs"
-                          >
-                            <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
-                              <span className="w-1 h-1 rounded-full bg-emerald-200 animate-bounce [animation-delay:0ms]" />
-                              <span className="w-1 h-1 rounded-full bg-emerald-100 animate-bounce [animation-delay:150ms]" />
-                              <span className="w-1 h-1 rounded-full bg-white animate-bounce [animation-delay:300ms]" />
-                            </span>
-                            <span className="truncate">{roomTypingText}</span>
-                          </motion.div>
-                        ) : (
-                          <motion.p
-                            key={`desc-${room.id}`}
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.15 }}
-                            className="text-[10.5px] text-white/90 font-medium truncate"
-                          >
-                            {room.isLocked ? '🔒 مقفلة مؤقتاً من الإدارة' : room.description}
-                          </motion.p>
-                        )}
-                      </AnimatePresence>
-                    </div>
+
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/35 backdrop-blur-xs border border-white/25 text-[10.5px] font-black shrink-0 tabular-nums">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          (room.activeUsers || 0) > 0 ? 'bg-emerald-300 animate-pulse' : 'bg-slate-300/70'
+                        }`}
+                      ></span>
+                      <span>{Math.max(0, room.activeUsers || 0)} متصل</span>
+                    </span>
                   </div>
 
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/30 backdrop-blur-xs border border-white/20 text-[10px] font-black shrink-0 tabular-nums">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        (room.activeUsers || 0) > 0 ? 'bg-emerald-300 animate-pulse' : 'bg-slate-300/70'
-                      }`}
-                    ></span>
-                    <span>{Math.max(0, room.activeUsers || 0)} متصل</span>
-                  </span>
+                  {/* Centered Large Room Title & Description / Live Typing */}
+                  <div className="text-center px-1 py-0.5 space-y-0.5">
+                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white drop-shadow-sm truncate">
+                      {room.id === 'room_egypt'
+                        ? 'روم مصر 1'
+                        : room.id === 'room_egypt2'
+                        ? 'روم مصر 2'
+                        : room.title}
+                    </h3>
+                    <AnimatePresence mode="wait" initial={false}>
+                      {roomTypingUsers.length > 0 ? (
+                        <motion.div
+                          key={`typing-${room.id}-${roomTypingUsers.map((u) => u.id).join(',')}`}
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.18 }}
+                          aria-live="polite"
+                          className="inline-flex items-center justify-center gap-1.5 max-w-full px-2.5 py-0.5 rounded-full bg-emerald-400/25 border border-emerald-200/55 text-emerald-50 text-[10px] font-black shadow-2xs mx-auto"
+                        >
+                          <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                            <span className="w-1 h-1 rounded-full bg-emerald-200 animate-bounce [animation-delay:0ms]" />
+                            <span className="w-1 h-1 rounded-full bg-emerald-100 animate-bounce [animation-delay:150ms]" />
+                            <span className="w-1 h-1 rounded-full bg-white animate-bounce [animation-delay:300ms]" />
+                          </span>
+                          <span className="truncate">{roomTypingText}</span>
+                        </motion.div>
+                      ) : (
+                        <motion.p
+                          key={`desc-${room.id}`}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className="text-[11px] text-white/90 font-semibold truncate"
+                        >
+                          {room.isLocked ? '🔒 مقفلة مؤقتاً من الإدارة' : room.description}
+                        </motion.p>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 </div>
 
                 {/* Live Room Last Message Preview */}
                 {room.lastMessage?.content ? (
-                  <div className="relative z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/30 backdrop-blur-xs border border-white/20 text-[10.5px] text-white/95 truncate shadow-2xs">
+                  <div className="relative z-10 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/30 backdrop-blur-xs border border-white/20 text-[10.5px] text-white/95 truncate shadow-2xs">
                     <span className="font-black text-amber-300 shrink-0">{room.lastMessage.senderName}:</span>
                     <span className="truncate opacity-95">{room.lastMessage.content}</span>
                   </div>
                 ) : (
-                  <div className="relative z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/20 backdrop-blur-xs border border-white/10 text-[10px] text-white/80 truncate">
+                  <div className="relative z-10 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/20 backdrop-blur-xs border border-white/10 text-[10px] text-white/80 truncate">
                     <span>💬 لا توجد رسائل بعد — كن أول من يبدأ الدردشة</span>
                   </div>
                 )}
 
-                {/* Bottom Cover Footer & Centered Enter / Request Join / Close Room Buttons */}
+                {/* Bottom Cover Footer & Full-Width Enter Room CTA */}
                 <div className="relative z-10 flex flex-col gap-1.5 pt-1.5 border-t border-white/15">
                   <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-white/85">
                     <span className="truncate">
                       {room.isLocked
                         ? 'دخول المديرين فقط'
                         : isEgypt1
-                        ? '🇪🇬 تجمع المصريين الرئيسي'
+                        ? 'تجمع المصريين الرئيسي ✨'
                         : room.isPrivate
                         ? '🔒 غرفة خاصة'
                         : '✨ سهر وتعارف على مدار الساعة'}
@@ -1515,7 +1433,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       )}
                   </div>
 
-                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <div className="flex flex-col gap-1.5 w-full">
                     {onRequestJoinRoom &&
                       Boolean(room.isPrivate) &&
                       !isOwner &&
@@ -1527,7 +1445,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                             e.stopPropagation();
                             onRequestJoinRoom(room);
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-black/35 hover:bg-black/50 border border-white/30 text-white font-black text-[10.5px] shrink-0 transition cursor-pointer"
+                          className="w-full py-1.5 rounded-xl bg-black/35 hover:bg-black/50 border border-white/30 text-white font-black text-[11px] transition cursor-pointer"
                           title="إرسال طلب انضمام لمالك الغرفة"
                         >
                           طلب انضمام
@@ -1540,7 +1458,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                         e.stopPropagation();
                         onSelectRoom(room);
                       }}
-                      className={`px-4 py-1.5 rounded-xl font-black text-[11px] flex items-center justify-center gap-1 shrink-0 shadow-sm transition-transform group-hover:scale-[1.02] cursor-pointer ${
+                      className={`w-full py-2 px-4 rounded-xl font-black text-xs sm:text-[13px] flex items-center justify-center gap-1.5 shadow-sm transition-transform group-hover:scale-[1.01] cursor-pointer ${
                         room.isLocked && !canManageThisRoom
                           ? 'bg-white/95 text-rose-700'
                           : `bg-white ${ctaColor}`
@@ -1548,13 +1466,13 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     >
                       {room.isLocked && !canManageThisRoom ? (
                         <>
-                          <Lock className="w-3 h-3" />
+                          <Lock className="w-3.5 h-3.5" />
                           <span>مقفلة</span>
                         </>
                       ) : (
                         <>
                           <span>دخول الغرفة</span>
-                          {room.isLocked ? <Lock className="w-3 h-3" /> : <ArrowLeft className="w-3 h-3" />}
+                          {room.isLocked ? <Lock className="w-3.5 h-3.5" /> : <ArrowLeft className="w-3.5 h-3.5" />}
                         </>
                       )}
                     </button>
@@ -1622,10 +1540,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
             <div className="relative overflow-hidden bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] px-3.5 py-3 text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35">
               <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <WavingRealFlagEmblem variant="forum" sizeClass="w-14 h-9 sm:w-16 sm:h-10" />
                   <div className="min-w-0">
-                    <h1 className="text-xs sm:text-sm font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1.5">
-                      <span>منتدى التعارف والتواصل الاجتماعي الراقي</span>
+                    <h1 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1.5">
+                      <span>منتدى شات مصر</span>
                     </h1>
                     <p className="text-[10.5px] text-purple-900/80 dark:text-amber-100/80 mt-0.5 font-semibold">
                       شارك خاطرة تعارف، صورة لطيفة، أو ابدأ محادثة خاصة فورية 🌸
@@ -2233,69 +2150,71 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Compact Responsive Post Action Bar (Fits 360px+ cleanly without overflow) */}
-                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1 flex-wrap">
-                      <div className="flex items-center gap-1 min-w-0 flex-wrap">
-                        <div
-                          className={`inline-flex items-center rounded-lg text-[10px] sm:text-[11px] font-black border overflow-hidden shrink-0 ${
-                            isLikedByMe
-                              ? 'bg-rose-50 dark:bg-rose-950/70 text-[#be185d] dark:text-rose-300 border-rose-300 dark:border-rose-700'
-                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleToggleLike(post)}
-                            title={isLikedByMe ? 'إلغاء الإعجاب' : 'أعجبني'}
-                            className="px-1.5 py-1 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 active:scale-95 transition flex items-center cursor-pointer"
-                          >
-                            <Heart className={`w-3 h-3 ${isLikedByMe ? 'fill-rose-500 text-rose-500' : ''}`} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLikesModalPostId(post.id)}
-                            title="عرض قائمة المعجبين"
-                            className="pr-1 pl-1.5 py-1 border-r border-slate-200 dark:border-slate-700 hover:bg-rose-100/50 dark:hover:bg-rose-900/40 active:scale-95 transition flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
-                          >
-                            <span>إعجاب</span>
-                            <span className="tabular-nums">({post.likesCount || 0})</span>
-                          </button>
-                        </div>
-
+                    {/* Full-Width Balanced Post Action Bar with Emerald Green Share Button */}
+                    <div
+                      className={`mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 grid gap-1.5 w-full ${
+                        post.authorId !== currentUser.id ? 'grid-cols-4' : 'grid-cols-3'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center justify-center rounded-xl text-[10px] sm:text-[11px] font-black border overflow-hidden ${
+                          isLikedByMe
+                            ? 'bg-rose-50 dark:bg-rose-950/70 text-[#be185d] dark:text-rose-300 border-rose-300 dark:border-rose-700'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
                         <button
                           type="button"
-                          onClick={() => setCommentsModalPostId(post.id)}
-                          className="px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-black flex items-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shrink-0"
+                          onClick={() => handleToggleLike(post)}
+                          title={isLikedByMe ? 'إلغاء الإعجاب' : 'أعجبني'}
+                          className="px-1.5 py-1.5 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 active:scale-95 transition flex items-center justify-center cursor-pointer"
                         >
-                          <MessageCircle className="w-3 h-3" />
-                          <span>تعليق</span>
-                          <span className="tabular-nums">({post.commentsCount || 0})</span>
+                          <Heart className={`w-3.5 h-3.5 ${isLikedByMe ? 'fill-rose-500 text-rose-500' : ''}`} />
                         </button>
-
                         <button
                           type="button"
-                          onClick={() => {
-                            if (onShareForumPost) {
-                              onShareForumPost(post);
-                            } else {
-                              setSharePostModal(post);
-                            }
-                          }}
-                          className="px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-black flex items-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shrink-0"
-                          title="مشاركة المنشور في المحادثة الخاصة"
+                          onClick={() => setLikesModalPostId(post.id)}
+                          title="عرض قائمة المعجبين"
+                          className="pr-1 pl-1.5 py-1.5 border-r border-slate-200 dark:border-slate-700 hover:bg-rose-100/50 dark:hover:bg-rose-900/40 active:scale-95 transition flex items-center justify-center gap-0.5 whitespace-nowrap cursor-pointer flex-1"
                         >
-                          <Share2 className="w-3 h-3" />
-                          <span>مشاركة</span>
+                          <span>إعجاب</span>
+                          <span className="tabular-nums">({post.likesCount || 0})</span>
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setCommentsModalPostId(post.id)}
+                        className="px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>تعليق</span>
+                        <span className="tabular-nums">({post.commentsCount || 0})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onShareForumPost) {
+                            onShareForumPost(post);
+                          } else {
+                            setSharePostModal(post);
+                          }
+                        }}
+                        className="px-2 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black flex items-center justify-center gap-1 whitespace-nowrap transition active:scale-95 cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-600 shadow-xs"
+                        title="مشاركة المنشور في المحادثة الخاصة"
+                      >
+                        <Share2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>مشاركة</span>
+                      </button>
 
                       {post.authorId !== currentUser.id && (
                         <button
                           type="button"
                           onClick={() => onOpenPrivateChatWith(peerForDm)}
-                          className="px-2 py-1 rounded-lg bg-gradient-to-r from-[#be185d] to-[#db2777] hover:from-[#9d174d] hover:to-[#be185d] text-white text-[10px] sm:text-[11px] font-black flex items-center gap-1 whitespace-nowrap shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
+                          className="px-2 py-1.5 rounded-xl bg-gradient-to-r from-[#be185d] to-[#db2777] hover:from-[#9d174d] hover:to-[#be185d] text-white text-[10px] sm:text-[11px] font-black flex items-center justify-center gap-1 whitespace-nowrap shadow-xs active:scale-95 transition-all cursor-pointer"
                         >
-                          <Mail className="w-3 h-3" />
+                          <Mail className="w-3.5 h-3.5 shrink-0" />
                           <span>مراسلة</span>
                         </button>
                       )}

@@ -1688,7 +1688,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       } else if (landedOnSafeStar) {
         if (!isLudoSoundMutedRef.current) sounds.playLudoStarLand();
         triggerTransientAman(color, tokenIdx);
-        triggerBoardBurst(targetCoords[0], targetCoords[1], '⭐ أمان!', 'star');
       }
 
       if (didWin) {
@@ -3201,58 +3200,90 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               ];
           const displayAward = verifiedWinCoins > 0 ? verifiedWinCoins : activeMatch.coinsAwardedAmount || 0;
           return (
-            <div className="w-full p-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white space-y-2 shadow-xl border border-amber-200/70">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Crown className="w-5 h-5 text-yellow-200 shrink-0" />
-                  <span className="text-xs sm:text-sm font-black truncate">
-                    انتهت الجولة! الفائز: {activeMatch.winnerName}
-                    {displayAward > 0 ? ` (+${displayAward} 🪙)` : ''}
-                  </span>
+            <>
+              <div
+                dir="rtl"
+                className="fixed inset-0 z-[260] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+                role="dialog"
+                aria-modal="true"
+              >
+                <div className="w-full max-w-md bg-gradient-to-b from-[#0b2a66] via-[#071f4d] to-[#041436] border-2 border-amber-400/80 rounded-3xl p-5 text-white shadow-2xl space-y-4">
+                  <div className="flex flex-col items-center text-center space-y-1.5">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-500 to-amber-700 text-slate-950 flex items-center justify-center shadow-lg border border-amber-100">
+                      <Crown className="w-8 h-8" />
+                    </div>
+                    <h3 className="text-lg font-black text-amber-200">
+                      انتهت الجولة — ترتيب الفائزين 🏆
+                    </h3>
+                    <p className="text-xs font-bold text-sky-100">
+                      المركز الأول: {activeMatch.winnerName}
+                      {displayAward > 0 ? ` (+${displayAward} 🪙)` : ''}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {rawOrder.map((c, idx) => {
+                      const s = activeMatch.seats.find((seatItem) => seatItem.color === c);
+                      if (!s) return null;
+                      const isLastLoser = idx === rawOrder.length - 1 && idx > 0;
+                      const placeLabel =
+                        idx === 0
+                          ? '👑 المركز الأول'
+                          : isLastLoser
+                          ? '😅 المركز الأخير'
+                          : idx === 1
+                          ? '🥈 المركز الثاني'
+                          : '🥉 المركز الثالث';
+                      return (
+                        <div
+                          key={c}
+                          className={`flex items-center justify-between px-3 py-2 rounded-2xl border text-xs font-black ${
+                            idx === 0
+                              ? 'bg-amber-400/20 border-amber-300 text-amber-100'
+                              : 'bg-white/10 border-white/15 text-white'
+                          }`}
+                        >
+                          <span>{placeLabel}</span>
+                          <span className="truncate max-w-[170px]">{s.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleExitMatch}
+                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:brightness-105 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-lg"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>جولة جديدة</span>
+                    </button>
+                  </div>
                 </div>
+              </div>
+              <div className="w-full p-2 rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-pink-600 text-white flex items-center justify-between gap-2 shadow-lg border border-amber-200/70">
+                <span className="text-xs font-black truncate">
+                  🏆 الفائز: {activeMatch.winnerName} {displayAward > 0 ? `(+${displayAward} 🪙)` : ''}
+                </span>
                 <button
                   type="button"
                   onClick={handleExitMatch}
-                  className="px-3 py-1 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 shadow-sm"
+                  className="px-2.5 py-1 rounded-xl bg-white text-rose-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>جولة جديدة</span>
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {rawOrder.map((c, idx) => {
-                  const s = activeMatch.seats.find((seatItem) => seatItem.color === c);
-                  if (!s) return null;
-                  const isLastLoser = idx === rawOrder.length - 1 && idx > 0;
-                  const medal =
-                    idx === 0
-                      ? 'تاج 1 👑'
-                      : isLastLoser
-                      ? 'خاسر 😅'
-                      : idx === 1
-                      ? 'تاج 2 🥈'
-                      : 'تاج 3 🥉';
-                  return (
-                    <span
-                      key={c}
-                      className="px-2 py-0.5 rounded-full bg-black/25 border border-white/25 text-[10px] font-black flex items-center gap-1"
-                    >
-                      <span>{medal}</span>
-                      <span>•</span>
-                      <span className="truncate max-w-[95px]">{s.name}</span>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
+            </>
           );
         })()}
 
-        {/* Animated Quick Emojis Strip Directly Above Phrases Bar */}
+        {/* Compact Non-Blocking لودو المعلمين Banter & Quick Emojis Strip */}
         <div className="flex items-center justify-between gap-1 bg-[#08235a]/92 border border-amber-300/45 rounded-xl px-1.5 py-1 overflow-x-auto scrollbar-none shadow-sm">
           <span className="text-[10px] font-black text-amber-200 flex items-center gap-1 px-1 shrink-0">
             <Smile className="w-3.5 h-3.5 text-amber-300" />
-            <span>إيموشن:</span>
+            <span>لودو المعلمين:</span>
           </span>
           <div className="flex items-center gap-1 shrink-0">
             {QUICK_EMOTIONS.map((em) => {

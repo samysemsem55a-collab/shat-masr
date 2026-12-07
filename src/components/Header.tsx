@@ -52,6 +52,7 @@ interface HeaderProps {
   onOpenSettings?: () => void;
   unreadNotificationsCount?: number;
   adminPendingCount?: number;
+  activeSection?: 'home' | 'chat' | 'games' | 'profile';
 }
 
 export const Header: React.FC<HeaderProps> = React.memo(({
@@ -79,7 +80,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onOpenSupport,
   onOpenSettings,
   unreadNotificationsCount = 0,
-  adminPendingCount = 0
+  adminPendingCount = 0,
+  activeSection = 'home',
 }) => {
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -142,8 +144,17 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     } catch {}
   };
 
+  const headerThemeClass =
+    activeSection === 'chat'
+      ? 'bg-gradient-to-l from-[#DDF0FF] via-[#ECF7FF] to-[#E0F2FE] dark:from-[#0C2544] dark:via-[#102E52] dark:to-[#0E365C] border-sky-200/80 dark:border-sky-400/25'
+      : activeSection === 'games'
+      ? 'bg-gradient-to-l from-[#E0E7FF] via-[#EEF2FF] to-[#E0F7FA] dark:from-[#171E47] dark:via-[#1E2556] dark:to-[#13334C] border-indigo-200/80 dark:border-cyan-400/25'
+      : activeSection === 'profile'
+      ? 'bg-gradient-to-l from-[#FFE4E6] via-[#FFF5F5] to-[#FEF3C7] dark:from-[#3B1829] dark:via-[#361D36] dark:to-[#3A2B1D] border-rose-200/80 dark:border-amber-400/25'
+      : 'bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-purple-200/80 dark:border-amber-400/25';
+
   return (
-    <header dir="rtl" className="relative shrink-0 z-[50] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] backdrop-blur-md border-b border-purple-200/80 dark:border-amber-400/25 px-1.5 sm:px-4 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] shadow-sm transition-colors duration-300">
+    <header dir="rtl" className={`relative shrink-0 z-[50] ${headerThemeClass} backdrop-blur-md border-b px-1.5 sm:px-4 py-1 pt-[calc(env(safe-area-inset-top,0px)+0.25rem)] shadow-sm transition-colors duration-300`}>
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-1 sm:gap-1.5">
 
         {/* Primary Header Row: Profile + Desktop Brand/Pills + Symmetrical Icon Toolbar */}

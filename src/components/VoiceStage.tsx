@@ -76,7 +76,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
     (room.hostId && room.hostId === currentUser.id) ||
     currentUser.role === 'owner' ||
     currentUser.role === 'admin' ||
-    currentUser.role === 'super_admin' ||
     (room.moderators || []).includes(currentUser.id)
   );
   const mySeat = speakers.find(s => s.user?.id === currentUser.id);

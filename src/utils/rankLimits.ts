@@ -153,7 +153,7 @@ export const RANK_LIMITS: Record<string, RankLimitProfile> = {
 
 export function getRankLimits(user?: Partial<User> | null): RankLimitProfile {
   if (!user) return RANK_LIMITS.guest;
-  if (user.role === 'owner' || user.role === 'super_admin' || user.role === 'admin') {
+  if (user.role === 'owner' || user.role === 'admin') {
     return {
       ...RANK_LIMITS.vip_diamond,
       role: user.role,

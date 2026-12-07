@@ -1,5 +1,6 @@
 import { onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import * as crypto from "crypto";
@@ -18,18 +19,16 @@ const db = getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
 
 const ROLE_DEFAULT_BADGES: Record<string, string> = {
   owner: "المالك الحصري 👑",
-  super_admin: "مراقب سوبر ⚡",
   admin: "مشرف عام 🛡️",
   vip_diamond: "ماسي VIP 💎",
-  vip_gold: "ذهبي VIP 👑",
-  vip_silver: "فضي VIP 💎",
+  vip_gold: "ذهبي VIP ⭐",
+  vip_silver: "فضي VIP 🥈",
   vip_bronze: "برونزي VIP 🥉",
   member: "",
 };
 
 const VALID_ROLES = new Set([
   "owner",
-  "super_admin",
   "admin",
   "vip_diamond",
   "vip_gold",
@@ -301,7 +300,7 @@ export const ownerModerationAction = onRequest({ cors: true }, async (req, res) 
           : ROLE_DEFAULT_BADGES[nextRole] ?? "";
       updates.role = nextRole;
       updates.vipBadge = nextVipBadge;
-      if (nextRole.startsWith("vip_") || nextRole === "admin" || nextRole === "super_admin") {
+      if (nextRole.startsWith("vip_") || nextRole === "admin") {
         const days = Number(payload.vipDays) || 30;
         updates.vipActiveUntil = Date.now() + days * 24 * 60 * 60 * 1000;
         updates.vipGrantedAt = Date.now();
@@ -612,3 +611,79 @@ export const paymobWebhook = onRequest(async (req, res) => {
     res.status(500).send("Internal Server Error");
   }
 });
+
+/**
+ * Scheduled Retention Cleanup:
+ * Automatically purges expired stories (24h), old forum posts (7d), old public room messages (7d),
+ * old private DMs (30d), and old transaction logs (90d).
+ */
+export const scheduledRetentionCleanup = onSchedule(
+  {
+    schedule: "every 24 hours",
+    timeZone: "Africa/Cairo",
+  },
+  async () => {
+    const now = Date.now();
+    const cutoff24h = now - 24 * 60 * 60 * 1000;
+    const cutoff7d = now - 7 * 24 * 60 * 60 * 1000;
+    const cutoff30d = now - 30 * 24 * 60 * 60 * 1000;
+    const cutoff90d = now - 90 * 24 * 60 * 60 * 1000;
+
+    const deleteQueryBatch = async (q: FirebaseFirestore.Query) => {
+      try {
+        const snap = await q.limit(200).get();
+        if (snap.empty) return 0;
+        const batch = db.batch();
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        return snap.size;
+      } catch (err) {
+        console.warn("Retention batch delete warning:", err);
+        return 0;
+      }
+    };
+
+    // 1. Expired 24h stories
+    await deleteQueryBatch(db.collection("stories").where("expiresAt", "<", now));
+    await deleteQueryBatch(db.collection("stories").where("createdAt", "<", cutoff24h));
+
+    // 2. Old forum posts (> 7 days)
+    await deleteQueryBatch(db.collection("forum_posts").where("createdAtMs", "<", cutoff7d));
+
+    // 3. Old public room messages (> 7 days) across rooms
+    try {
+      const roomsSnap = await db.collection("rooms").limit(50).get();
+      for (const roomDoc of roomsSnap.docs) {
+        await deleteQueryBatch(
+          db
+            .collection("rooms")
+            .doc(roomDoc.id)
+            .collection("messages")
+            .where("createdAtMs", "<", cutoff7d)
+        );
+      }
+    } catch (err) {
+      console.warn("Rooms retention cleanup warning:", err);
+    }
+
+    // 4. Old private chat messages (> 30 days)
+    try {
+      const chatsSnap = await db.collection("privateChats").limit(100).get();
+      for (const chatDoc of chatsSnap.docs) {
+        await deleteQueryBatch(
+          db
+            .collection("privateChats")
+            .doc(chatDoc.id)
+            .collection("messages")
+            .where("createdAtMs", "<", cutoff30d)
+        );
+      }
+    } catch (err) {
+      console.warn("Private chats retention cleanup warning:", err);
+    }
+
+    // 5. Old transaction logs (> 90 days)
+    await deleteQueryBatch(db.collection("transactions").where("createdAt", "<", cutoff90d));
+  }
+);
+

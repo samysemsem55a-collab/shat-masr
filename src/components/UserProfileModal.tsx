@@ -10,9 +10,6 @@ import {
   Flag,
   AlertTriangle,
   Loader2,
-  Music,
-  Play,
-  Pause,
   Users,
   Calendar,
   MapPin,
@@ -24,9 +21,10 @@ import {
   Coins,
   BadgeCheck,
   Crown,
+  Gamepad2,
 } from 'lucide-react';
 import { User, Friend } from '../types/chat';
-import { getRankDisplayMeta, hasPrivilegedRank, resolveBannerStyle } from '../utils/userRanks';
+import { getRankDisplayMeta, getUsernameOrnaments, hasPrivilegedRank, isPaidMembershipRole, resolveBannerStyle } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { AvatarCropModal } from './AvatarCropModal';
 import {
@@ -56,6 +54,7 @@ interface UserProfileModalProps {
   onClose: () => void;
   onOpenPrivateChatWith: (user: User) => void;
   onSendGiftToUser: (user: User) => void;
+  onInviteToLudo?: (user: User) => void;
   onAvatarChanged?: (url: string) => void;
   onUpdateUser?: (updated: Partial<User>) => void;
 }
@@ -76,6 +75,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onClose,
   onOpenPrivateChatWith,
   onSendGiftToUser,
+  onInviteToLudo,
   onAvatarChanged,
   onUpdateUser,
 }) => {
@@ -96,10 +96,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [reportNotes, setReportNotes] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const [reportSentSuccess, setReportSentSuccess] = useState(false);
-
-  // Favorite music mini-player for privileged profiles
-  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [isMusicPlaying, setIsMusicPlaying] = useState(false);
 
   // Exclusive Verified Owner Moderation Controls State
   const [isOwnerPanelOpen, setIsOwnerPanelOpen] = useState(false);
@@ -174,11 +170,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       unsubFriends();
       unsubMyFriends();
       unsubOutgoing();
-      if (musicAudioRef.current) {
-        musicAudioRef.current.pause();
-        musicAudioRef.current = null;
-      }
-      setIsMusicPlaying(false);
     };
   }, [user?.id, user?.ratingPoints, currentUser.id]);
 
@@ -196,19 +187,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const rankMeta = getRankDisplayMeta(mergedUser.role, mergedUser.vipBadge);
   const mergedRankMeta = rankMeta;
   const isPrivileged = hasPrivilegedRank(mergedUser.role);
-  const effectiveCover =
-    mergedUser.profileBanner &&
-    (mergedUser.profileBanner.startsWith('data:image/') ||
-      mergedUser.profileBanner.startsWith('http') ||
-      mergedUser.profileBanner.startsWith('/') ||
-      mergedUser.profileBanner.startsWith('linear-gradient') ||
-      mergedUser.profileBanner.startsWith('radial-gradient') ||
-      isPrivileged ||
-      mergedUser.profileBanner.length > 0)
-      ? mergedUser.profileBanner
-      : mergedUser.profileWallpaper;
+  const canHaveCustomCover = isPaidMembershipRole(mergedUser.role);
+  const ornaments = getUsernameOrnaments(mergedUser.role);
+  const effectiveCover = canHaveCustomCover && mergedUser.profileBanner
+    ? mergedUser.profileBanner
+    : mergedUser.profileWallpaper;
   const bannerStyle = resolveBannerStyle(effectiveCover);
-  const customWallpaperStyle = mergedUser.profileWallpaper
+  const customWallpaperStyle = canHaveCustomCover && mergedUser.profileWallpaper
     ? resolveBannerStyle(mergedUser.profileWallpaper)
     : undefined;
   const canUseOwnerControls = !isMe && isVerifiedPrimaryOwner(currentUser, auth?.currentUser);
@@ -278,27 +263,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     ? formatArabicDate(mergedUser.joinedAt, 'عضو حديث')
     : 'عضو في شات مصر';
   const vipInfo = getVipDurationInfo(mergedUser);
-
-  const handleToggleFavoriteMusic = () => {
-    if (!user.favoriteMusicUrl) return;
-    if (isMusicPlaying && musicAudioRef.current) {
-      musicAudioRef.current.pause();
-      setIsMusicPlaying(false);
-      return;
-    }
-    if (musicAudioRef.current) {
-      musicAudioRef.current.pause();
-    }
-    const audio = new Audio(user.favoriteMusicUrl);
-    audio.volume = 0.65;
-    audio.onended = () => setIsMusicPlaying(false);
-    audio.onerror = () => {
-      setIsMusicPlaying(false);
-      toast.error('تعذر تشغيل الموسيقى حالياً');
-    };
-    musicAudioRef.current = audio;
-    audio.play().then(() => setIsMusicPlaying(true)).catch(() => setIsMusicPlaying(false));
-  };
 
   const handleSendFriendReq = async () => {
     if (isMe || friendRequestSent || isAlreadyFriend) return;
@@ -420,18 +384,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         onChange={handleFileChange}
       />
 
-      {/* Pinned Top Colored Profile Header */}
-      <header className="w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] text-[#2A1747] dark:text-amber-50 border-b border-purple-200/80 dark:border-amber-400/25 shadow-sm flex items-center justify-between gap-2 shrink-0">
+      {/* Pinned Top Colored Profile Header (Rank-Distinct Theme) */}
+      <header className={`w-full px-3 sm:px-5 py-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.6rem)] bg-gradient-to-l ${mergedRankMeta.profileHeaderClass} border-b shadow-sm flex items-center justify-between gap-2 shrink-0`}>
         <button
           type="button"
           onClick={onClose}
-          className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
+          className="h-9 px-3 rounded-xl bg-white/20 hover:bg-white/30 border border-white/25 text-white text-xs font-black flex items-center gap-1.5 active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
         >
-          <ArrowRight className="w-4 h-4 text-purple-700 dark:text-amber-300" />
+          <ArrowRight className="w-4 h-4" />
           <span>رجوع</span>
         </button>
 
-        <h2 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-50 truncate">
+        <h2 className="text-sm sm:text-base font-black text-white truncate" style={{ fontFamily: "'Cairo', sans-serif" }}>
           الملف الشخصي
         </h2>
 
@@ -439,16 +403,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="w-9 h-9 rounded-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-purple-200/80 dark:border-white/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
+          className="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 border border-white/25 text-white flex items-center justify-center active:scale-95 transition cursor-pointer backdrop-blur-xs shadow-2xs"
         >
           <X className="w-4 h-4" />
         </button>
       </header>
 
       {/* Scrollable Body */}
-      <div className={`flex-1 overflow-y-auto overscroll-contain ${customWallpaperStyle ? 'bg-white/82 dark:bg-slate-950/82' : ''}`}>
+      <div
+        className={`flex-1 overflow-y-auto overscroll-contain ${customWallpaperStyle ? 'bg-white/82 dark:bg-slate-950/82' : ''}`}
+        style={{ fontFamily: "'Cairo', sans-serif" }}
+      >
         <div className="max-w-xl mx-auto pb-8">
-          {/* Top Banner (crisp banner image when configured, refined indigo-slate gradient fallback) */}
+          {/* Top Banner */}
           <div
             className={`h-32 sm:h-40 relative overflow-hidden ${
               bannerStyle ? 'bg-slate-900' : 'bg-gradient-to-l from-indigo-200 via-sky-100 to-slate-200 dark:from-slate-800 dark:via-indigo-950/60 dark:to-slate-900'
@@ -456,18 +423,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             style={bannerStyle}
           />
 
-          {/* Main Profile Card Content: Centered Avatar, Name, Rank & Bio Directly Beneath Banner */}
-          <div className="px-4 pt-3 space-y-3.5 text-center flex flex-col items-center">
-            {/* Centered Circular Avatar Directly Below Banner */}
-            <div className="flex justify-center -mt-14 relative z-10 w-full">
+          {/* Main Profile Card Content: Centered Avatar slightly lower over cover edge */}
+          <div className="px-4 pt-2 space-y-3.5 text-center flex flex-col items-center">
+            <div className="flex justify-center -mt-10 relative z-10 w-full">
               <div className="relative inline-flex items-center justify-center mx-auto">
-                <div
-                  className={
-                    hasPrivilegedRank(mergedUser.role)
-                      ? 'rounded-full shadow-lg'
-                      : 'rounded-full bg-white dark:bg-slate-900 ring-2 ring-sky-200/70 shadow-lg'
-                  }
-                >
+                <div className="rounded-full shadow-lg">
                   <AvatarWithFrame
                     user={{ ...mergedUser, isOnline: isAvailable, status: effectiveStatus }}
                     size="lg"
@@ -487,12 +447,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             </div>
 
-            {/* Centered Name + Rank Badge + Status + Bio Directly Underneath */}
+            {/* Centered Name + Ornaments + Rank Badge + Status + Bio */}
             <div className="w-full max-w-md mx-auto flex flex-col items-center text-center space-y-2">
               <div className="flex items-center justify-center gap-1.5 flex-wrap w-full">
-                <h3 className="text-lg sm:text-xl font-black inline-flex items-center justify-center gap-1 text-center">
-                  <span className={`${mergedRankMeta.nameFontClass} ${mergedRankMeta.nameColorClass}`}>
-                    {mergedUser.name}
+                <h3
+                  className="text-lg sm:text-xl font-black inline-flex items-center justify-center gap-1 text-center"
+                  style={{ fontFamily: "'Cairo', sans-serif" }}
+                >
+                  <span className={`${mergedRankMeta.nameColorClass} ${ornaments.wrapperClass}`}>
+                    {ornaments.prefix}{mergedUser.name}{ornaments.suffix}
                   </span>
                 </h3>
                 <VerifiedBadge verified={mergedUser.verified} role={mergedUser.role} size="sm" />
@@ -527,33 +490,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </p>
             </div>
 
-            {/* Favorite Profile Music Mini-Player (Privileged users with song) */}
-            {isPrivileged && mergedUser.favoriteMusicUrl && (
-              <div className="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-sky-200/80 flex items-center justify-between gap-2 text-right shadow-2xs">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#1E96E8] text-white flex items-center justify-center shrink-0">
-                    <Music className={`w-4 h-4 ${isMusicPlaying ? 'animate-pulse' : ''}`} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-black text-slate-900 dark:text-white truncate">النغمة المفضلة</p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {isMusicPlaying ? 'جاري التشغيل الآن...' : 'اضغط للاستماع'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleToggleFavoriteMusic}
-                  className="px-3 py-1.5 rounded-xl bg-[#1E96E8] hover:bg-[#1982CC] text-white text-xs font-black flex items-center gap-1 shrink-0 cursor-pointer"
-                >
-                  {isMusicPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{isMusicPlaying ? 'إيقاف' : 'تشغيل'}</span>
-                </button>
-              </div>
-            )}
-
             {/* Primary Call-To-Action Buttons (Instant Response) */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 w-full">
               {!isMe && (
                 <button
                   type="button"
@@ -595,6 +533,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <span>إضافة صديق</span>
                     </>
                   )}
+                </button>
+              )}
+
+              {!isMe && onInviteToLudo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onInviteToLudo(mergedUser);
+                  }}
+                  className="py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-105 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition cursor-pointer"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>لعب لودو 🎲</span>
                 </button>
               )}
 
@@ -647,7 +599,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                         { id: 'vip_gold', label: 'ذهبي VIP' },
                         { id: 'vip_diamond', label: 'ماسي VIP' },
                         { id: 'admin', label: 'مشرف عام' },
-                        { id: 'super_admin', label: 'مراقب سوبر' },
                       ] as const
                     ).map((r) => {
                       const active = mergedUser.role === r.id;

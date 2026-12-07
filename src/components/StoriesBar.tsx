@@ -13,11 +13,6 @@ import {
   Share2,
   Trash2,
   MessageCircle,
-  Music,
-  Volume2,
-  VolumeX,
-  Play,
-  Pause,
 } from 'lucide-react';
 import { StoryItem, StoryComment, User } from '../types/chat';
 import {
@@ -30,7 +25,6 @@ import {
   deleteStory,
   getStoryById,
 } from '../services/firebase';
-import { STORY_MUSIC_TRACKS, getStoryMusicById } from '../data/storyMusic';
 import { compressImageFile } from '../utils/imageCompression';
 import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -100,40 +94,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const [caption, setCaption] = useState('');
   const [selectedGradient, setSelectedGradient] = useState(STORY_GRADIENTS[0]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [selectedMusicTrackId, setSelectedMusicTrackId] = useState<string>('');
-  const [previewMusicTrackId, setPreviewMusicTrackId] = useState<string | null>(null);
-  const [isViewerMuted, setIsViewerMuted] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [socketState, setSocketState] = useState<'connected' | 'reconnecting' | 'disconnected'>(() =>
     realtimeSocket.getConnectionState()
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const viewerAudioRef = useRef<HTMLAudioElement | null>(null);
-
-  const stopPreviewAudio = () => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current.currentTime = 0;
-      previewAudioRef.current = null;
-    }
-    setPreviewMusicTrackId(null);
-  };
-
-  const stopViewerAudio = () => {
-    if (viewerAudioRef.current) {
-      viewerAudioRef.current.pause();
-      viewerAudioRef.current.currentTime = 0;
-      viewerAudioRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      stopPreviewAudio();
-      stopViewerAudio();
-    };
-  }, []);
 
   useEffect(() => {
     const unsubConn = realtimeSocket.subscribeToConnectionState(setSocketState);
@@ -329,44 +294,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     selectedUserStories.length,
   ]);
 
-  // Play / stop story music strictly synced to activeStory & viewer state
-  useEffect(() => {
-    stopViewerAudio();
-    const resolvedUrl =
-      activeStory?.musicUrl ||
-      getStoryMusicById(activeStory?.musicTrackId)?.url ||
-      '';
-    if (!selectedUserId || !activeStory || !resolvedUrl) return;
-    const audio = new Audio(resolvedUrl);
-    audio.loop = true;
-    audio.muted = isViewerMuted;
-    audio.volume = 0.55;
-    viewerAudioRef.current = audio;
-    if (!isPaused) {
-      audio.play().catch(() => {});
-    }
-    return () => {
-      audio.pause();
-      audio.currentTime = 0;
-      if (viewerAudioRef.current === audio) {
-        viewerAudioRef.current = null;
-      }
-    };
-  }, [selectedUserId, activeStory?.id, activeStory?.musicUrl, activeStory?.musicTrackId]);
-
-  useEffect(() => {
-    const audio = viewerAudioRef.current;
-    if (!audio) return;
-    audio.muted = isViewerMuted;
-    if (isPaused) {
-      audio.pause();
-    } else if (selectedUserId && activeStory) {
-      audio.play().catch(() => {});
-    }
-  }, [isPaused, isViewerMuted, selectedUserId, activeStory?.id]);
-
   const closeViewer = () => {
-    stopViewerAudio();
     setSelectedUserId(null);
     setActiveItemIndex(0);
     setShowViewersModal(false);
@@ -433,8 +361,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     const optimisticId = `opt_story_${Date.now()}`;
     const now = Date.now();
 
-    const selectedTrack = getStoryMusicById(selectedMusicTrackId);
-    stopPreviewAudio();
     const optimisticStory: StoryItem = {
       id: optimisticId,
       userId: currentUser.id,
@@ -446,11 +372,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       imageUrl: finalImage,
       caption: finalCaption,
       bgGradient: selectedGradient,
-      ...(selectedTrack ? {
-        musicTrackId: selectedTrack.id,
-        musicUrl: selectedTrack.url,
-        musicTitle: selectedTrack.title,
-      } : {}),
       createdAt: now,
       expiresAt: now + 24 * 60 * 60 * 1000,
       viewsCount: 0,
@@ -463,7 +384,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     setStories((prev) => [optimisticStory, ...prev]);
     setCaption('');
     setImagePreview(null);
-    setSelectedMusicTrackId('');
     setIsCreatorOpen(false);
     toast.success('تم نشر قصتك بنجاح لمدة 24 ساعة ✨');
 
@@ -474,11 +394,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         imageUrl: finalImage,
         caption: finalCaption,
         bgGradient: selectedGradient,
-        ...(selectedTrack ? {
-          musicTrackId: selectedTrack.id,
-          musicUrl: selectedTrack.url,
-          musicTitle: selectedTrack.title,
-        } : {}),
       });
       setStories((prev) =>
         prev.map((s) => (s.id === optimisticId ? saved : s))
@@ -792,7 +707,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
           dir="rtl"
           className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in"
           onClick={() => {
-            stopPreviewAudio();
             setIsCreatorOpen(false);
           }}
         >
@@ -809,7 +723,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  stopPreviewAudio();
                   setIsCreatorOpen(false);
                 }}
                 className="p-1.5 rounded-full bg-white/80 dark:bg-white/15 text-[#2A1747] dark:text-amber-50 hover:bg-white cursor-pointer"
@@ -905,74 +818,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               placeholder={creatorType === 'image' ? 'تعليق اختياري على الصورة...' : 'اكتب نص القصة هنا...'}
               className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
             />
-
-            {/* Story Background Music Picker */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-black text-purple-900 dark:text-amber-200 flex items-center gap-1">
-                  <Music className="w-3.5 h-3.5 text-amber-600" />
-                  <span>موسيقى مصاحبة للقصة (اختياري)</span>
-                </span>
-                {selectedMusicTrackId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopPreviewAudio();
-                      setSelectedMusicTrackId('');
-                    }}
-                    className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
-                  >
-                    بدون موسيقى
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {STORY_MUSIC_TRACKS.map((track) => {
-                  const isPicked = selectedMusicTrackId === track.id;
-                  const isPreviewing = previewMusicTrackId === track.id;
-                  return (
-                    <div
-                      key={track.id}
-                      className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10.5px] font-bold transition ${
-                        isPicked
-                          ? 'bg-purple-100 dark:bg-purple-950/70 border-purple-500 text-purple-950 dark:text-amber-100 shadow-2xs'
-                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMusicTrackId(isPicked ? '' : track.id)}
-                        className="flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>{track.emoji}</span>
-                        <span>{track.title}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isPreviewing) {
-                            stopPreviewAudio();
-                          } else {
-                            stopPreviewAudio();
-                            const audio = new Audio(track.url);
-                            audio.volume = 0.55;
-                            audio.onended = () => stopPreviewAudio();
-                            previewAudioRef.current = audio;
-                            setPreviewMusicTrackId(track.id);
-                            setSelectedMusicTrackId(track.id);
-                            audio.play().catch(() => stopPreviewAudio());
-                          }
-                        }}
-                        className="w-5 h-5 rounded-full bg-purple-600 text-white flex items-center justify-center hover:bg-purple-500 cursor-pointer"
-                        title={isPreviewing ? 'إيقاف المعاينة' : 'استماع'}
-                      >
-                        {isPreviewing ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
 
             <button
               type="submit"
@@ -1097,22 +942,6 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {(activeStory.musicUrl || activeStory.musicTrackId) && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsViewerMuted((prev) => !prev);
-                      }}
-                      title={isViewerMuted ? 'تشغيل صوت القصة' : 'كتم صوت القصة'}
-                      className="px-2 py-1.5 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-white text-[10px] font-black flex items-center gap-1 cursor-pointer"
-                    >
-                      {isViewerMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-amber-300" />}
-                      <span className="max-w-[78px] truncate">
-                        {activeStory.musicTitle || getStoryMusicById(activeStory.musicTrackId)?.title || 'موسيقى'}
-                      </span>
-                    </button>
-                  )}
                   {isStoryOwner && (
                     <button
                       type="button"

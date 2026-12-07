@@ -2171,7 +2171,13 @@ app.post('/api/owner/moderation', (req: Request, res: Response) => {
   }
   const updates: Record<string, any> = { updatedAt: Date.now() };
   if (action === 'set_role') {
-    if (payload?.role !== undefined) updates.role = payload.role;
+    if (payload?.role !== undefined) {
+      const requestedRole = String(payload.role);
+      if (requestedRole === 'super_admin' || requestedRole === 'owner') {
+        return res.status(400).json({ success: false, error: 'رتبة غير صالحة' });
+      }
+      updates.role = requestedRole;
+    }
     if (payload?.vipBadge !== undefined) updates.vipBadge = payload.vipBadge;
     if (payload?.vipExpiresAt !== undefined) updates.vipExpiresAt = payload.vipExpiresAt;
     if (payload?.vipDurationDays !== undefined) updates.vipDurationDays = payload.vipDurationDays;
@@ -2697,6 +2703,139 @@ app.post('/api/backups', (req: Request, res: Response) => {
   filtered.unshift(snapshot);
   writeBackupsFile(filtered);
   res.json({ ok: true, backup: snapshot });
+});
+
+// Persistent Free Trials, Welcome Bonus & Referral Ledger Endpoints
+const TRIALS_LEDGER_FILE = path.resolve(process.cwd(), '.trials-referrals.json');
+interface TrialsLedgerData {
+  trialsByKey: Record<string, Record<string, { used: boolean; usedAt: number }>>;
+  welcomeClaimedKeys: Record<string, boolean>;
+  referrals: Array<{
+    referrerId: string;
+    referredUserId: string;
+    deviceId: string;
+    referrerReward: number;
+    referredReward: number;
+    createdAt: number;
+  }>;
+}
+
+function readTrialsLedger(): TrialsLedgerData {
+  try {
+    if (fs.existsSync(TRIALS_LEDGER_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TRIALS_LEDGER_FILE, 'utf8'));
+      return {
+        trialsByKey: parsed?.trialsByKey || {},
+        welcomeClaimedKeys: parsed?.welcomeClaimedKeys || {},
+        referrals: Array.isArray(parsed?.referrals) ? parsed.referrals : [],
+      };
+    }
+  } catch {}
+  return { trialsByKey: {}, welcomeClaimedKeys: {}, referrals: [] };
+}
+
+function writeTrialsLedger(data: TrialsLedgerData) {
+  try {
+    fs.writeFileSync(TRIALS_LEDGER_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch {}
+}
+
+app.get('/api/trials/status', (req: Request, res: Response) => {
+  const userId = String(req.query.userId || '').trim();
+  const deviceId = String(req.query.deviceId || '').trim();
+  const ledger = readTrialsLedger();
+  const mergedTrials: Record<string, { used: boolean; usedAt: number }> = {
+    ...(userId ? ledger.trialsByKey[`uid_${userId}`] || {} : {}),
+    ...(deviceId ? ledger.trialsByKey[`dev_${deviceId}`] || {} : {}),
+  };
+  const welcomeBonusClaimed = Boolean(
+    (userId && ledger.welcomeClaimedKeys[`uid_${userId}`]) ||
+      (deviceId && ledger.welcomeClaimedKeys[`dev_${deviceId}`])
+  );
+  const referralClaimed = Boolean(
+    userId && ledger.referrals.some((r) => r.referredUserId === userId)
+  );
+  res.json({
+    ok: true,
+    trials: mergedTrials,
+    welcomeBonusClaimed,
+    referralClaimed,
+  });
+});
+
+app.post('/api/trials/consume', (req: Request, res: Response) => {
+  const userId = String(req.body?.userId || '').trim();
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const feature = String(req.body?.feature || '').trim();
+  const consumedAt = Number(req.body?.consumedAt) || Date.now();
+  if ((!userId && !deviceId) || !feature) {
+    return res.status(400).json({ ok: false, error: 'بيانات التجربة غير مكتملة' });
+  }
+  const ledger = readTrialsLedger();
+  if (userId) {
+    ledger.trialsByKey[`uid_${userId}`] = {
+      ...(ledger.trialsByKey[`uid_${userId}`] || {}),
+      [feature]: { used: true, usedAt: consumedAt },
+    };
+  }
+  if (deviceId) {
+    ledger.trialsByKey[`dev_${deviceId}`] = {
+      ...(ledger.trialsByKey[`dev_${deviceId}`] || {}),
+      [feature]: { used: true, usedAt: consumedAt },
+    };
+  }
+  writeTrialsLedger(ledger);
+  res.json({ ok: true, feature, consumedAt });
+});
+
+app.post('/api/bonus/welcome', (req: Request, res: Response) => {
+  const userId = String(req.body?.userId || '').trim();
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const amount = Math.max(0, Math.min(1000, Number(req.body?.amount) || 150));
+  if (!userId) {
+    return res.status(400).json({ ok: false, granted: false, error: 'userId required' });
+  }
+  const ledger = readTrialsLedger();
+  const alreadyClaimed =
+    Boolean(ledger.welcomeClaimedKeys[`uid_${userId}`]) ||
+    Boolean(deviceId && ledger.welcomeClaimedKeys[`dev_${deviceId}`]);
+  if (alreadyClaimed) {
+    return res.json({ ok: true, granted: false, amount: 0 });
+  }
+  ledger.welcomeClaimedKeys[`uid_${userId}`] = true;
+  if (deviceId) ledger.welcomeClaimedKeys[`dev_${deviceId}`] = true;
+  writeTrialsLedger(ledger);
+  res.json({ ok: true, granted: true, amount });
+});
+
+app.post('/api/bonus/referral', (req: Request, res: Response) => {
+  const referrerId = String(req.body?.referrerId || '').trim();
+  const referredUserId = String(req.body?.referredUserId || '').trim();
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const referrerReward = Math.max(0, Math.min(1000, Number(req.body?.referrerReward) || 200));
+  const referredReward = Math.max(0, Math.min(1000, Number(req.body?.referredReward) || 100));
+  if (!referrerId || !referredUserId || referrerId === referredUserId) {
+    return res.status(400).json({ ok: false, claimed: false, error: 'بيانات الإحالة غير صالحة' });
+  }
+  const ledger = readTrialsLedger();
+  const already = ledger.referrals.some(
+    (r) =>
+      r.referredUserId === referredUserId ||
+      (deviceId && r.deviceId && r.deviceId === deviceId)
+  );
+  if (already) {
+    return res.json({ ok: true, claimed: false });
+  }
+  ledger.referrals.unshift({
+    referrerId,
+    referredUserId,
+    deviceId,
+    referrerReward,
+    referredReward,
+    createdAt: Date.now(),
+  });
+  writeTrialsLedger(ledger);
+  res.json({ ok: true, claimed: true, referrerReward, referredReward });
 });
 
 app.post('/api/stats/visitors/visit', (req: Request, res: Response) => {

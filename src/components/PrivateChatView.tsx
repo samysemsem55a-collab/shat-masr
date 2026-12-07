@@ -32,7 +32,9 @@ import {
   Flag,
   Reply,
   Download,
-  ChevronDown
+  ChevronDown,
+  Camera,
+  MapPin
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User, Message, Friend, GiftItem, UnreadSenderSummary } from '../types/chat';
@@ -285,7 +287,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   // Send Direct Virtual Gift Handler
   const handleSendDirectGift = (gift: GiftItem) => {
     if (!activeContact) return;
-    const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin' || currentUser.role === 'super_admin';
+    const isOwner = currentUser.role === 'owner' || currentUser.role === 'admin';
     if (!isOwner && currentUser.coins < gift.cost) {
       toast.warning(`عفواً، رصيد الكوينز غير كافٍ! تحتاج إلى ${gift.cost} كوينز لإرسال هذه الهدية.`);
       onOpenWallet();
@@ -932,6 +934,66 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       setIsUploadingMedia(false);
       setUploadProgress(0);
     }
+  };
+
+  const [isMediaSheetOpen, setIsMediaSheetOpen] = useState(false);
+  const [isLocatingGeo, setIsLocatingGeo] = useState(false);
+  const cameraFileInputRef = useRef<HTMLInputElement>(null);
+  const videoFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSendCurrentLocation = () => {
+    if (!activeContact) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('المتصفح لا يدعم تحديد الموقع الجغرافي');
+      return;
+    }
+    setIsLocatingGeo(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        setIsLocatingGeo(false);
+        setIsMediaSheetOpen(false);
+        const lat = pos.coords.latitude.toFixed(6);
+        const lng = pos.coords.longitude.toFixed(6);
+        const locText = `📍 موقعي الحالي على الخريطة\nhttps://maps.google.com/?q=${lat},${lng}`;
+        const now = Date.now();
+        const tempId = `dm_loc_${now}_${Math.random().toString(36).slice(2, 7)}`;
+        const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+          id: tempId,
+          tempId,
+          clientId: tempId,
+          roomId: getConversationId(currentUser.id, activeContact.id),
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          senderAvatar: currentUser.avatar,
+          senderRole: currentUser.role,
+          senderVipBadge: currentUser.vipBadge,
+          recipientId: activeContact.id,
+          recipientName: activeContact.name,
+          recipientAvatar: activeContact.avatar,
+          recipientSessionId: getActivePeerSessionId(),
+          type: 'text',
+          content: locText,
+          text: locText,
+          createdAt: now,
+          timestamp: now,
+          status: 'sent',
+        };
+        isNearBottomRef.current = true;
+        setMessages((prev) => [...prev, newMsg as Message]);
+        sounds.playMessageSent();
+        try {
+          await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
+          toast.success('تم إرسال موقعك الحالي بنجاح 📍');
+        } catch {
+          toast.error('تعذر إرسال الموقع');
+        }
+      },
+      () => {
+        setIsLocatingGeo(false);
+        toast.error('يرجى السماح بصلاحية الموقع لإرسال موقعك الحالي 📍');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   const handleRetryFailedMessage = async (failedMsg: Message) => {
@@ -1687,11 +1749,26 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             : "fixed inset-x-0 top-0 z-[60] w-screen max-w-full h-[var(--app-height,100dvh)] sm:relative sm:inset-auto sm:z-auto sm:w-full sm:h-full flex flex-col bg-[#F3F9FE] border-0 sm:border border-sky-200/80 rounded-none sm:rounded-3xl overflow-x-hidden overflow-y-hidden overscroll-none shadow-2xl"
           }
         >
-          {/* Hidden Media File Input (Images & Videos) */}
+          {/* Hidden Media File Inputs (Images, Camera, Videos) */}
           <input
             ref={mediaFileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*"
+            onChange={handleMediaFileSelected}
+            className="hidden"
+          />
+          <input
+            ref={cameraFileInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleMediaFileSelected}
+            className="hidden"
+          />
+          <input
+            ref={videoFileInputRef}
+            type="file"
+            accept="video/*"
             onChange={handleMediaFileSelected}
             className="hidden"
           />
@@ -2584,11 +2661,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                     type="button"
                     onClick={() => {
                       if (!activeContact) return;
-                      mediaFileInputRef.current?.click();
+                      setIsMediaSheetOpen(true);
                     }}
                     disabled={isUploadingMedia}
                     className="w-9 h-9 rounded-full text-slate-500 hover:text-[#1E96E8] hover:bg-slate-200/60 flex items-center justify-center active:scale-95 transition shrink-0 disabled:opacity-50 cursor-pointer"
-                    title="إرسال صورة أو فيديو"
+                    title="إرفاق وسائط (كاميرا، صورة، فيديو، موقع)"
                   >
                     {isUploadingMedia ? (
                       <Loader2 className="w-4 h-4 animate-spin text-[#1E96E8]" />
@@ -2833,6 +2910,75 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       )}
 
       {/* Direct Call & Media modals ready */}
+      {isMediaSheetOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setIsMediaSheetOpen(false)}
+          className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-4 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+              <span className="text-sm font-black text-slate-900 dark:text-white">إرسال وسائط</span>
+              <button
+                type="button"
+                onClick={() => setIsMediaSheetOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMediaSheetOpen(false);
+                  cameraFileInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 cursor-pointer transition"
+              >
+                <Camera className="w-6 h-6" />
+                <span className="text-[11px] font-black">الكاميرا</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMediaSheetOpen(false);
+                  mediaFileInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 cursor-pointer transition"
+              >
+                <ImageIcon className="w-6 h-6" />
+                <span className="text-[11px] font-black">صورة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMediaSheetOpen(false);
+                  videoFileInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 cursor-pointer transition"
+              >
+                <Video className="w-6 h-6" />
+                <span className="text-[11px] font-black">فيديو</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSendCurrentLocation}
+                disabled={isLocatingGeo}
+                className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 cursor-pointer transition disabled:opacity-60"
+              >
+                {isLocatingGeo ? <Loader2 className="w-6 h-6 animate-spin" /> : <MapPin className="w-6 h-6" />}
+                <span className="text-[11px] font-black">موقع</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Natural & Custom Chat Wallpapers Modal */}
       <ChatWallpapersModal

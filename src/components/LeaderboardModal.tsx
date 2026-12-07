@@ -4,7 +4,7 @@ import { Crown, Trophy, X, Sparkles, Flame, MessageCircle } from 'lucide-react';
 import { User } from '../types/chat';
 import { subscribeToLeaderboardUsers } from '../modules/games/gamesService';
 import { AvatarWithFrame } from './AvatarWithFrame';
-import { getLeaderboardScore, getRankDisplayMeta } from '../utils/userRanks';
+import { getLeaderboardScore, getRankDisplayMeta, getUsernameOrnaments } from '../utils/userRanks';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 
 interface LeaderboardModalProps {
@@ -109,7 +109,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                   </span>
                   <AvatarWithFrame user={user} size={isFirst ? 'md' : 'sm'} showOnlineDot />
                   <span className="mt-1.5 text-xs font-black truncate max-w-full text-white">
-                    {user.name}
+                    {(() => {
+                      const orn = getUsernameOrnaments(user.role);
+                      return `${orn.prefix}${user.name}${orn.suffix}`;
+                    })()}
                   </span>
                   {meta.isPrivileged && (
                     <span className={`mt-0.5 text-[9px] px-1.5 py-0.5 rounded-full border font-black truncate max-w-full ${meta.badgeClass}`}>
@@ -176,8 +179,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-black text-white truncate max-w-[140px]">
-                          {user.name}
+                        <span className="text-xs font-black text-white truncate max-w-[160px]">
+                          {(() => {
+                            const orn = getUsernameOrnaments(user.role);
+                            return `${orn.prefix}${user.name}${orn.suffix}`;
+                          })()}
                         </span>
                         <VerifiedBadge verified={user.verified} size="xs" />
                         {isMe && (

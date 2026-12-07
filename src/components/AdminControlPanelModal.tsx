@@ -90,7 +90,6 @@ const ROLE_OPTIONS: Array<{ value: UserRole; label: string; badge: string }> = [
   { value: 'vip_gold', label: '👑 ذهبي VIP', badge: '👑 ذهبي VIP' },
   { value: 'vip_diamond', label: '💎 ماسي VIP', badge: '💎 ماسي VIP' },
   { value: 'admin', label: 'مشرف عام 🛡️', badge: 'مشرف عام 🛡️' },
-  { value: 'super_admin', label: 'مراقب سوبر ⚡', badge: 'مراقب سوبر ⚡' },
 ];
 
 export type AdminPanelTab =
@@ -641,8 +640,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     const frameStyle =
       newRole === 'owner'
         ? 'border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.85)]'
-        : newRole === 'super_admin'
-        ? 'border-purple-500 shadow-[0_0_18px_rgba(168,85,247,0.75)]'
         : newRole === 'admin'
         ? 'border-indigo-400 shadow-[0_0_18px_rgba(99,102,241,0.7)]'
         : newRole === 'vip_diamond'

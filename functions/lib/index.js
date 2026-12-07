@@ -1,11 +1,45 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.paymobWebhook = exports.awardLudoMatchCoins = exports.ownerModerationAction = exports.notifyFriendsOnStoryCreated = exports.notifyFriendsOnForumPostCreated = exports.evaluateUserBadges = exports.BADGE_MILESTONES = void 0;
+exports.scheduledRetentionCleanup = exports.paymobWebhook = exports.awardLudoMatchCoins = exports.ownerModerationAction = exports.notifyFriendsOnStoryCreated = exports.notifyFriendsOnForumPostCreated = exports.evaluateUserBadges = exports.BADGE_MILESTONES = void 0;
 const https_1 = require("firebase-functions/v2/https");
 const firestore_1 = require("firebase-functions/v2/firestore");
-const admin = require("firebase-admin");
+const scheduler_1 = require("firebase-functions/v2/scheduler");
+const admin = __importStar(require("firebase-admin"));
 const firestore_2 = require("firebase-admin/firestore");
-const crypto = require("crypto");
+const crypto = __importStar(require("crypto"));
 if (!admin.apps.length) {
     admin.initializeApp();
 }
@@ -15,17 +49,15 @@ const PRIMARY_OWNER_EMAIL = "samielsayed555@gmail.com";
 const db = (0, firestore_2.getFirestore)(admin.app(), FIRESTORE_DATABASE_ID);
 const ROLE_DEFAULT_BADGES = {
     owner: "المالك الحصري 👑",
-    super_admin: "مراقب سوبر ⚡",
     admin: "مشرف عام 🛡️",
     vip_diamond: "ماسي VIP 💎",
-    vip_gold: "ذهبي VIP 👑",
-    vip_silver: "فضي VIP 💎",
+    vip_gold: "ذهبي VIP ⭐",
+    vip_silver: "فضي VIP 🥈",
     vip_bronze: "برونزي VIP 🥉",
     member: "",
 };
 const VALID_ROLES = new Set([
     "owner",
-    "super_admin",
     "admin",
     "vip_diamond",
     "vip_gold",
@@ -258,7 +290,7 @@ exports.ownerModerationAction = (0, https_1.onRequest)({ cors: true }, async (re
                 : ROLE_DEFAULT_BADGES[nextRole] ?? "";
             updates.role = nextRole;
             updates.vipBadge = nextVipBadge;
-            if (nextRole.startsWith("vip_") || nextRole === "admin" || nextRole === "super_admin") {
+            if (nextRole.startsWith("vip_") || nextRole === "admin") {
                 const days = Number(payload.vipDays) || 30;
                 updates.vipActiveUntil = Date.now() + days * 24 * 60 * 60 * 1000;
                 updates.vipGrantedAt = Date.now();
@@ -548,5 +580,70 @@ exports.paymobWebhook = (0, https_1.onRequest)(async (req, res) => {
         console.error("Error processing Paymob webhook:", error);
         res.status(500).send("Internal Server Error");
     }
+});
+/**
+ * Scheduled Retention Cleanup:
+ * Automatically purges expired stories (24h), old forum posts (7d), old public room messages (7d),
+ * old private DMs (30d), and old transaction logs (90d).
+ */
+exports.scheduledRetentionCleanup = (0, scheduler_1.onSchedule)({
+    schedule: "every 24 hours",
+    timeZone: "Africa/Cairo",
+}, async () => {
+    const now = Date.now();
+    const cutoff24h = now - 24 * 60 * 60 * 1000;
+    const cutoff7d = now - 7 * 24 * 60 * 60 * 1000;
+    const cutoff30d = now - 30 * 24 * 60 * 60 * 1000;
+    const cutoff90d = now - 90 * 24 * 60 * 60 * 1000;
+    const deleteQueryBatch = async (q) => {
+        try {
+            const snap = await q.limit(200).get();
+            if (snap.empty)
+                return 0;
+            const batch = db.batch();
+            snap.docs.forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+            return snap.size;
+        }
+        catch (err) {
+            console.warn("Retention batch delete warning:", err);
+            return 0;
+        }
+    };
+    // 1. Expired 24h stories
+    await deleteQueryBatch(db.collection("stories").where("expiresAt", "<", now));
+    await deleteQueryBatch(db.collection("stories").where("createdAt", "<", cutoff24h));
+    // 2. Old forum posts (> 7 days)
+    await deleteQueryBatch(db.collection("forum_posts").where("createdAtMs", "<", cutoff7d));
+    // 3. Old public room messages (> 7 days) across rooms
+    try {
+        const roomsSnap = await db.collection("rooms").limit(50).get();
+        for (const roomDoc of roomsSnap.docs) {
+            await deleteQueryBatch(db
+                .collection("rooms")
+                .doc(roomDoc.id)
+                .collection("messages")
+                .where("createdAtMs", "<", cutoff7d));
+        }
+    }
+    catch (err) {
+        console.warn("Rooms retention cleanup warning:", err);
+    }
+    // 4. Old private chat messages (> 30 days)
+    try {
+        const chatsSnap = await db.collection("privateChats").limit(100).get();
+        for (const chatDoc of chatsSnap.docs) {
+            await deleteQueryBatch(db
+                .collection("privateChats")
+                .doc(chatDoc.id)
+                .collection("messages")
+                .where("createdAtMs", "<", cutoff30d));
+        }
+    }
+    catch (err) {
+        console.warn("Private chats retention cleanup warning:", err);
+    }
+    // 5. Old transaction logs (> 90 days)
+    await deleteQueryBatch(db.collection("transactions").where("createdAt", "<", cutoff90d));
 });
 //# sourceMappingURL=index.js.map

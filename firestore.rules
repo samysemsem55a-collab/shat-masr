@@ -1,8 +1,27 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isActiveRequest() {
+      return request.time != null;
     }
 
     function isVerifiedOwner() {
@@ -15,252 +34,603 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 200
+        && id.matches('^[a-zA-Z0-9_\\-:.@]+$');
+    }
+
     function isValidBoundedText(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
 
-    match /{document=**} {
-      allow read, write: if false;
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is number);
     }
 
-    // Immutable Owner Moderation Audit Logs (written only via verified Cloud Function Admin SDK)
+    function isValidOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is bool);
+    }
+
+    function isValidUserPayload(data) {
+      return data.size() <= 72
+        && !data.keys().hasAny(['email', 'phoneNumber', 'passwordHash'])
+        && isValidBoundedText(data, 'id', 160)
+        && isValidBoundedText(data, 'name', 120)
+        && isValidBoundedText(data, 'username', 64)
+        && isValidBoundedText(data, 'avatar', 750000)
+        && isValidBoundedText(data, 'coverImage', 750000)
+        && isValidBoundedText(data, 'bio', 600)
+        && isValidBoundedText(data, 'country', 100)
+        && isValidBoundedText(data, 'countryFlag', 16)
+        && isValidBoundedText(data, 'role', 32)
+        && isValidBoundedText(data, 'vipBadge', 64)
+        && isValidBoundedText(data, 'frameStyle', 64)
+        && isValidBoundedText(data, 'status', 24)
+        && (!('role' in data) || data.role != 'super_admin')
+        && (!('role' in data) || data.role != 'owner' || isVerifiedOwner());
+    }
+
+    function isValidRoomPayload(data) {
+      return data.size() <= 48
+        && isValidBoundedText(data, 'id', 160)
+        && isValidBoundedText(data, 'title', 120)
+        && isValidBoundedText(data, 'description', 600)
+        && isValidBoundedText(data, 'category', 64)
+        && isValidBoundedText(data, 'ownerId', 160)
+        && isValidOptionalBool(data, 'isLocked')
+        && isValidOptionalBool(data, 'isPrivate');
+    }
+
+    function isValidChatMessage(data) {
+      return data.size() <= 52
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'tempId', 200)
+        && isValidBoundedText(data, 'text', 2500)
+        && isValidBoundedText(data, 'content', 2500)
+        && isValidBoundedText(data, 'userId', 160)
+        && isValidBoundedText(data, 'senderId', 160)
+        && isValidBoundedText(data, 'recipientId', 160)
+        && isValidBoundedText(data, 'userName', 120)
+        && isValidBoundedText(data, 'senderName', 120)
+        && isValidBoundedText(data, 'mediaUrl', 750000)
+        && isValidBoundedText(data, 'userAvatar', 750000)
+        && isValidBoundedText(data, 'senderAvatar', 750000)
+        && isValidBoundedText(data, 'type', 40);
+    }
+
+    function isValidForumPost(data) {
+      return data.size() <= 52
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'authorId', 160)
+        && isValidBoundedText(data, 'authorName', 120)
+        && isValidBoundedText(data, 'text', 2500)
+        && isValidBoundedText(data, 'imageUrl', 750000)
+        && isValidBoundedText(data, 'authorAvatar', 750000)
+        && isValidBoundedText(data, 'section', 64);
+    }
+
+    function isValidStory(data) {
+      return data.size() <= 44
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'userId', 160)
+        && isValidBoundedText(data, 'userName', 120)
+        && isValidBoundedText(data, 'caption', 400)
+        && isValidBoundedText(data, 'mediaUrl', 750000)
+        && isValidBoundedText(data, 'userAvatar', 750000);
+    }
+
+    function isValidPresence(data) {
+      return data.size() <= 36
+        && isValidBoundedText(data, 'uid', 160)
+        && isValidBoundedText(data, 'id', 160)
+        && isValidBoundedText(data, 'name', 120)
+        && isValidBoundedText(data, 'username', 120)
+        && isValidBoundedText(data, 'avatar', 750000)
+        && isValidBoundedText(data, 'currentRoom', 160)
+        && isValidBoundedText(data, 'status', 24);
+    }
+
+    function isValidNotification(data) {
+      return data.size() <= 36
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'targetUserId', 160)
+        && isValidBoundedText(data, 'actorId', 160)
+        && isValidBoundedText(data, 'actorName', 120)
+        && isValidBoundedText(data, 'actorAvatar', 750000)
+        && isValidBoundedText(data, 'kind', 48)
+        && isValidBoundedText(data, 'type', 48)
+        && isValidBoundedText(data, 'message', 600)
+        && isValidBoundedText(data, 'refId', 240);
+    }
+
+    function isValidLudoMatch(data) {
+      return data.size() <= 72
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'hostId', 160)
+        && isValidBoundedText(data, 'status', 32)
+        && isValidBoundedText(data, 'winnerColor', 24)
+        && isValidOptionalNumber(data, 'wager');
+    }
+
+    function isValidTrialLedger(data) {
+      return data.size() <= 24
+        && isValidBoundedText(data, 'userId', 160)
+        && isValidBoundedText(data, 'deviceId', 180)
+        && isValidBoundedText(data, 'feature', 80);
+    }
+
+    function isValidReferral(data) {
+      return data.size() <= 24
+        && data.keys().hasAll(['referrerId', 'referredUserId'])
+        && isValidBoundedText(data, 'referrerId', 160)
+        && isValidBoundedText(data, 'referredUserId', 160)
+        && isValidBoundedText(data, 'deviceId', 180)
+        && data.referrerId != data.referredUserId
+        && (!('referrerReward' in data) || (data.referrerReward is number && data.referrerReward >= 0 && data.referrerReward <= 200))
+        && (!('referredReward' in data) || (data.referredReward is number && data.referredReward >= 0 && data.referredReward <= 100));
+    }
+
+    // 1. Immutable Owner Moderation Audit Logs (written strictly by verified Cloud Functions)
     match /owner_audit_logs/{logId} {
-      allow read: if isVerifiedOwner();
+      allow get: if isVerifiedOwner() && isValidId(logId);
+      allow list: if isVerifiedOwner();
       allow write: if false;
     }
 
+    // 2. Users Directory (PII-free public profiles + strictly isolated subcollections)
     match /users/{userId} {
-      allow read: if true;
-      allow create: if isValidBoundedText(request.resource.data, 'name', 120)
-        && isValidBoundedText(request.resource.data, 'bio', 600)
-        && !request.resource.data.keys().hasAny(['email', 'phoneNumber'])
-        && (!('role' in request.resource.data) || request.resource.data.role != 'owner' || isVerifiedOwner());
-      allow update: if isValidBoundedText(request.resource.data, 'name', 120)
-        && isValidBoundedText(request.resource.data, 'bio', 600)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['email', 'phoneNumber'])
-        && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || request.resource.data.role != 'owner' || isVerifiedOwner())
-        && (isOwnerDocId(userId) || isVerifiedOwner() || resource == null || true);
+      allow get: if isValidId(userId);
+      allow list: if isActiveRequest();
+      allow create: if isValidId(userId) && isValidUserPayload(incoming());
+      allow update: if isValidId(userId)
+        && isValidUserPayload(incoming())
+        && !incoming().diff(existing()).affectedKeys().hasAny(['email', 'phoneNumber', 'passwordHash'])
+        && (!('role' in incoming())
+          || incoming().role == existing().role
+          || (incoming().role != 'owner' && incoming().role != 'super_admin')
+          || isVerifiedOwner());
       allow delete: if isVerifiedOwner();
 
-      // Owner-only PII subcollection (email, phoneNumber, ip)
+      // Owner-only PII subcollection (email, phoneNumber)
       match /private/{docId} {
-        allow read, write: if isOwnerDocId(userId) || isVerifiedOwner();
+        allow get: if (isOwnerDocId(userId) || isVerifiedOwner()) && isValidId(docId);
+        allow list: if isOwnerDocId(userId) || isVerifiedOwner();
+        allow create, update: if (isOwnerDocId(userId) || isVerifiedOwner())
+          && isValidId(docId)
+          && incoming().size() <= 20
+          && isValidBoundedText(incoming(), 'email', 200)
+          && isValidBoundedText(incoming(), 'phoneNumber', 32);
+        allow delete: if isOwnerDocId(userId) || isVerifiedOwner();
       }
 
       match /friends/{friendId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(friendId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(friendId)
+          && incoming().size() <= 32
+          && isValidBoundedText(incoming(), 'name', 120)
+          && isValidBoundedText(incoming(), 'friendId', 160);
+        allow delete: if isValidId(userId) && isValidId(friendId);
       }
 
       match /friend_requests/{reqId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(reqId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(reqId)
+          && incoming().size() <= 24
+          && isValidBoundedText(incoming(), 'senderId', 160)
+          && isValidBoundedText(incoming(), 'receiverId', 160);
+        allow delete: if isValidId(userId) && isValidId(reqId);
       }
 
       match /recent_chats/{chatId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(chatId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(chatId)
+          && incoming().size() <= 24
+          && isValidBoundedText(incoming(), 'lastMessage', 600);
+        allow delete: if isValidId(userId) && isValidId(chatId);
       }
 
       match /user_messages/{msgId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(msgId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(msgId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(userId) && isValidId(msgId);
+      }
+
+      match /call_signals/{signalId} {
+        allow get: if isValidId(userId) && isValidId(signalId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(signalId)
+          && incoming().size() <= 36
+          && isValidBoundedText(incoming(), 'callerId', 160)
+          && isValidBoundedText(incoming(), 'calleeId', 160)
+          && isValidBoundedText(incoming(), 'type', 32);
+        allow delete: if isValidId(userId) && isValidId(signalId);
       }
 
       match /transactions/{txId} {
-        allow read, write: if true;
-      }
-
-      match /settings/{settingId} {
-        allow read, write: if true;
-      }
-
-      match /room_read_cursors/{roomId} {
-        allow read, write: if true;
-      }
-
-      match /ludo_matches/{matchId} {
-        allow read: if true;
-        allow create, update: if !('coinsAwarded' in request.resource.data)
-          || (resource != null && request.resource.data.coinsAwarded == resource.data.coinsAwarded);
+        allow get: if isValidId(userId) && isValidId(txId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(txId)
+          && incoming().size() <= 32
+          && isValidBoundedText(incoming(), 'type', 48)
+          && isValidBoundedText(incoming(), 'status', 32);
         allow delete: if isVerifiedOwner();
       }
 
+      match /settings/{settingId} {
+        allow get: if isValidId(userId) && isValidId(settingId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(settingId)
+          && incoming().size() <= 24
+          && isValidBoundedText(incoming(), 'chatThemeId', 100)
+          && isValidBoundedText(incoming(), 'wallpaperUrl', 750000);
+        allow delete: if isOwnerDocId(userId) || isVerifiedOwner();
+      }
+
+      match /room_read_cursors/{roomId} {
+        allow get: if isValidId(userId) && isValidId(roomId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(roomId)
+          && incoming().size() <= 16
+          && isValidBoundedText(incoming(), 'roomId', 160);
+        allow delete: if isOwnerDocId(userId) || isVerifiedOwner();
+      }
+
+      match /ludo_matches/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId);
+        allow list: if isValidId(userId);
+        allow create: if isValidId(userId) && isValidId(matchId)
+          && isValidLudoMatch(incoming())
+          && (!('coinsAwarded' in incoming()) || incoming().coinsAwarded == false);
+        allow update: if isValidId(userId) && isValidId(matchId)
+          && isValidLudoMatch(incoming())
+          && (!('coinsAwarded' in incoming())
+            || incoming().coinsAwarded == false
+            || (('coinsAwarded' in existing()) && incoming().coinsAwarded == existing().coinsAwarded));
+        allow delete: if isVerifiedOwner() || isOwnerDocId(userId);
+      }
+
       match /ludo_invites/{inviteId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(inviteId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(inviteId) && incoming().size() <= 44;
+        allow delete: if isValidId(userId) && isValidId(inviteId);
       }
 
       match /ludo_accepts/{acceptId} {
-        allow read, write: if true;
+        allow get: if isValidId(userId) && isValidId(acceptId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(acceptId) && incoming().size() <= 44;
+        allow delete: if isValidId(userId) && isValidId(acceptId);
       }
 
-      match /{document=**} {
-        allow read, write: if true;
+      match /notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(notifId) && isValidNotification(incoming());
+        allow delete: if isValidId(userId) && isValidId(notifId);
+      }
+
+      match /forum_notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(notifId) && isValidNotification(incoming());
+        allow delete: if isValidId(userId) && isValidId(notifId);
+      }
+
+      match /story_notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(notifId) && isValidNotification(incoming());
+        allow delete: if isValidId(userId) && isValidId(notifId);
+      }
+
+      match /content_archive/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(itemId)
+          && incoming().size() <= 24
+          && isValidBoundedText(incoming(), 'kind', 24)
+          && isValidBoundedText(incoming(), 'title', 300)
+          && isValidBoundedText(incoming(), 'imageUrl', 750000);
+        allow delete: if isValidId(userId) && isValidId(itemId);
+      }
+
+      match /game_challenges/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(matchId) && incoming().size() <= 32;
+        allow delete: if isValidId(userId) && isValidId(matchId);
+      }
+
+      match /room_invites/{inviteId} {
+        allow get: if isValidId(userId) && isValidId(inviteId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(inviteId) && incoming().size() <= 32;
+        allow delete: if isValidId(userId) && isValidId(inviteId);
+      }
+
+      match /room_join_requests/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId);
+        allow list: if isValidId(userId);
+        allow create, update: if isValidId(userId) && isValidId(requestId) && incoming().size() <= 32;
+        allow delete: if isValidId(userId) && isValidId(requestId);
       }
     }
 
-    // Mandatory Real-time Presence & Global Online Users
+    // 3. Global Online Presence
     match /presence/{uid} {
-      allow read, write: if true;
+      allow get: if isValidId(uid);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(uid) && isValidPresence(incoming());
+      allow delete: if isValidId(uid);
     }
 
     match /online_users/{userId} {
-      allow read, write: if true;
+      allow get: if isValidId(userId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(userId) && isValidUserPayload(incoming());
+      allow delete: if isValidId(userId);
     }
 
-    // 24-hour Stories
+    // 4. 24-Hour Stories
     match /stories/{storyId} {
-      allow read, write: if true;
-
-      match /{document=**} {
-        allow read, write: if true;
-      }
+      allow get: if isValidId(storyId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(storyId) && isValidStory(incoming());
+      allow delete: if isValidId(storyId);
     }
 
-    // Daily Automated & Manual System Backups (Owner only)
+    // 5. System Backups & Remote Config (Owner-guarded writes)
     match /backups/{backupId} {
-      allow read: if isVerifiedOwner();
+      allow get: if isVerifiedOwner() && isValidId(backupId);
+      allow list: if isVerifiedOwner();
       allow write: if isVerifiedOwner();
     }
 
-    // Remote Version Config
     match /config/{docId} {
-      allow read: if true;
+      allow get: if isValidId(docId);
+      allow list: if isActiveRequest();
       allow write: if isVerifiedOwner();
-    }
-
-    match /rooms/{roomId} {
-      allow read: if true;
-      allow create, update: if (!request.resource.data.keys().hasAny(['isLocked'])
-        || request.resource.data.isLocked is bool)
-        && isValidBoundedText(request.resource.data, 'title', 120);
-      allow delete: if isVerifiedOwner();
-
-      match /messages/{messageId} {
-        allow read: if true;
-        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
-          && isValidBoundedText(request.resource.data, 'text', 2500);
-        allow delete: if true;
-      }
-
-      match /presence/{presenceId} {
-        allow read, write: if true;
-      }
-
-      match /chat_games/{gameId} {
-        allow read, write: if true;
-      }
-    }
-
-    // Direct Messages security: Read and write conversations and their messages
-    match /direct_chats/{chatId} {
-      allow read, write: if true;
-
-      match /messages/{messageId} {
-        allow read: if true;
-        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
-          && isValidBoundedText(request.resource.data, 'text', 2500);
-        allow delete: if true;
-      }
-
-      match /{document=**} {
-        allow read, write: if true;
-      }
-    }
-
-    // Canonical Private Chats collection: privateChats/{chatId}/messages/{messageId}
-    match /privateChats/{chatId} {
-      allow read, write: if true;
-
-      match /messages/{messageId} {
-        allow read: if true;
-        allow create, update: if isValidBoundedText(request.resource.data, 'content', 2500)
-          && isValidBoundedText(request.resource.data, 'text', 2500);
-        allow delete: if true;
-      }
-
-      match /{document=**} {
-        allow read, write: if true;
-      }
-    }
-
-    match /payment_requests/{orderId} {
-      allow read, write: if true;
-    }
-
-    match /vip_requests/{orderId} {
-      allow read, write: if true;
-    }
-
-    match /friendRequests/{requestId} {
-      allow read, write: if true;
-    }
-
-    match /friends/{friendshipId} {
-      allow read, write: if true;
-    }
-
-    match /transactions/{transactionId} {
-      allow read, write: if true;
-    }
-
-    match /coin_transfers/{transferId} {
-      allow read, write: if true;
-    }
-
-    match /stats/{statId} {
-      allow read, write: if true;
-    }
-
-    match /visitors_devices/{deviceId} {
-      allow read, write: if true;
-    }
-
-    match /starter_trials/{trialKey} {
-      allow read, write: if true;
-    }
-
-    match /forum_posts/{postId} {
-      allow read: if true;
-      allow create, update: if isValidBoundedText(request.resource.data, 'text', 2500);
-      allow delete: if true;
-
-      match /comments/{commentId} {
-        allow read: if true;
-        allow create, update: if isValidBoundedText(request.resource.data, 'text', 1200);
-        allow delete: if true;
-      }
-    }
-
-    match /room_daily_missions/{missionId} {
-      allow read, write: if true;
-    }
-
-    match /user_reports/{reportId} {
-      allow read, write: if true;
     }
 
     match /app_config/{docId} {
-      allow read: if true;
+      allow get: if isValidId(docId);
+      allow list: if isActiveRequest();
       allow write: if isVerifiedOwner();
     }
 
+    // 6. Chat Rooms, Messages & Room Presence
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(roomId) && isValidRoomPayload(incoming());
+      allow delete: if isVerifiedOwner() || (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId);
+        allow list: if isValidId(roomId);
+        allow create, update: if isValidId(roomId) && isValidId(messageId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(roomId) && isValidId(messageId);
+      }
+
+      match /presence/{presenceId} {
+        allow get: if isValidId(roomId) && isValidId(presenceId);
+        allow list: if isValidId(roomId);
+        allow create, update: if isValidId(roomId) && isValidId(presenceId) && isValidPresence(incoming());
+        allow delete: if isValidId(roomId) && isValidId(presenceId);
+      }
+
+      match /chat_games/{gameId} {
+        allow get: if isValidId(roomId) && isValidId(gameId);
+        allow list: if isValidId(roomId);
+        allow create, update: if isValidId(roomId) && isValidId(gameId) && incoming().size() <= 40;
+        allow delete: if isValidId(roomId) && isValidId(gameId);
+      }
+    }
+
+    // 7. Direct & Private Chats
+    match /direct_chats/{chatId} {
+      allow get: if isValidId(chatId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(chatId)
+        && incoming().size() <= 32
+        && isValidBoundedText(incoming(), 'lastMessage', 2000);
+      allow delete: if isVerifiedOwner();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) && isValidId(messageId);
+        allow list: if isValidId(chatId);
+        allow create, update: if isValidId(chatId) && isValidId(messageId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(chatId) && isValidId(messageId);
+      }
+    }
+
+    match /privateChats/{chatId} {
+      allow get: if isValidId(chatId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(chatId)
+        && incoming().size() <= 44
+        && isValidBoundedText(incoming(), 'lastMessage', 2000);
+      allow delete: if isVerifiedOwner();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) && isValidId(messageId);
+        allow list: if isValidId(chatId);
+        allow create, update: if isValidId(chatId) && isValidId(messageId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(chatId) && isValidId(messageId);
+      }
+    }
+
+    // 8. Community Forum & Comments
+    match /forum_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(postId) && isValidForumPost(incoming());
+      allow delete: if isValidId(postId);
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId);
+        allow list: if isValidId(postId);
+        allow create, update: if isValidId(postId) && isValidId(commentId)
+          && incoming().size() <= 24
+          && isValidBoundedText(incoming(), 'text', 1200)
+          && isValidBoundedText(incoming(), 'authorName', 120);
+        allow delete: if isValidId(postId) && isValidId(commentId);
+      }
+    }
+
+    // 9. Payments, Transfers & Transactions
+    match /payment_requests/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isVerifiedOwner() || isSignedIn();
+      allow create, update: if isValidId(orderId)
+        && incoming().size() <= 32
+        && isValidBoundedText(incoming(), 'userId', 160)
+        && isValidBoundedText(incoming(), 'status', 32)
+        && isValidBoundedText(incoming(), 'note', 600);
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /vip_requests/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if isVerifiedOwner() || isSignedIn();
+      allow create, update: if isValidId(orderId) && incoming().size() <= 32;
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId);
+      allow list: if isVerifiedOwner();
+      allow create, update: if isValidId(transactionId)
+        && incoming().size() <= 32
+        && isValidBoundedText(incoming(), 'type', 60)
+        && isValidBoundedText(incoming(), 'status', 32);
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /coin_transfers/{transferId} {
+      allow get: if isValidId(transferId);
+      allow list: if isVerifiedOwner();
+      allow create: if isValidId(transferId)
+        && incoming().size() <= 20
+        && isValidBoundedText(incoming(), 'senderId', 160)
+        && isValidBoundedText(incoming(), 'recipientId', 160)
+        && incoming().senderId != incoming().recipientId;
+      allow update, delete: if isVerifiedOwner();
+    }
+
+    // 10. Friendships
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(requestId)
+        && incoming().size() <= 24
+        && isValidBoundedText(incoming(), 'senderId', 160)
+        && isValidBoundedText(incoming(), 'receiverId', 160);
+      allow delete: if isValidId(requestId);
+    }
+
+    match /friends/{friendshipId} {
+      allow get: if isValidId(friendshipId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(friendshipId) && incoming().size() <= 24;
+      allow delete: if isValidId(friendshipId);
+    }
+
+    // 11. Visitors, Free Trials & Referrals (Anti-Abuse Guarded)
+    match /stats/{statId} {
+      allow get: if isValidId(statId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(statId) && incoming().size() <= 16;
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /visitors_devices/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isVerifiedOwner();
+      allow create: if isValidId(deviceId) && incoming().size() <= 16;
+      allow update, delete: if isVerifiedOwner();
+    }
+
+    match /starter_trials/{trialKey} {
+      allow get: if isValidId(trialKey);
+      allow list: if isVerifiedOwner();
+      allow create, update: if isValidId(trialKey) && isValidTrialLedger(incoming());
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /freeTrials/{trialKey} {
+      allow get: if isValidId(trialKey);
+      allow list: if isVerifiedOwner();
+      allow create: if isValidId(trialKey) && isValidTrialLedger(incoming());
+      allow update: if isValidId(trialKey)
+        && isValidTrialLedger(incoming())
+        && (!('welcomeBonusClaimed' in existing()) || !existing().welcomeBonusClaimed || incoming().welcomeBonusClaimed == true)
+        && (!('referralClaimed' in existing()) || !existing().referralClaimed || incoming().referralClaimed == true);
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /referrals/{referralId} {
+      allow get: if isValidId(referralId);
+      allow list: if isVerifiedOwner();
+      allow create: if isValidId(referralId) && isValidReferral(incoming());
+      allow update, delete: if isVerifiedOwner();
+    }
+
+    // 12. Missions, Reports, Games & Admin Ticker
+    match /room_daily_missions/{missionId} {
+      allow get: if isValidId(missionId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(missionId) && incoming().size() <= 32;
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /user_reports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if isVerifiedOwner() || isSignedIn();
+      allow create, update: if isValidId(reportId)
+        && incoming().size() <= 24
+        && isValidBoundedText(incoming(), 'reason', 200)
+        && isValidBoundedText(incoming(), 'details', 1200);
+      allow delete: if isVerifiedOwner();
+    }
+
     match /tic_tac_toe_matches/{matchId} {
-      allow read, write: if true;
+      allow get: if isValidId(matchId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(matchId) && incoming().size() <= 32;
+      allow delete: if isValidId(matchId);
     }
 
     match /ludo_matchmaking_queue/{entryId} {
-      allow read, write: if true;
+      allow get: if isValidId(entryId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(entryId) && incoming().size() <= 32;
+      allow delete: if isValidId(entryId);
     }
 
     match /chat_games/{gameId} {
-      allow read, write: if true;
+      allow get: if isValidId(gameId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(gameId) && incoming().size() <= 40;
+      allow delete: if isValidId(gameId);
     }
 
     match /admin_ticker/{docId} {
-      allow read: if true;
+      allow get: if isValidId(docId);
+      allow list: if isActiveRequest();
       allow write: if isSignedIn() || isVerifiedOwner();
     }
 
     match /test/{docId} {
-      allow read: if true;
+      allow get: if isValidId(docId);
+      allow list: if false;
     }
   }
 }
-

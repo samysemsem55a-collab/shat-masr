@@ -1617,7 +1617,6 @@ function isGoogleAuthenticatedRecord(docId: string, data: Record<string, any>): 
   const role = String(data.role || '');
   if (
     role === 'owner' ||
-    role === 'super_admin' ||
     role === 'admin' ||
     role === 'vip_diamond' ||
     role === 'vip_gold' ||
@@ -1880,13 +1879,29 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
           sharedFsUsersHasInitial = true;
           sharedFsUsersLastFromCache = isFromCache;
           sharedFsUsersCache.clear();
+          const nowMs = getServerNowMs();
           snap.docs.forEach((docSnap) => {
             const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
             const lastSeen =
               resolveTimestampMs(data.updatedAt) ??
               resolveTimestampMs(data.lastSeenMs ?? data.lastSeen);
             const googleAuthed = isGoogleAuthenticatedRecord(docSnap.id, data);
-            const resolvedRole = googleAuthed ? (data.role && data.role !== 'guest' ? data.role : 'member') : 'guest';
+            const vipExpiresAt = Number(data.vipExpiresAt || data.vipActiveUntil || 0) || undefined;
+            const rawRole = data.role === 'super_admin' ? 'admin' : data.role;
+            const isVipExpired = Boolean(
+              rawRole &&
+                String(rawRole).startsWith('vip_') &&
+                vipExpiresAt &&
+                vipExpiresAt > 0 &&
+                vipExpiresAt <= nowMs
+            );
+            const resolvedRole = !googleAuthed
+              ? 'guest'
+              : isVipExpired
+              ? 'guest'
+              : rawRole && rawRole !== 'guest'
+              ? rawRole
+              : 'member';
             sharedFsUsersCache.set(docSnap.id, {
               id: docSnap.id,
               name: data.name || (googleAuthed ? 'عضو شات مصر' : 'زائر شات مصر'),
@@ -1900,6 +1915,9 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
               authProvider: googleAuthed ? 'google' : 'guest',
               roomsCreatedCount: Number(data.roomsCreatedCount) || 0,
               vipBadge: resolvedRole === 'guest' ? '' : data.vipBadge || '',
+              ...(data.vipStartedAt ? { vipStartedAt: Number(data.vipStartedAt) } : {}),
+              ...(vipExpiresAt && !isVipExpired ? { vipExpiresAt } : {}),
+              ...(data.vipDurationDays ? { vipDurationDays: Number(data.vipDurationDays) } : {}),
               coins: Number(data.coins) || 0,
               earningsEgp: Number(data.earningsEgp) || 0,
               badges: resolvedRole === 'guest' ? [] : Array.isArray(data.badges) ? data.badges : [],
@@ -6622,10 +6640,14 @@ export function subscribeToRegisteredUsersCount(
   } catch {}
 
   return subscribeSharedFirestoreUsers((usersMap, meta) => {
-    // Count strictly ranked Google-authenticated members (excluding guests "زائر")
-    const rankedUsers = Array.from(usersMap.values()).filter(
-      (u) => u && u.role !== 'guest' && !u.isGuest && u.authProvider !== 'guest'
-    );
+    const nowMs = getServerNowMs();
+    // Count strictly verified Google-authenticated non-guest members with active ranks from Firestore users source
+    const rankedUsers = Array.from(usersMap.values()).filter((u) => {
+      if (!u || u.role === 'guest' || u.isGuest || u.authProvider === 'guest') return false;
+      const exp = Number((u as any).vipExpiresAt || (u as any).vipActiveUntil || 0);
+      if (String(u.role || '').startsWith('vip_') && exp > 0 && exp <= nowMs) return false;
+      return true;
+    });
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     if (meta?.fromCache || !isBrowserOnline) {
       if (rankedUsers.length === 0 && lastCount > 0) return;
@@ -9696,24 +9718,42 @@ export function subscribeToAllRoomLocks(
 
 export const OFFICIAL_PUBLIC_ROOM_IDS = new Set(['room_egypt', 'room_egypt2']);
 
-export async function saveCreatedRoomToFirestore(room: Room): Promise<void> {
-  if (!room?.id || OFFICIAL_PUBLIC_ROOM_IDS.has(room.id)) return;
+function sanitizeRoomFirestoreValue(value: unknown): unknown {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => sanitizeRoomFirestoreValue(item))
+      .filter((item) => item !== undefined);
+  }
+  const out: Record<string, unknown> = {};
+  Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+    const clean = sanitizeRoomFirestoreValue(v);
+    if (clean !== undefined) out[k] = clean;
+  });
+  return out;
+}
+
+export async function saveCreatedRoomToFirestore(room: Room): Promise<boolean> {
+  if (!room?.id || OFFICIAL_PUBLIC_ROOM_IDS.has(room.id)) return false;
   const now = Date.now();
-  const payload = {
+  const payload = sanitizeRoomFirestoreValue({
     ...room,
     isCustomRoom: true,
     isClosed: false,
     createdAt: room.createdAt || now,
     updatedAt: now,
-  };
+  }) as Room;
   if (db) {
     try {
       await setDoc(doc(db, 'rooms', room.id), payload, { merge: true });
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `rooms/${room.id}`);
+      return false;
     }
   }
   liveChatBus?.postMessage({ type: 'CREATED_ROOM_UPSERT', room: payload });
+  return true;
 }
 
 export async function closeRoomInDB(roomId: string, closedBy = 'creator'): Promise<void> {
@@ -10237,17 +10277,39 @@ export function subscribeToOwnerAuditLedgers(
     callback({ freeTrials: [], referrals: [], transactions: [] });
     return () => {};
   }
+  const trialsById = new Map<string, Record<string, any>>();
   const state: OwnerAuditLedgersSnapshot = {
     freeTrials: [],
     referrals: [],
     transactions: [],
   };
-  const emit = () => callback({ ...state });
+  const emit = () => {
+    state.freeTrials = Array.from(trialsById.values());
+    callback({ ...state });
+  };
 
   const unsubTrials = onSnapshot(
     query(collection(db, 'freeTrials'), limit(100)),
     (snap) => {
-      state.freeTrials = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      snap.docs.forEach((d) => trialsById.set(d.id, { id: d.id, ...d.data() }));
+      emit();
+    },
+    () => {}
+  );
+  const unsubStarterTrials = onSnapshot(
+    query(collection(db, 'starter_trials'), limit(100)),
+    (snap) => {
+      snap.docs.forEach((d) => {
+        if (!trialsById.has(d.id)) {
+          const data = d.data() || {};
+          const feat = String(data.feature || 'starter');
+          trialsById.set(d.id, {
+            id: d.id,
+            ...data,
+            trials: { [feat]: { used: true, usedAt: Number(data.consumedAt) || 0 } },
+          });
+        }
+      });
       emit();
     },
     () => {}
@@ -10271,6 +10333,7 @@ export function subscribeToOwnerAuditLedgers(
 
   return () => {
     unsubTrials();
+    unsubStarterTrials();
     unsubReferrals();
     unsubTransactions();
   };
@@ -10893,7 +10956,7 @@ export interface RealtimeUserNotification {
   actorId: string;
   actorName: string;
   actorAvatar?: string;
-  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'friend_request' | 'app_update' | 'info';
+  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'room_reply' | 'friend_request' | 'app_update' | 'info';
   type?: string;
   message: string;
   refId?: string;
@@ -10910,6 +10973,7 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'story_comment',
   'story',
   'room_created',
+  'room_reply',
   'friend_request',
   'app_update',
   'info',
@@ -11027,6 +11091,30 @@ export async function sendUserRealtimeNotification(params: {
       handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/${subcollection}/${id}`);
     }
   }
+}
+
+export async function notifyRoomMessageReply(params: {
+  targetUserId: string;
+  actor: User;
+  roomId: string;
+  roomTitle: string;
+  messageId?: string;
+  replyText: string;
+}): Promise<void> {
+  const { targetUserId, actor, roomId, roomTitle, messageId = '', replyText } = params;
+  if (!targetUserId || !actor?.id || targetUserId === actor.id) return;
+  const snippet = String(replyText || '').trim().slice(0, 70);
+  await sendUserRealtimeNotification({
+    targetUserId,
+    actorId: actor.id,
+    actorName: actor.name || 'عضو شات مصر',
+    actorAvatar: actor.avatar || '',
+    kind: 'room_reply',
+    message: snippet
+      ? `رد على رسالتك في ${roomTitle}: "${snippet}"`
+      : `رد على رسالتك في ${roomTitle}`,
+    refId: messageId ? `${roomId}::${messageId}` : roomId,
+  });
 }
 
 export async function markUserNotificationsRead(
@@ -11614,19 +11702,34 @@ export async function callOwnerModerationApi(params: {
     return { success: false, error: 'غير مصرح — هذه الصلاحية محصورة لحساب المالك الموثق فقط' };
   }
 
-  try {
-    const idToken = await auth.currentUser.getIdToken(true);
-    const res = await fetch('/api/owner/moderation', {
+  const postJsonEndpoint = async (url: string, idToken: string, bodyObj: Record<string, unknown>) => {
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify(params),
+      body: JSON.stringify(bodyObj),
     });
-
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) {
+      throw new Error(`HTTP ${res.status} non-JSON response from ${url}`);
+    }
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.success) {
+    return { res, data };
+  };
+
+  try {
+    const idToken = await auth.currentUser.getIdToken(true);
+    let endpointRes: { res: Response; data: any } | null = null;
+    try {
+      endpointRes = await postJsonEndpoint('/api/owner/moderation', idToken, params);
+    } catch {
+      endpointRes = await postJsonEndpoint(`${CLOUD_FUNCTIONS_BASE_URL}/ownerModerationAction`, idToken, params);
+    }
+
+    if (endpointRes && endpointRes.res.ok && endpointRes.data?.success) {
+      const data = endpointRes.data;
       if (data.updates && typeof data.updates === 'object') {
         if (params.action === 'adjust_coins') {
           const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
@@ -11643,12 +11746,9 @@ export async function callOwnerModerationApi(params: {
       };
     }
 
-    return {
-      success: false,
-      error: data?.error || `تعذر تنفيذ الإجراء على السيرفر (${res.status})`,
-    };
+    throw new Error(endpointRes?.data?.error || `HTTP ${endpointRes?.res?.status || 500}`);
   } catch (err: any) {
-    // Fallback to direct Firestore/RTDB/WS moderation if local Express proxy is temporarily unreachable
+    // Fallback to direct Firestore/RTDB/WS moderation if Express proxy & Cloud Function are unreachable
     try {
       const updates: Record<string, unknown> = { updatedAt: getServerNowMs() };
       if (params.action === 'adjust_coins') {
@@ -11689,17 +11789,31 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
   if (!auth?.currentUser) {
     return { success: false, error: 'يتطلب توثيق حساب Google لاستلام كوينز الفوز من السيرفر' };
   }
-  try {
-    const idToken = await auth.currentUser.getIdToken(true);
-    const res = await fetch('/api/ludo/award-coins', {
+  const postLudoJson = async (url: string, idToken: string) => {
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ ...params, userId: auth.currentUser.uid }),
+      body: JSON.stringify({ ...params, userId: auth!.currentUser!.uid }),
     });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) {
+      throw new Error(`HTTP ${res.status} non-JSON response from ${url}`);
+    }
     const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
+  try {
+    const idToken = await auth.currentUser.getIdToken(true);
+    let result: { res: Response; data: any } | null = null;
+    try {
+      result = await postLudoJson('/api/ludo/award-coins', idToken);
+    } catch {
+      result = await postLudoJson(`${CLOUD_FUNCTIONS_BASE_URL}/awardLudoMatchCoins`, idToken);
+    }
+    const { res, data } = result;
     if (!res.ok || !data?.success) {
       return {
         success: false,
@@ -11859,7 +11973,10 @@ export async function checkStarterPerkUsed(userId: string, deviceId: string): Pr
       userId ? `uid_${userId}` : '',
       deviceId ? `dev_${deviceId}` : '',
     ].filter(Boolean);
-    const snaps = await Promise.all(keys.map((k) => getDoc(doc(db!, 'starter_trials', k)).catch(() => null)));
+    const snaps = await Promise.all([
+      ...keys.map((k) => getDoc(doc(db!, 'starter_trials', k)).catch(() => null)),
+      ...keys.map((k) => getDoc(doc(db!, 'freeTrials', k)).catch(() => null)),
+    ]);
     const used = snaps.some((s) => Boolean(s && s.exists()));
     if (used && typeof window !== 'undefined') {
       if (userId) localStorage.setItem(`shat_masr_starter_perk_used_u_${userId}`, '1');
@@ -11894,6 +12011,18 @@ export async function consumeStarterPerk(
           consumedAt: now,
         })
       );
+      writes.push(
+        setDoc(
+          doc(db, 'freeTrials', `uid_${userId}`),
+          {
+            userId,
+            deviceId,
+            trials: { [feature]: { used: true, usedAt: now } },
+            updatedAt: now,
+          },
+          { merge: true }
+        )
+      );
     }
     if (deviceId) {
       writes.push(
@@ -11903,6 +12032,18 @@ export async function consumeStarterPerk(
           feature,
           consumedAt: now,
         })
+      );
+      writes.push(
+        setDoc(
+          doc(db, 'freeTrials', `dev_${deviceId}`),
+          {
+            userId,
+            deviceId,
+            trials: { [feature]: { used: true, usedAt: now } },
+            updatedAt: now,
+          },
+          { merge: true }
+        )
       );
     }
     await Promise.all(writes);

@@ -30,7 +30,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [icon, setIcon] = useState('🇪🇬');
+  const [icon, setIcon] = useState(defaultRoomType === 'live_audio' || defaultRoomType === 'voice' ? '🎙️' : '💬');
   const [roomMode, setRoomMode] = useState<'text_only' | 'live_audio'>(
     defaultRoomType === 'live_audio' || defaultRoomType === 'voice' ? 'live_audio' : 'text_only'
   );
@@ -39,35 +39,30 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setRoomMode(
-      defaultRoomType === 'live_audio' || defaultRoomType === 'voice' ? 'live_audio' : 'text_only'
-    );
+    const isVoice = defaultRoomType === 'live_audio' || defaultRoomType === 'voice';
+    setRoomMode(isVoice ? 'live_audio' : 'text_only');
+    setIcon(isVoice ? '🎙️' : '💬');
     setErrorMsg(null);
   }, [isOpen, defaultRoomType]);
 
   if (!isOpen) return null;
 
-  const flagOptions = [
-    { flag: '🇪🇬', name: 'مصر' },
-    { flag: '🇸🇦', name: 'السعودية' },
-    { flag: '🇦🇪', name: 'الإمارات' },
-    { flag: '🇲🇦', name: 'المغرب' },
-    { flag: '🇩🇿', name: 'الجزائر' },
-    { flag: '🇮🇶', name: 'العراق' },
-    { flag: '🇰🇼', name: 'الكويت' },
-    { flag: '🇸🇾', name: 'سوريا' },
-    { flag: '🇯🇴', name: 'الأردن' },
-    { flag: '🇵🇸', name: 'فلسطين' },
-    { flag: '🇱🇧', name: 'لبنان' },
-    { flag: '🇹🇳', name: 'تونس' },
-    { flag: '🇾🇪', name: 'اليمن' },
-    { flag: '🇸🇩', name: 'السودان' },
-    { flag: '🇱🇾', name: 'ليبيا' },
-    { flag: '🇴🇲', name: 'عمان' },
-    { flag: '🌐', name: 'كل العرب' },
-    { flag: '🕌', name: 'إسلامي' },
-    { flag: '🎯', name: 'ألعاب' },
-    { flag: '🎵', name: 'طرب وموسيقى' },
+  const iconOptions = [
+    { icon: '💬', name: 'دردشة عامة' },
+    { icon: '🎙️', name: 'بث صوتي' },
+    { icon: '✨', name: 'تعارف وسهر' },
+    { icon: '☕', name: 'قهوة وشاي' },
+    { icon: '🎶', name: 'طرب وموسيقى' },
+    { icon: '🕌', name: 'الركن الديني' },
+    { icon: '🎯', name: 'ألعاب وتحدي' },
+    { icon: '🎮', name: 'جيمنج' },
+    { icon: '📚', name: 'ثقافة وكتب' },
+    { icon: '🌙', name: 'سهرة ليلية' },
+    { icon: '💎', name: 'مجلس كبار الشخصيات' },
+    { icon: '🔥', name: 'ترند ونقاش' },
+    { icon: '❤️', name: 'محبة وصداقة' },
+    { icon: '🌸', name: 'أجواء هادئة' },
+    { icon: '🏆', name: 'بطولات' },
   ];
 
   const SUBSEQUENT_ROOM_COST = 50;
@@ -86,6 +81,32 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
     sounds.playMessageSent();
     const isLiveAudio = roomMode === 'live_audio';
+    const hostSeatUser: User = {
+      id: currentUser.id,
+      name: currentUser.name || 'المضيف',
+      username: currentUser.username || currentUser.id,
+      avatar: currentUser.avatar || '',
+      bio: currentUser.bio || '',
+      country: currentUser.country || 'مصر',
+      countryFlag: currentUser.countryFlag || '🇪🇬',
+      role: currentUser.role || 'member',
+      coins: Number(currentUser.coins || 0),
+      earningsEgp: Number(currentUser.earningsEgp || 0),
+      earningsUsd: Number(currentUser.earningsUsd || 0),
+      vipBadge: currentUser.vipBadge || '',
+      frameStyle: currentUser.frameStyle || '',
+      profileWallpaper: currentUser.profileWallpaper || '',
+      fontPreference: currentUser.fontPreference || 'cairo',
+      isOnline: true,
+      status: currentUser.status || 'online',
+      joinedAt: currentUser.joinedAt || '',
+      gender: currentUser.gender || 'male',
+      level: currentUser.level || 1,
+      likesReceived: currentUser.likesReceived || 0,
+      giftsReceivedCount: currentUser.giftsReceivedCount || 0,
+      verified: Boolean(currentUser.verified),
+    };
+
     const newRoom: Room = {
       id: `room_${Date.now()}`,
       title: title.trim(),
@@ -113,7 +134,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       raisedHandUserIds: [],
       speakers: isLiveAudio
         ? [
-            { seatId: 1, user: currentUser, isMuted: false, isTalking: true, isVideo: false },
+            { seatId: 1, user: hostSeatUser, isMuted: false, isTalking: true, isVideo: false },
             { seatId: 2, user: null, isMuted: false, isTalking: false, isVideo: false },
             { seatId: 3, user: null, isMuted: false, isTalking: false, isVideo: false },
             { seatId: 4, user: null, isMuted: false, isTalking: false, isVideo: false },
@@ -219,23 +240,23 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
             />
           </div>
 
-          {/* Icon / Flag selection */}
+          {/* Room Icon selection */}
           <div>
-            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">علم الدولة أو الأيقونة:</label>
+            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">أيقونة الغرفة:</label>
             <div className="grid grid-cols-5 gap-1.5 max-h-28 overflow-y-auto p-1 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-              {flagOptions.map((item, idx) => (
+              {iconOptions.map((item, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => setIcon(item.flag)}
-                  className={`p-1.5 rounded-lg text-lg border transition-all flex items-center justify-center ${
-                    icon === item.flag
+                  onClick={() => setIcon(item.icon)}
+                  className={`p-1.5 rounded-lg text-lg border transition-all flex items-center justify-center cursor-pointer ${
+                    icon === item.icon
                       ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 scale-105 shadow-sm'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                   title={item.name}
                 >
-                  {item.flag}
+                  {item.icon}
                 </button>
               ))}
             </div>
