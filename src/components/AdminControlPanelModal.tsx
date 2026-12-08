@@ -1135,19 +1135,25 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             </button>
           </div>
 
-          {/* Unified Platform Stats Strip (Identical Source With Main Home) */}
-          <div className="grid grid-cols-3 gap-2 text-[11px]">
-            <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between">
-              <span className="font-bold text-emerald-700">المتصلون الآن</span>
-              <span className="font-black tabular-nums">{(typeof onlineUsersCount === 'number' ? onlineUsersCount : onlineMembersCount).toLocaleString()}</span>
+          {/* Unified Platform Stats Strip (Exact Isolated Counters, Responsive Non-Overlapping Layout) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <div className="px-3.5 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex items-center justify-between gap-3">
+              <span className="font-bold text-emerald-800 whitespace-nowrap">المتصلون الآن</span>
+              <span className="font-black text-base tabular-nums text-emerald-700">
+                {(typeof onlineUsersCount === 'number' ? onlineUsersCount : onlineMembersCount).toLocaleString()}
+              </span>
             </div>
-            <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center justify-between">
-              <span className="font-bold text-indigo-700">إجمالي الأعضاء</span>
-              <span className="font-black tabular-nums">{(typeof registeredUsersCount === 'number' ? registeredUsersCount : usersList.length).toLocaleString()}</span>
+            <div className="px-3.5 py-2.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 flex items-center justify-between gap-3">
+              <span className="font-bold text-indigo-800 whitespace-nowrap">إجمالي الأعضاء</span>
+              <span className="font-black text-base tabular-nums text-indigo-700">
+                {Math.max(0, typeof registeredUsersCount === 'number' ? registeredUsersCount : 0).toLocaleString()}
+              </span>
             </div>
-            <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between">
-              <span className="font-bold text-amber-800">إجمالي الزوار</span>
-              <span className="font-black tabular-nums">{Math.max(cumulativeVisitorsCount ?? 0, registeredUsersCount ?? 0, usersList.length).toLocaleString()}</span>
+            <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center justify-between gap-3">
+              <span className="font-bold text-amber-900 whitespace-nowrap">إجمالي الزوار</span>
+              <span className="font-black text-base tabular-nums text-amber-700">
+                {Math.max(0, cumulativeVisitorsCount ?? 0).toLocaleString()}
+              </span>
             </div>
           </div>
           </div>

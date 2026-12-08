@@ -351,7 +351,9 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
     ? isDarkRoomBg
       ? highlightOpt.darkBoxClass
       : highlightOpt.lightBoxClass
-    : '';
+    : isDarkRoomBg
+    ? 'bg-slate-900/75 border border-white/10 shadow-2xs backdrop-blur-xs'
+    : 'bg-white/88 border border-slate-200/75 shadow-2xs backdrop-blur-xs';
 
   const heartCount = Number(msg.reactions?.['❤️'] || 0);
   const userLikedHeart = msg.userReactions?.[currentUserId] === '❤️';
@@ -363,7 +365,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   return (
     <div
       data-preserve-light={!isDarkRoomBg ? 'true' : undefined}
-      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} ${isSamePrevSender ? 'mt-[1px]' : 'mt-[3px]'} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-[1px] pr-0.5 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
+      className={`chat-msg-row ${isDarkRoomBg ? 'chat-dark-bg' : ''} ${isSamePrevSender ? 'mt-[2px]' : 'mt-[4px]'} flex items-start gap-1.5 justify-start group rounded-xl transition-colors py-1 pr-1 pl-1.5 ${msgTextOutlineClass} ${messageAccentClass} ${
         isHighlightedTarget
           ? isDarkRoomBg
             ? 'bg-sky-400/20 ring-1 ring-sky-400'
@@ -1277,12 +1279,14 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const isNearBottomRef = useRef<boolean>(true);
   const hasInitialScrolledRef = useRef<boolean>(false);
   const loadingOlderGuardRef = useRef<boolean>(false);
+  const scrollBaselineMsgIdRef = useRef<string | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState<boolean>(false);
   const [unreadBelowCount, setUnreadBelowCount] = useState<number>(0);
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;
     isNearBottomRef.current = true;
+    scrollBaselineMsgIdRef.current = null;
     setShowScrollDownBtn(false);
     setUnreadBelowCount(0);
   }, [room.id]);
@@ -1536,15 +1540,19 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom <= 100;
+    const wasNearBottom = isNearBottomRef.current;
     isNearBottomRef.current = nearBottom;
     setShowScrollDownBtn(!nearBottom);
     if (nearBottom) {
+      scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
       setUnreadBelowCount(0);
+    } else if (wasNearBottom) {
+      scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
     }
     if (el.scrollTop < 48 && hasMoreOlderMessages && !isLoadingOlderMessages && onLoadOlderMessages) {
       triggerLoadOlderMessages();
     }
-  }, [hasMoreOlderMessages, isLoadingOlderMessages, onLoadOlderMessages, triggerLoadOlderMessages]);
+  }, [hasMoreOlderMessages, isLoadingOlderMessages, onLoadOlderMessages, triggerLoadOlderMessages, uniqueMessages]);
 
   // Smart auto-scroll to bottom & sound + vibration notification on new incoming messages + mark incoming private messages as read
   const prevMessagesCountRef = useRef(0);
@@ -1555,21 +1563,21 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     const latestId = latestMsg?.id || null;
     const isNewTailMessage = Boolean(latestId && latestId !== prevLastMsgIdRef.current);
 
-    let incomingTailCount = 0;
-    if (isNewTailMessage && prevLastMsgIdRef.current) {
-      const prevIdx = uniqueMessages.findIndex((m) => m.id === prevLastMsgIdRef.current);
-      if (prevIdx >= 0 && prevIdx < uniqueMessages.length - 1) {
-        incomingTailCount = uniqueMessages
-          .slice(prevIdx + 1)
-          .filter(
-            (m) =>
-              m.senderId !== currentUser.id &&
-              m.type !== 'system_welcome' &&
-              m.type !== 'join'
-          ).length;
-      } else if (countIncreased) {
-        incomingTailCount = 1;
-      }
+    if (!isNearBottomRef.current) {
+      const baseId = scrollBaselineMsgIdRef.current;
+      const baseIdx = baseId ? uniqueMessages.findIndex((m) => m.id === baseId) : -1;
+      const exactUnreadBelow =
+        baseIdx >= 0
+          ? uniqueMessages
+              .slice(baseIdx + 1)
+              .filter(
+                (m) =>
+                  m.senderId !== currentUser.id &&
+                  m.type !== 'system_welcome' &&
+                  m.type !== 'join'
+              ).length
+          : 0;
+      setUnreadBelowCount(exactUnreadBelow);
     }
 
     if (countIncreased && isNewTailMessage && latestMsg) {
@@ -1578,9 +1586,6 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         (typeof latestMsg.timestamp === 'number' && Date.now() - latestMsg.timestamp < 15000);
 
       if (latestMsg.senderId !== currentUser.id && isFreshMessage) {
-        if (!isNearBottomRef.current && incomingTailCount > 0) {
-          setUnreadBelowCount((prev) => prev + incomingTailCount);
-        }
         setTypingUsers((prev) =>
           prev.some((u) => u.id === latestMsg.senderId)
             ? prev.filter((u) => u.id !== latestMsg.senderId)
@@ -2585,7 +2590,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               <MessageCircle className="w-3.5 h-3.5" />
               <span className="hidden md:inline">الخاص</span>
               {unreadPrivateCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center border border-white tabular-nums">
+                <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9.5px] leading-none font-black flex items-center justify-center border border-white shadow-xs tabular-nums">
                   {unreadPrivateCount > 99 ? '99+' : unreadPrivateCount}
                 </span>
               )}
@@ -2603,7 +2608,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             >
               <UserPlus className="w-3.5 h-3.5" />
               {pendingFriendRequestsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center border border-white tabular-nums">
+                <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9.5px] leading-none font-black flex items-center justify-center border border-white shadow-xs tabular-nums">
                   {pendingFriendRequestsCount > 99 ? '99+' : pendingFriendRequestsCount}
                 </span>
               )}
@@ -2621,7 +2626,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             >
               <Bell className="w-3.5 h-3.5" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center border border-white tabular-nums">
+                <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9.5px] leading-none font-black flex items-center justify-center border border-white shadow-xs tabular-nums">
                   {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                 </span>
               )}
@@ -3629,6 +3634,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             type="button"
             onClick={() => {
               isNearBottomRef.current = true;
+              scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
               setShowScrollDownBtn(false);
               setUnreadBelowCount(0);
               messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

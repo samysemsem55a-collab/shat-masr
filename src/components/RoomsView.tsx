@@ -28,7 +28,9 @@ import {
   Mic,
   RefreshCw,
   Check,
-  Flag
+  Flag,
+  UserPlus,
+  Search
 } from 'lucide-react';
 import { Room, User, ForumPost, ForumComment, SharedRoomMission, Friend } from '../types/chat';
 import {
@@ -48,12 +50,14 @@ import {
   subscribeToAllRoomsTypingFromRTDB,
   subscribeToAllRoomLastMessages,
   getForumPostById,
-  submitUserReport
+  submitUserReport,
+  sendRoomInvitation
 } from '../services/firebase';
 import { isUserAdminOrOwner } from '../data/seedData';
 import { getRankDisplayMeta } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { StoriesBar } from './StoriesBar';
+import { WhatsAppGroupsPanel } from './WhatsAppGroupsPanel';
 import { compressImageFile } from '../utils/imageCompression';
 import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -95,6 +99,8 @@ interface RoomsViewProps {
   onConsumeForumJump?: () => void;
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeStoryJump?: () => void;
+  allUsers?: User[];
+  friendsList?: Friend[];
 }
 
 
@@ -717,6 +723,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onConsumeForumJump,
   pendingStoryJump = null,
   onConsumeStoryJump,
+  allUsers = [],
+  friendsList: propFriendsList,
 }) => {
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
   const [forumLimit, setForumLimit] = useState<number>(80);
@@ -743,6 +751,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   const [previewSuggestedImage, setPreviewSuggestedImage] = useState<ForumSuggestedImage | null>(null);
   const [reportForumPostModal, setReportForumPostModal] = useState<ForumPost | null>(null);
   const [isSubmittingForumReport, setIsSubmittingForumReport] = useState(false);
+  const [inviteRoomModal, setInviteRoomModal] = useState<Room | null>(null);
+  const [inviteSearch, setInviteSearch] = useState('');
+  const [sentInviteUserIds, setSentInviteUserIds] = useState<Record<string, boolean>>({});
+  const [pendingRoomRequestIds, setPendingRoomRequestIds] = useState<Record<string, boolean>>({});
   const [highlightedPostId, setHighlightedPostId] = useState<string | null>(() => {
     try {
       const p = new URLSearchParams(window.location.search).get('post');
@@ -756,6 +768,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   );
   const forumImageInputRef = React.useRef<HTMLInputElement>(null);
   const isStrictOwner = isUserAdminOrOwner(currentUser);
+  const effectiveFriendsList = propFriendsList && propFriendsList.length > 0 ? propFriendsList : friendsList;
 
   const activeCommentsPost = useMemo(
     () => forumPosts.find((p) => p.id === commentsModalPostId) || null,
@@ -770,22 +783,51 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
     [forumPosts, viewersModalPostId]
   );
 
-  // Public rooms (Egypt 1 & 2) first, followed compactly by member-created text/voice rooms directly above the Forum
-  const visibleRooms = useMemo(() => {
-    const publicPrimary = rooms.filter(
-      (r) => r.id === 'room_egypt' || r.id === 'room_egypt2'
-    );
-    const createdOrLive = rooms.filter(
-      (r) =>
-        r.id !== 'room_egypt' &&
-        r.id !== 'room_egypt2' &&
-        (!r.isPrivate ||
-          isUserAdminOrOwner(currentUser) ||
-          r.ownerId === currentUser.id ||
-          r.hostId === currentUser.id)
-    );
-    return [...publicPrimary, ...createdOrLive];
-  }, [rooms, currentUser]);
+  // Official rooms (Egypt 1 & 2) separated cleanly from Under General ("تحت العام") user voice/text rooms
+  const officialRooms = useMemo(
+    () => rooms.filter((r) => r.id === 'room_egypt' || r.id === 'room_egypt2'),
+    [rooms]
+  );
+
+  const underGeneralRooms = useMemo(
+    () =>
+      rooms.filter(
+        (r) => r.id !== 'room_egypt' && r.id !== 'room_egypt2' && !r.isClosed
+      ),
+    [rooms]
+  );
+
+  const inviteCandidates = useMemo(() => {
+    const map = new Map<string, User>();
+    const onlineSet = new Set(onlineUsers.map((u) => u.id));
+    allUsers.forEach((u) => {
+      if (u?.id && u.id !== currentUser.id) map.set(u.id, u);
+    });
+    onlineUsers.forEach((u) => {
+      if (u?.id && u.id !== currentUser.id) map.set(u.id, { ...map.get(u.id), ...u });
+    });
+    effectiveFriendsList.forEach((f) => {
+      const fid = f.friendId || f.id;
+      if (!fid || fid === currentUser.id || map.has(fid)) return;
+      map.set(fid, {
+        id: fid,
+        name: f.name,
+        username: f.name,
+        avatar: f.avatar || '',
+        countryFlag: f.countryFlag || '🇪🇬',
+        role: (f.role as User['role']) || 'member',
+        vipBadge: f.vipBadge || '',
+        coins: 0,
+        earningsEgp: 0,
+        status: onlineSet.has(fid) ? 'online' : 'offline',
+      } as User);
+    });
+    const q = inviteSearch.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter((u) => !q || `${u.name || ''} ${u.username || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => Number(onlineSet.has(b.id)) - Number(onlineSet.has(a.id)))
+      .slice(0, 50);
+  }, [allUsers, onlineUsers, effectiveFriendsList, currentUser.id, inviteSearch]);
 
   const onlineUserIds = useMemo(() => new Set(onlineUsers.map(u => u.id)), [onlineUsers]);
   const isOwner = isUserAdminOrOwner(currentUser) || currentUser.role === 'admin';
@@ -1251,13 +1293,11 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {visibleRooms.map((room) => {
+        {/* Primary Official Rooms Grid (Egypt 1 & Egypt 2) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {officialRooms.map((room) => {
             const isEgypt1 = room.id === 'room_egypt';
-            const isLiveAudio = room.roomType === 'live_audio' || room.category === 'live_audio';
-            const gradientTheme = isLiveAudio
-              ? 'from-[#4c1d95]/95 via-[#6d28d9]/90 to-[#be185d]/95 border-purple-300/50'
-              : isEgypt1
+            const gradientTheme = isEgypt1
               ? 'from-[#881337]/95 via-[#be123c]/90 to-[#d97706]/95 border-amber-300/65'
               : 'from-[#0c4a6e]/95 via-[#1d4ed8]/90 to-[#0f766e]/95 border-sky-300/50';
             const coverBgImage = isEgypt1
@@ -1292,11 +1332,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                 onClick={() => {
                   onSelectRoom(room);
                 }}
-                className={`group relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${gradientTheme} border p-2.5 min-h-[78px] sm:min-h-[86px] text-white shadow-sm hover:shadow-lg hover:brightness-105 active:scale-[0.99] transition-all flex flex-col justify-between gap-1 ${
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${gradientTheme} border p-3 min-h-[104px] text-white shadow-sm hover:shadow-lg hover:brightness-105 active:scale-[0.99] transition-all flex flex-col justify-between gap-1.5 ${
                   isRoomPulsing ? 'ring-2 ring-amber-300/75 shadow-[0_6px_22px_rgba(251,191,36,0.28)]' : ''
                 }`}
               >
-                {/* Atmospheric Cover Image Layer */}
                 <div
                   aria-hidden="true"
                   style={{
@@ -1311,16 +1350,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-transparent pointer-events-none"
                 />
 
-                {/* Top Cover Header: Status + Centered Large Room Title + Live Online Pill */}
                 <div className="relative z-10 flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      {isLiveAudio && (
-                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[9.5px] font-black shrink-0 animate-pulse shadow-xs">
-                          <Radio className="w-2.5 h-2.5" />
-                          <span>صوت مباشر 🎙️</span>
-                        </span>
-                      )}
                       {isRoomPulsing && (
                         <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9.5px] font-black shrink-0 shadow-xs motion-safe:animate-pulse tabular-nums">
                           <span>{newMsgCount > 1 ? `نشط +${formattedNewMsgCount} 🔥` : 'نشط الآن 🔥'}</span>
@@ -1346,14 +1378,10 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     </span>
                   </div>
 
-                  {/* Centered Large Room Title & Description / Live Typing */}
-                  <div className="text-center px-1 py-0.5 space-y-0.5">
-                    <h3 className="text-base sm:text-lg font-black tracking-tight text-white drop-shadow-sm truncate">
-                      {room.id === 'room_egypt'
-                        ? 'روم مصر 1'
-                        : room.id === 'room_egypt2'
-                        ? 'روم مصر 2'
-                        : room.title}
+                  {/* Centered Enlarged Room Title & Live Typing */}
+                  <div className="text-center px-1 py-1 space-y-0.5">
+                    <h3 className="text-lg sm:text-xl font-black tracking-tight text-white drop-shadow-sm truncate">
+                      {room.id === 'room_egypt' ? 'روم مصر 1' : 'روم مصر 2'}
                     </h3>
                     <AnimatePresence mode="wait" initial={false}>
                       {roomTypingUsers.length > 0 ? (
@@ -1366,11 +1394,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                           aria-live="polite"
                           className="inline-flex items-center justify-center gap-1.5 max-w-full px-2.5 py-0.5 rounded-full bg-emerald-400/25 border border-emerald-200/55 text-emerald-50 text-[10px] font-black shadow-2xs mx-auto"
                         >
-                          <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
-                            <span className="w-1 h-1 rounded-full bg-emerald-200 animate-bounce [animation-delay:0ms]" />
-                            <span className="w-1 h-1 rounded-full bg-emerald-100 animate-bounce [animation-delay:150ms]" />
-                            <span className="w-1 h-1 rounded-full bg-white animate-bounce [animation-delay:300ms]" />
-                          </span>
                           <span className="truncate">{roomTypingText}</span>
                         </motion.div>
                       ) : (
@@ -1389,7 +1412,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   </div>
                 </div>
 
-                {/* Live Room Last Message Preview */}
                 {room.lastMessage?.content ? (
                   <div className="relative z-10 flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/30 backdrop-blur-xs border border-white/20 text-[10.5px] text-white/95 truncate shadow-2xs">
                     <span className="font-black text-amber-300 shrink-0">{room.lastMessage.senderName}:</span>
@@ -1401,88 +1423,170 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   </div>
                 )}
 
-                {/* Bottom Cover Footer & Full-Width Enter Room CTA */}
-                <div className="relative z-10 flex flex-col gap-1.5 pt-1.5 border-t border-white/15">
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-white/85">
-                    <span className="truncate">
-                      {room.isLocked
-                        ? 'دخول المديرين فقط'
-                        : isEgypt1
-                        ? 'تجمع المصريين الرئيسي ✨'
-                        : room.isPrivate
-                        ? '🔒 غرفة خاصة'
-                        : '✨ سهر وتعارف على مدار الساعة'}
-                    </span>
-
-                    {onCloseRoom &&
-                      room.id !== 'room_egypt' &&
-                      room.id !== 'room_egypt2' &&
-                      (isOwner || room.ownerId === currentUser.id || room.hostId === currentUser.id) && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmCloseRoom(room);
-                          }}
-                          className="px-2 py-1 rounded-lg bg-rose-600/90 hover:bg-rose-700 border border-rose-200/50 text-white font-black text-[10px] flex items-center gap-1 shrink-0 transition cursor-pointer shadow-xs"
-                          title="إغلاق الغرفة نهائياً"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>إغلاق الغرفة</span>
-                        </button>
-                      )}
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 w-full">
-                    {onRequestJoinRoom &&
-                      Boolean(room.isPrivate) &&
-                      !isOwner &&
-                      room.ownerId !== currentUser.id &&
-                      room.hostId !== currentUser.id && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRequestJoinRoom(room);
-                          }}
-                          className="w-full py-1.5 rounded-xl bg-black/35 hover:bg-black/50 border border-white/30 text-white font-black text-[11px] transition cursor-pointer"
-                          title="إرسال طلب انضمام لمالك الغرفة"
-                        >
-                          طلب انضمام
-                        </button>
-                      )}
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectRoom(room);
-                      }}
-                      className={`w-full py-2 px-4 rounded-xl font-black text-xs sm:text-[13px] flex items-center justify-center gap-1.5 shadow-sm transition-transform group-hover:scale-[1.01] cursor-pointer ${
-                        room.isLocked && !canManageThisRoom
-                          ? 'bg-white/95 text-rose-700'
-                          : `bg-white ${ctaColor}`
-                      }`}
-                    >
-                      {room.isLocked && !canManageThisRoom ? (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>مقفلة</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>دخول الغرفة</span>
-                          {room.isLocked ? <Lock className="w-3.5 h-3.5" /> : <ArrowLeft className="w-3.5 h-3.5" />}
-                        </>
-                      )}
-                    </button>
-                  </div>
+                <div className="relative z-10 pt-1 border-t border-white/15">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectRoom(room);
+                    }}
+                    className={`w-full py-2 px-4 rounded-xl font-black text-xs sm:text-[13px] flex items-center justify-center gap-1.5 shadow-sm transition-transform group-hover:scale-[1.01] cursor-pointer ${
+                      room.isLocked && !canManageThisRoom
+                        ? 'bg-white/95 text-rose-700'
+                        : `bg-white ${ctaColor}`
+                    }`}
+                  >
+                    {room.isLocked && !canManageThisRoom ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>مقفلة</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>دخول الغرفة</span>
+                        {room.isLocked ? <Lock className="w-3.5 h-3.5" /> : <ArrowLeft className="w-3.5 h-3.5" />}
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             );
           })}
         </div>
+
+        {/* Dedicated "تحت العام" (Under General) Section for Member Text & Voice Rooms */}
+        {underGeneralRooms.length > 0 && (
+          <div dir="rtl" className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-purple-600 animate-pulse" />
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                  تحت العام — غرف الأعضاء الصوتية والدردشة
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 text-[10px] font-black tabular-nums">
+                  {underGeneralRooms.length}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {underGeneralRooms.map((room) => {
+                const isLiveAudio = room.roomType === 'live_audio' || room.category === 'live_audio';
+                const canManageThisRoom =
+                  isOwner ||
+                  room.ownerId === currentUser.id ||
+                  room.hostId === currentUser.id ||
+                  (room.moderators || []).includes(currentUser.id);
+                const isAllowed =
+                  !room.isPrivate ||
+                  canManageThisRoom ||
+                  (room.allowedUserIds || []).includes(currentUser.id);
+                const alreadyRequested = Boolean(
+                  pendingRoomRequestIds[room.id] ||
+                    (room.joinRequests || []).some((r) => r.userId === currentUser.id)
+                );
+
+                return (
+                  <div
+                    key={room.id}
+                    className={`rounded-2xl p-2.5 border shadow-xs flex flex-col justify-between gap-2 text-white ${
+                      isLiveAudio
+                        ? 'bg-gradient-to-br from-[#4c1d95] via-[#6d28d9] to-[#be185d] border-purple-300/40'
+                        : 'bg-gradient-to-br from-slate-800 via-indigo-900 to-slate-900 border-indigo-400/35'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-black shrink-0 ${
+                            isLiveAudio ? 'bg-rose-500 text-white' : 'bg-indigo-500/80 text-white'
+                          }`}
+                        >
+                          {isLiveAudio ? <Radio className="w-2.5 h-2.5" /> : <MessageSquare className="w-2.5 h-2.5" />}
+                          <span>{isLiveAudio ? 'غرفة صوتية 🎙️' : 'غرفة دردشة 💬'}</span>
+                        </span>
+                        {room.isPrivate && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-black/35 border border-white/25 text-[9.5px] font-black shrink-0">
+                            🔒 خاصة
+                          </span>
+                        )}
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-black/35 text-[10px] font-black shrink-0 tabular-nums">
+                        {Math.max(0, room.activeUsers || 0)} متصل
+                      </span>
+                    </div>
+
+                    <div className="text-center px-1">
+                      <h4 className="text-sm sm:text-base font-black text-white truncate">{room.title}</h4>
+                      <p className="text-[10.5px] text-white/85 truncate">{room.description}</p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-white/15">
+                      {!isAllowed && onRequestJoinRoom ? (
+                        <button
+                          type="button"
+                          disabled={alreadyRequested}
+                          onClick={() => {
+                            setPendingRoomRequestIds((prev) => ({ ...prev, [room.id]: true }));
+                            onRequestJoinRoom(room);
+                          }}
+                          className="flex-1 py-1.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-white/25 disabled:text-white text-slate-950 font-black text-[11px] transition cursor-pointer"
+                        >
+                          {alreadyRequested ? 'تم إرسال الطلب ⏳' : 'طلب انضمام'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectRoom(room)}
+                          className="flex-1 py-1.5 px-3 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-[11px] flex items-center justify-center gap-1 transition cursor-pointer"
+                        >
+                          <span>دخول الغرفة</span>
+                          <ArrowLeft className="w-3 h-3" />
+                        </button>
+                      )}
+
+                      {canManageThisRoom && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInviteRoomModal(room);
+                            setInviteSearch('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 border border-white/25 text-white font-black text-[11px] flex items-center gap-1 shrink-0 transition cursor-pointer"
+                          title="دعوة أصدقاء للغرفة"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>دعوة</span>
+                        </button>
+                      )}
+
+                      {onCloseRoom && (isOwner || room.ownerId === currentUser.id || room.hostId === currentUser.id) && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCloseRoom(room)}
+                          className="p-1.5 rounded-xl bg-rose-600/90 hover:bg-rose-700 text-white shrink-0 transition cursor-pointer"
+                          title="إغلاق الغرفة نهائياً"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* 2.5 WhatsApp-Style Groups Panel (RTDB) */}
+      <WhatsAppGroupsPanel
+        currentUser={currentUser}
+        onlineUsers={onlineUsers}
+        allUsers={allUsers}
+        friendsList={effectiveFriendsList}
+        onOpenUserProfile={onOpenUserProfile}
+      />
 
       {/* Collapsible Mobile Shared Daily Missions Panel */}
       {!isStrictOwner && showMobileMissions && (
@@ -1536,32 +1640,30 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         <div className={`${isStrictOwner ? 'lg:col-span-12' : 'lg:col-span-8'} space-y-3`}>
           {/* Soft Gold/Purple Forum Header Banner Strip + Clean Neutral Body/Composer/Feed */}
           <div className="bg-white dark:bg-slate-900 border border-purple-200/70 dark:border-purple-900/50 rounded-2xl overflow-hidden shadow-sm">
-            {/* Soft Gold & Purple Forum Header Banner Strip */}
-            <div className="relative overflow-hidden bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] px-3.5 py-3 text-[#2A1747] dark:text-amber-50 border-b border-purple-200/70 dark:border-amber-700/35">
-              <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="min-w-0">
-                    <h1 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-50 flex items-center gap-1.5">
-                      <span>منتدى شات مصر</span>
-                    </h1>
-                    <p className="text-[10.5px] text-purple-900/80 dark:text-amber-100/80 mt-0.5 font-semibold">
-                      شارك خاطرة تعارف، صورة لطيفة، أو ابدأ محادثة خاصة فورية 🌸
-                    </p>
-                  </div>
+            {/* Centered Rich High-Contrast Forum Header Banner */}
+            <div className="relative overflow-hidden bg-gradient-to-l from-indigo-900 via-purple-800 to-amber-700 px-4 py-3.5 text-white border-b border-amber-300/30">
+              <div className="relative z-10 flex flex-col items-center justify-center text-center gap-2">
+                <div>
+                  <h1 className="text-base sm:text-lg font-black text-white drop-shadow-xs">
+                    منتدى شات مصر
+                  </h1>
+                  <p className="text-[11px] text-amber-100/95 mt-0.5 font-semibold">
+                    شارك خاطرة تعارف، صورة لطيفة، أو ابدأ محادثة خاصة فورية 🌸
+                  </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-center gap-2">
                   {unreadForumNotifsCount > 0 && (
                     <button
                       type="button"
                       onClick={() => onOpenNotifications?.()}
-                      className="px-2.5 py-1 rounded-full bg-white dark:bg-white/15 text-purple-900 dark:text-amber-100 hover:bg-purple-50 border border-purple-200/80 dark:border-white/20 text-[10px] font-black flex items-center gap-1 shadow-xs tabular-nums cursor-pointer transition"
+                      className="px-2.5 py-1 rounded-full bg-white/20 hover:bg-white/30 text-white border border-white/30 text-[10.5px] font-black flex items-center gap-1 shadow-xs tabular-nums cursor-pointer transition"
                       title="عرض إشعارات المنتدى غير المقروءة"
                     >
                       <span>🔔</span>
                       <span>{unreadForumNotifsCount > 99 ? '99+' : unreadForumNotifsCount}</span>
                     </button>
                   )}
-                  <span className="px-2.5 py-1 rounded-full bg-white/85 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-[#2A1747] dark:text-amber-50 text-[10px] font-black shadow-2xs">
+                  <span className="px-3 py-1 rounded-full bg-black/25 border border-white/25 text-white text-[10.5px] font-black shadow-2xs tabular-nums">
                     {filteredPosts.length} مشاركة
                   </span>
                 </div>
@@ -2529,6 +2631,89 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   <span>🚩</span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Room Invitation Modal (for hosts/creators of Under General rooms) */}
+      {inviteRoomModal && (
+        <div
+          dir="rtl"
+          onClick={() => setInviteRoomModal(null)}
+          className="fixed inset-0 z-[218] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-900/60 rounded-3xl p-4 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserPlus className="w-4 h-4 text-purple-600 shrink-0" />
+                <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                  دعوة إلى: {inviteRoomModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteRoomModal(null)}
+                className="p-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={inviteSearch}
+                onChange={(e) => setInviteSearch(e.target.value)}
+                placeholder="ابحث عن صديق أو عضو لدعوته..."
+                className="w-full pr-8 pl-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="max-h-64 overflow-y-auto space-y-1.5">
+              {inviteCandidates.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-6">لا يوجد أعضاء متاحون للدعوة حالياً</p>
+              ) : (
+                inviteCandidates.map((target) => {
+                  const invKey = `${inviteRoomModal.id}_${target.id}`;
+                  const alreadySent = Boolean(sentInviteUserIds[invKey]);
+                  return (
+                    <div
+                      key={target.id}
+                      className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AvatarWithFrame user={target} size="xs" showOnlineDot />
+                        <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                          {target.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={alreadySent}
+                        onClick={async () => {
+                          setSentInviteUserIds((prev) => ({ ...prev, [invKey]: true }));
+                          await sendRoomInvitation({
+                            roomId: inviteRoomModal.id,
+                            roomTitle: inviteRoomModal.title,
+                            isPrivate: inviteRoomModal.isPrivate,
+                            fromUser: currentUser,
+                            targetUserId: target.id,
+                          });
+                          toast.success(`تم إرسال الدعوة إلى ${target.name} ✉️`);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:bg-emerald-600 text-white text-[11px] font-black shrink-0 cursor-pointer transition"
+                      >
+                        {alreadySent ? 'تمت الدعوة ✓' : 'إرسال دعوة'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

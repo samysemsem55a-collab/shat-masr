@@ -34,7 +34,9 @@ import {
   Download,
   ChevronDown,
   Camera,
-  MapPin
+  MapPin,
+  Share2,
+  Check
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User, Message, Friend, GiftItem, UnreadSenderSummary } from '../types/chat';
@@ -45,7 +47,10 @@ import {
   subscribeToDirectMessages, 
   getConversationId,
   sendDirectMessage, 
+  sendFirestoreMessage,
   deleteDirectMessage,
+  hideDirectMessageForUser,
+  toggleDirectMessageReaction,
   subscribeToFriendsList,
   subscribeToUserRecentDirectChats,
   markDirectMessagesAsRead,
@@ -206,6 +211,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const isNearBottomRef = useRef<boolean>(true);
   const hasInitialScrolledRef = useRef<boolean>(false);
   const prevLastDmIdRef = useRef<string | null>(null);
+  const scrollBaselineMsgIdRef = useRef<string | null>(null);
   const [showScrollDownBtn, setShowScrollDownBtn] = useState(false);
   const [unreadBelowCount, setUnreadBelowCount] = useState(0);
   const [unreadDividerBeforeMsgId, setUnreadDividerBeforeMsgId] = useState<string | null>(null);
@@ -252,6 +258,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     isNearBottomRef.current = true;
     hasInitialScrolledRef.current = false;
     prevLastDmIdRef.current = null;
+    scrollBaselineMsgIdRef.current = null;
   }, [activeContact?.id]);
 
   useEffect(() => {
@@ -696,16 +703,80 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     }
   };
 
-  // Message deletion & Context Menu
+  // Filter out legacy placeholder welcome messages & per-user hidden messages
+  const visibleMessages = React.useMemo(() => {
+    return messages.filter((m) => {
+      if (m.hiddenFor && m.hiddenFor[currentUser.id]) return false;
+      const body = (m.content || m.text || '').trim();
+      if (m.type === 'system_welcome' && body === 'يمكنكما التواصل الآن') return false;
+      return true;
+    });
+  }, [messages, currentUser.id]);
+
+  // Message deletion & WhatsApp-style Long-Press Action Sheet States
   const [activeContextMenu, setActiveContextMenu] = useState<{ msg: Message; x: number; y: number } | null>(null);
+  const [showExtendedReactions, setShowExtendedReactions] = useState(false);
+  const [selectTextModalMsg, setSelectTextModalMsg] = useState<Message | null>(null);
+  const [forwardModalMsg, setForwardModalMsg] = useState<Message | null>(null);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [isForwarding, setIsForwarding] = useState(false);
+  const [reportDmModalMsg, setReportDmModalMsg] = useState<Message | null>(null);
+  const [isReportingDm, setIsReportingDm] = useState(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const forwardTargetUsers = React.useMemo(() => {
+    const map = new Map<string, { id: string; name: string; avatar: string; role?: User['role'] }>();
+    const addCandidate = (u?: Partial<User> | null) => {
+      if (!u?.id || u.id === currentUser.id) return;
+      if (!map.has(u.id)) {
+        map.set(u.id, {
+          id: u.id,
+          name: u.name || u.username || 'عضو شات مصر',
+          avatar: u.avatar || '',
+          role: u.role || 'member',
+        });
+      }
+    };
+    recentChats.forEach((c: any) =>
+      addCandidate({ id: c.peerId || c.id, name: c.peerName || c.name, avatar: c.peerAvatar || c.avatar })
+    );
+    friendsList.forEach((f) =>
+      addCandidate({
+        id: f.friendId || f.id,
+        name: f.name,
+        avatar: f.avatar,
+        role: (f.role as User['role']) || 'member',
+      })
+    );
+    globalOnlineUsers.forEach((u) => addCandidate(u));
+    allRegisteredUsers.forEach((u) => addCandidate(u));
+
+    const q = forwardSearch.trim().toLowerCase();
+    return Array.from(map.values())
+      .filter((u) => !q || u.name.toLowerCase().includes(q))
+      .slice(0, 40);
+  }, [recentChats, friendsList, globalOnlineUsers, allRegisteredUsers, currentUser.id, forwardSearch]);
 
   const handleDeleteMessage = async (msgId: string) => {
     if (!activeContact) return;
     setActiveContextMenu(null);
+    setShowExtendedReactions(false);
     setMessages(prev => prev.filter(m => m.id !== msgId));
     await deleteDirectMessage(currentUser.id, activeContact.id, msgId);
-    toast.success('تم حذف الرسالة 🗑️');
+    toast.success('تم حذف الرسالة للجميع 🗑️');
+  };
+
+  const handleHideMessageForMe = async (msgId: string) => {
+    if (!activeContact) return;
+    setActiveContextMenu(null);
+    setShowExtendedReactions(false);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId ? { ...m, hiddenFor: { ...(m.hiddenFor || {}), [currentUser.id]: true } } : m
+      )
+    );
+    await hideDirectMessageForUser(currentUser.id, activeContact.id, msgId, currentUser.id);
+    toast.success('تم حذف الرسالة لديك فقط 🗑️');
   };
 
   const handleMessagesScroll = () => {
@@ -713,10 +784,14 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom <= 100;
+    const wasNearBottom = isNearBottomRef.current;
     isNearBottomRef.current = nearBottom;
     setShowScrollDownBtn(!nearBottom);
     if (nearBottom) {
+      scrollBaselineMsgIdRef.current = visibleMessages[visibleMessages.length - 1]?.id || null;
       setUnreadBelowCount(0);
+    } else if (wasNearBottom) {
+      scrollBaselineMsgIdRef.current = visibleMessages[visibleMessages.length - 1]?.id || null;
     }
     if (el.scrollTop < 48 && hasMoreOlderDm && !isLoadingOlderDm) {
       triggerLoadOlderDm();
@@ -726,6 +801,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   useEffect(() => {
     setShowScrollDownBtn(false);
     setUnreadBelowCount(0);
+    scrollBaselineMsgIdRef.current = null;
   }, [activeContact?.id]);
 
   useEffect(() => {
@@ -744,13 +820,14 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   }, [activeContact?.id]);
 
   useEffect(() => {
-    if (!activeContact || messages.length === 0) return;
-    const lastMsg = messages[messages.length - 1];
+    if (!activeContact || visibleMessages.length === 0) return;
+    const lastMsg = visibleMessages[visibleMessages.length - 1];
     const lastId = lastMsg?.id || null;
     const isOwnLastMsg = lastMsg?.senderId === currentUser.id;
     if (!hasInitialScrolledRef.current) {
       hasInitialScrolledRef.current = true;
       prevLastDmIdRef.current = lastId;
+      scrollBaselineMsgIdRef.current = lastId;
       isNearBottomRef.current = true;
       setUnreadBelowCount(0);
       requestAnimationFrame(() => {
@@ -758,16 +835,26 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       });
       return;
     }
-    if (lastId && lastId !== prevLastDmIdRef.current) {
+    if (isNearBottomRef.current || isOwnLastMsg) {
       prevLastDmIdRef.current = lastId;
-      if (isNearBottomRef.current || isOwnLastMsg) {
-        setUnreadBelowCount(0);
+      scrollBaselineMsgIdRef.current = lastId;
+      setUnreadBelowCount(0);
+      if (lastId && lastId !== prevLastDmIdRef.current) {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      } else {
-        setUnreadBelowCount((prev) => prev + 1);
+      } else if (isOwnLastMsg) {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }
+    } else {
+      const baseId = scrollBaselineMsgIdRef.current;
+      const baseIdx = baseId ? visibleMessages.findIndex((m) => m.id === baseId) : -1;
+      const deltaUnread =
+        baseIdx >= 0
+          ? visibleMessages.slice(baseIdx + 1).filter((m) => m.senderId !== currentUser.id).length
+          : 0;
+      setUnreadBelowCount(deltaUnread);
+      prevLastDmIdRef.current = lastId;
     }
-  }, [messages, activeContact?.id, currentUser.id]);
+  }, [visibleMessages, activeContact?.id, currentUser.id]);
 
   // Close Emoji/Sticker drawer when clicking outside
   useEffect(() => {
@@ -2065,11 +2152,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             )}
             {(() => {
               const filteredMessages = messageSearchQuery.trim()
-                ? messages.filter(m =>
+                ? visibleMessages.filter(m =>
                     (m.content || m.text || '').toLowerCase().includes(messageSearchQuery.trim().toLowerCase()) ||
                     (m.senderName || '').toLowerCase().includes(messageSearchQuery.trim().toLowerCase())
                   )
-                : messages;
+                : visibleMessages;
 
               if (filteredMessages.length === 0) {
                 return (
@@ -2078,7 +2165,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   💬
                 </div>
                 <h4 className="text-xs sm:text-sm font-black text-slate-900 bg-white/85 px-3 py-1 rounded-full border border-slate-200">
-                  {messageSearchQuery.trim() ? 'لا توجد رسائل مطابقة للبحث' : 'محادثة خاصة جديدة ومشفرة'}
+                  {messageSearchQuery.trim() ? 'لا توجد رسائل مطابقة للبحث' : 'يمكنكما التواصل الآن'}
                 </h4>
                 <p className="text-[11px] text-slate-600 max-w-xs leading-relaxed bg-white/85 px-3 py-2 rounded-2xl border border-slate-200/80 shadow-xs">
                   {messageSearchQuery.trim()
@@ -2435,6 +2522,42 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                         />
                       )}
                     </div>
+
+                    {msg.reactions && Object.entries(msg.reactions).some(([, c]) => c > 0) && (
+                      <div className="flex flex-wrap items-center gap-1 pt-1">
+                        {Object.entries(msg.reactions)
+                          .filter(([, count]) => count > 0)
+                          .map(([emoji, count]) => {
+                            const myReacted = msg.userReactions?.[currentUser.id] === emoji;
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleDirectMessageReaction(
+                                    currentUser.id,
+                                    activeContact.id,
+                                    msg.id,
+                                    emoji,
+                                    currentUser.id,
+                                    currentUser.name,
+                                    msg
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10.5px] font-bold border shadow-2xs transition cursor-pointer ${
+                                  myReacted
+                                    ? 'bg-amber-100 border-amber-400 text-slate-900'
+                                    : 'bg-white/90 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                                }`}
+                              >
+                                <span>{emoji}</span>
+                                <span className="tabular-nums">{count}</span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
                   </div>
                 </div>
                 </React.Fragment>
@@ -2478,6 +2601,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               type="button"
               onClick={() => {
                 isNearBottomRef.current = true;
+                scrollBaselineMsgIdRef.current = visibleMessages[visibleMessages.length - 1]?.id || null;
                 setShowScrollDownBtn(false);
                 setUnreadBelowCount(0);
                 messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -2699,69 +2823,419 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             )}
           </div>
 
-          {/* Floating Message Action Context Menu (Modern Light Theme) */}
+          {/* WhatsApp/Messenger-Style Long-Press Action Sheet */}
           {activeContextMenu && (
-            <div 
-              className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in"
-              onClick={() => setActiveContextMenu(null)}
+            <div
+              dir="rtl"
+              className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-xs p-2 sm:p-4 animate-in fade-in"
+              onClick={() => {
+                setActiveContextMenu(null);
+                setShowExtendedReactions(false);
+              }}
             >
-              <div 
-                className="w-full max-w-xs bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xl space-y-2 text-right animate-in zoom-in-95"
+              <div
+                className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-4 shadow-2xl space-y-3 text-right animate-in zoom-in-95"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                  <span className="text-xs font-black text-slate-800">خيارات الرسالة</span>
-                  <button onClick={() => setActiveContextMenu(null)} className="text-slate-400 hover:text-slate-800 p-1">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                {/* Emoji Reaction Bar */}
+                <div className="space-y-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-1 bg-slate-50 dark:bg-slate-800/80 rounded-2xl px-2 py-1.5">
+                    {(['❤️', '😂', '😮', '😢', '😡', '👍'] as const).map((emoji) => {
+                      const activeReact = activeContextMenu.msg.userReactions?.[currentUser.id] === emoji;
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={async () => {
+                            const target = activeContextMenu.msg;
+                            setActiveContextMenu(null);
+                            setShowExtendedReactions(false);
+                            await toggleDirectMessageReaction(
+                              currentUser.id,
+                              activeContact.id,
+                              target.id,
+                              emoji,
+                              currentUser.id,
+                              currentUser.name,
+                              target
+                            );
+                          }}
+                          className={`w-9 h-9 rounded-full flex items-center justify-center text-lg transition-transform hover:scale-125 active:scale-95 cursor-pointer ${
+                            activeReact ? 'bg-amber-200/80 dark:bg-amber-500/30 ring-2 ring-amber-400' : ''
+                          }`}
+                        >
+                          {emoji}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setShowExtendedReactions((v) => !v)}
+                      className="w-8 h-8 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-black flex items-center justify-center cursor-pointer"
+                      title="المزيد من الإيموجي"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {showExtendedReactions && (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl p-2">
+                      {['🔥', '👏', '🙏', '🎉', '💔', '😍', '🤝', '🌟'].map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={async () => {
+                            const target = activeContextMenu.msg;
+                            setActiveContextMenu(null);
+                            setShowExtendedReactions(false);
+                            await toggleDirectMessageReaction(
+                              currentUser.id,
+                              activeContact.id,
+                              target.id,
+                              em,
+                              currentUser.id,
+                              currentUser.name,
+                              target
+                            );
+                          }}
+                          className="w-8 h-8 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center text-base cursor-pointer"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Reply Option */}
+                {/* Primary Actions */}
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetMsg = activeContextMenu.msg;
+                      setActiveContextMenu(null);
+                      setShowExtendedReactions(false);
+                      triggerReplyTo(targetMsg);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Reply className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+                    <span>رد</span>
+                  </button>
+
+                  {Boolean(activeContextMenu.msg.content || activeContextMenu.msg.text) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const textToCopy = activeContextMenu.msg.content || activeContextMenu.msg.text || '';
+                          navigator.clipboard.writeText(textToCopy);
+                          setActiveContextMenu(null);
+                          setShowExtendedReactions(false);
+                          toast.success('تم نسخ نص الرسالة 📋');
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                      >
+                        <Copy className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                        <span>نسخ</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeContextMenu.msg;
+                          setActiveContextMenu(null);
+                          setShowExtendedReactions(false);
+                          setSelectTextModalMsg(target);
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                      >
+                        <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>تحديد نص</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = activeContextMenu.msg;
+                      setActiveContextMenu(null);
+                      setShowExtendedReactions(false);
+                      setForwardSearch('');
+                      setForwardModalMsg(target);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                    <span>إعادة توجيه</span>
+                  </button>
+
+                  {activeContextMenu.msg.senderId !== currentUser.id && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = activeContextMenu.msg;
+                        setActiveContextMenu(null);
+                        setShowExtendedReactions(false);
+                        setReportDmModalMsg(target);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>إبلاغ عن إساءة</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleHideMessageForMe(activeContextMenu.msg.id)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 text-rose-500" />
+                    <span>حذف لديّ فقط</span>
+                  </button>
+
+                  {activeContextMenu.msg.senderId === currentUser.id && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMessage(activeContextMenu.msg.id)}
+                      className="w-full px-3 py-2.5 rounded-xl bg-red-100 hover:bg-red-200 dark:bg-red-950/60 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-200 text-xs font-black flex items-center gap-2.5 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-red-600" />
+                      <span>حذف للجميع (نهائياً)</span>
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
-                    const targetMsg = activeContextMenu.msg;
                     setActiveContextMenu(null);
-                    triggerReplyTo(targetMsg);
+                    setShowExtendedReactions(false);
                   }}
-                  className="w-full px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold flex items-center gap-2 transition min-h-[40px]"
-                >
-                  <Reply className="w-4 h-4 text-indigo-600" />
-                  <span>رد على هذه الرسالة</span>
-                </button>
-
-                {/* Copy Text Option */}
-                {activeContextMenu.msg.content && (
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(activeContextMenu.msg.content);
-                      setActiveContextMenu(null);
-                      toast.success('تم نسخ نص الرسالة 📋');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold flex items-center gap-2 transition min-h-[40px]"
-                  >
-                    <Copy className="w-4 h-4 text-indigo-600" />
-                    <span>نسخ نص الرسالة</span>
-                  </button>
-                )}
-
-                {/* Delete Message Option */}
-                {(activeContextMenu.msg.senderId === currentUser.id) && (
-                  <button
-                    onClick={() => handleDeleteMessage(activeContextMenu.msg.id)}
-                    className="w-full px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-2 transition min-h-[40px]"
-                  >
-                    <Trash2 className="w-4 h-4 text-red-600" />
-                    <span>حذف الرسالة نهائياً (للطرفين) 🗑️</span>
-                  </button>
-                )}
-
-                <button
-                  onClick={() => setActiveContextMenu(null)}
-                  className="w-full py-2 text-center text-xs text-slate-500 hover:text-slate-800 font-bold"
+                  className="w-full py-2 text-center text-xs text-slate-500 hover:text-slate-800 dark:hover:text-white font-black cursor-pointer"
                 >
                   إلغاء
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Select Text Modal */}
+          {selectTextModalMsg && (
+            <div
+              dir="rtl"
+              onClick={() => setSelectTextModalMsg(null)}
+              className="fixed inset-0 z-[210] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-4 shadow-2xl space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white">تحديد ونسخ جزء من النص</h3>
+                  <button
+                    type="button"
+                    onClick={() => setSelectTextModalMsg(null)}
+                    className="p-1 rounded-full bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <textarea
+                  readOnly
+                  rows={5}
+                  value={selectTextModalMsg.content || selectTextModalMsg.text || ''}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white leading-relaxed select-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(selectTextModalMsg.content || selectTextModalMsg.text || '');
+                    setSelectTextModalMsg(null);
+                    toast.success('تم نسخ النص بالكامل 📋');
+                  }}
+                  className="w-full py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black cursor-pointer"
+                >
+                  نسخ النص بالكامل
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Forward Message Modal */}
+          {forwardModalMsg && (
+            <div
+              dir="rtl"
+              onClick={() => !isForwarding && setForwardModalMsg(null)}
+              className="fixed inset-0 z-[212] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm bg-white dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-3xl p-4 shadow-2xl space-y-3 max-h-[82vh] flex flex-col"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white">إعادة توجيه إلى...</h3>
+                  <button
+                    type="button"
+                    onClick={() => setForwardModalMsg(null)}
+                    className="p-1 rounded-full bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={forwardSearch}
+                  onChange={(e) => setForwardSearch(e.target.value)}
+                  placeholder="ابحث عن شخص..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: 'room_egypt', label: 'غرفة مصر 1' },
+                    { id: 'room_egypt2', label: 'غرفة مصر 2' },
+                  ].map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={isForwarding}
+                      onClick={async () => {
+                        setIsForwarding(true);
+                        try {
+                          await sendFirestoreMessage(r.id, {
+                            senderId: currentUser.id,
+                            senderName: currentUser.name,
+                            senderAvatar: currentUser.avatar,
+                            senderRole: currentUser.role,
+                            senderVipBadge: currentUser.vipBadge,
+                            type: forwardModalMsg.mediaUrl ? 'image' : 'text',
+                            content: forwardModalMsg.content || forwardModalMsg.text || 'رسالة محولة',
+                            mediaUrl: forwardModalMsg.mediaUrl,
+                            timestamp: Date.now(),
+                            status: 'sent',
+                          });
+                          toast.success(`تمت إعادة التوجيه إلى ${r.label} ✅`);
+                          setForwardModalMsg(null);
+                        } catch {
+                          toast.error('تعذر إعادة التوجيه');
+                        } finally {
+                          setIsForwarding(false);
+                        }
+                      }}
+                      className="py-2 px-2 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-200 text-[11px] font-black cursor-pointer"
+                    >
+                      {r.label} 🏠
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-1">
+                  {forwardTargetUsers.map((target) => (
+                    <button
+                      key={target.id}
+                      type="button"
+                      disabled={isForwarding}
+                      onClick={async () => {
+                        setIsForwarding(true);
+                        try {
+                          await sendDirectMessage(currentUser.id, target.id, {
+                            senderId: currentUser.id,
+                            senderName: currentUser.name,
+                            senderAvatar: currentUser.avatar,
+                            senderRole: currentUser.role,
+                            senderVipBadge: currentUser.vipBadge,
+                            recipientId: target.id,
+                            recipientName: target.name,
+                            recipientAvatar: target.avatar,
+                            type: forwardModalMsg.type === 'image' ? 'image' : 'text',
+                            content: forwardModalMsg.content || forwardModalMsg.text || 'رسالة محولة',
+                            mediaUrl: forwardModalMsg.mediaUrl,
+                            timestamp: Date.now(),
+                            status: 'sent',
+                          });
+                          toast.success(`تمت إعادة التوجيه إلى ${target.name} ✉️`);
+                          setForwardModalMsg(null);
+                        } catch {
+                          toast.error('تعذر إعادة التوجيه');
+                        } finally {
+                          setIsForwarding(false);
+                        }
+                      }}
+                      className="w-full p-2 rounded-xl bg-slate-50 hover:bg-sky-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-2 text-right cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AvatarWithFrame user={target} size="xs" />
+                        <span className="text-xs font-black text-slate-900 dark:text-white truncate">{target.name}</span>
+                      </div>
+                      <span className="text-[11px] font-black text-sky-600 shrink-0">إرسال</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Report DM Message Modal */}
+          {reportDmModalMsg && (
+            <div
+              dir="rtl"
+              onClick={() => !isReportingDm && setReportDmModalMsg(null)}
+              className="fixed inset-0 z-[214] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 rounded-3xl p-4 shadow-2xl space-y-3 text-right"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Flag className="w-4 h-4 text-rose-600" />
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white">إبلاغ عن رسالة من {reportDmModalMsg.senderName}</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReportDmModalMsg(null)}
+                    className="p-1 rounded-full bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {(['شتيمة', 'مضايقة', 'محتوى غير لائق', 'احتيال أو سبام'] as const).map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      disabled={isReportingDm}
+                      onClick={async () => {
+                        setIsReportingDm(true);
+                        try {
+                          await submitUserReport({
+                            reporterId: currentUser.id,
+                            reporterName: currentUser.name,
+                            reportedUserId: reportDmModalMsg.senderId,
+                            reportedUserName: reportDmModalMsg.senderName,
+                            reason,
+                            details: (reportDmModalMsg.content || reportDmModalMsg.text || 'رسالة خاصة').slice(0, 140),
+                            contextType: 'dm',
+                            contextId: getConversationId(currentUser.id, activeContact.id),
+                            timestamp: Date.now(),
+                          });
+                          setReportDmModalMsg(null);
+                          toast.success('تم إرسال البلاغ للإدارة بنجاح 🚩');
+                        } finally {
+                          setIsReportingDm(false);
+                        }
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100 text-xs font-black flex items-center justify-between cursor-pointer"
+                    >
+                      <span>{reason}</span>
+                      <span>🚩</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}

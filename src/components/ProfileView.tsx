@@ -439,9 +439,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {/* Profile Hero Card */}
       <div
-        className="relative overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md bg-white dark:bg-slate-900"
+        className={`relative overflow-hidden rounded-3xl shadow-md bg-white dark:bg-slate-900 ${
+          rankMeta.isPrivileged
+            ? 'border-2 border-amber-300/75 dark:border-amber-500/50 shadow-amber-500/10'
+            : 'border border-slate-200 dark:border-slate-800'
+        }`}
         style={{ fontFamily: "'Cairo', sans-serif" }}
       >
+        {rankMeta.isPrivileged && (
+          <div
+            aria-hidden="true"
+            className={`h-1 w-full bg-gradient-to-l ${rankMeta.profileHeaderClass}`}
+          />
+        )}
         {/* Top Cover Wallpaper / Banner */}
         <div
           className="h-40 sm:h-52 w-full overflow-hidden relative"

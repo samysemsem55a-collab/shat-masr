@@ -75,6 +75,7 @@ import {
   setServerTimeOffsetMs,
   getServerNowMs
 } from '../utils/presenceStatus';
+import { isPaidMembershipRole } from '../utils/userRanks';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 // 1. Firebase Configuration from provided user credentials & applet config
@@ -180,7 +181,10 @@ try {
   try {
     db = initializeFirestore(
       app,
-      { experimentalForceLongPolling: true },
+      {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true
+      },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -305,7 +309,7 @@ export async function recoverFirebaseNetwork(forceResume: boolean = false): Prom
 realtimeSocket.setTokenProvider(getFreshAuthToken);
 realtimeSocket.setNetworkRecoveryHandler(recoverFirebaseNetwork);
 
-// Validate connection per SKILL instructions (without disrupting active WatchStream targets)
+// Validate connection per SKILL instructions (delayed slightly so network/WebChannel finishes settling without cold unavailable spam)
 export async function testConnection() {
   if (!db) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -319,14 +323,22 @@ export async function testConnection() {
         return;
       } catch {}
     }
+    if (code === 'unavailable' || code === 'deadline-exceeded') {
+      hasFirestoreNetworkWarning = true;
+      scheduleFirestoreNetworkRecovery();
+      return;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn("Please check your Firebase configuration.");
+      hasFirestoreNetworkWarning = true;
+      scheduleFirestoreNetworkRecovery();
     }
   }
 }
 
 if (typeof window !== 'undefined' && db) {
-  testConnection().catch(() => {});
+  setTimeout(() => {
+    testConnection().catch(() => {});
+  }, 1500);
 }
 
 export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: number; projectId: string }> {
@@ -649,6 +661,11 @@ export function syncSelfPresenceProfile(user: User): void {
       ...basePayload,
       lastSeen: rtdbServerTimestamp(),
     }).catch(() => {});
+    update(ref(rtdb, `status/${user.id}`), {
+      online: user.status !== 'offline',
+      status: basePayload.status,
+      lastSeen: rtdbServerTimestamp(),
+    }).catch(() => {});
   }
   if (db && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
     setDoc(
@@ -850,6 +867,7 @@ export function subscribeToGlobalPresence(
 
   if (rtdb && user && user.id) {
     const globalStatusRef = ref(rtdb, `presence/${user.id}`);
+    const statusNodeRef = ref(rtdb, `status/${user.id}`);
     const connectedRef = ref(rtdb, '.info/connected');
 
     try {
@@ -859,6 +877,16 @@ export function subscribeToGlobalPresence(
             isOnline: false,
             status: 'offline',
             currentRoom: null,
+            lastSeen: rtdbServerTimestamp()
+          }).catch(() => {});
+          onDisconnect(statusNodeRef).update({
+            online: false,
+            status: 'offline',
+            lastSeen: rtdbServerTimestamp()
+          }).catch(() => {});
+          update(statusNodeRef, {
+            online: true,
+            status: getLatestSelf()?.status === 'offline' ? 'offline' : (getLatestSelf()?.status || 'online'),
             lastSeen: rtdbServerTimestamp()
           }).catch(() => {});
           sendPresenceHeartbeat();
@@ -980,6 +1008,11 @@ export function subscribeToGlobalPresence(
           lastSeen: rtdbServerTimestamp(),
           lastSeenMs: getServerNowMs()
         }).catch(() => {});
+        update(ref(rtdb, `status/${user.id}`), {
+          online: false,
+          status: 'offline',
+          lastSeen: rtdbServerTimestamp()
+        }).catch(() => {});
       }
       if (db) {
         setDoc(
@@ -1028,6 +1061,7 @@ function mergeTwoMessages(prev: Message | undefined, next: Message): Message {
     reactions: next.reactions !== undefined ? next.reactions : (prev.reactions || {}),
     userReactions: next.userReactions !== undefined ? next.userReactions : (prev.userReactions || {}),
     reactionUsers: next.reactionUsers !== undefined ? next.reactionUsers : (prev.reactionUsers || {}),
+    hiddenFor: { ...(prev.hiddenFor || {}), ...(next.hiddenFor || {}) },
   };
 }
 
@@ -4681,6 +4715,7 @@ function mapFirestoreDirectMessage(
     reactions: data.reactions || {},
     userReactions: data.userReactions || {},
     reactionUsers: data.reactionUsers || {},
+    hiddenFor: data.hiddenFor || {},
     expiresAt: data.expiresAt || undefined,
     createdAt: createdMs,
     timestamp: ts,
@@ -5194,8 +5229,6 @@ export async function sendDirectMessage(
   if (db) {
     try {
       const parentDocRef = doc(db, 'privateChats', convId);
-      const existingConvSnap = await getDoc(parentDocRef).catch(() => null);
-      const isFirstConversation = !existingConvSnap || !existingConvSnap.exists();
       const batch = writeBatch(db);
       batch.set(
         parentDocRef,
@@ -5230,32 +5263,6 @@ export async function sendDirectMessage(
         },
         { merge: true }
       );
-
-      if (isFirstConversation) {
-        const welcomeId = `welcome_${convId}`;
-        batch.set(
-          doc(db, 'privateChats', convId, 'messages', welcomeId),
-          {
-            id: welcomeId,
-            senderId: 'system',
-            senderName: 'شات مصر',
-            senderAvatar: '',
-            senderRole: 'member',
-            senderVipBadge: '',
-            type: 'system_welcome',
-            isPrivate: true,
-            recipientId: userId2,
-            content: 'يمكنكما التواصل الآن',
-            text: 'يمكنكما التواصل الآن',
-            timestamp: Math.max(1, now - 1),
-            createdAtMs: Math.max(1, now - 1),
-            createdAt: Math.max(1, now - 1),
-            status: 'seen',
-            chatId: convId
-          },
-          { merge: true }
-        );
-      }
 
       const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
       batch.set(msgDocRef, {
@@ -6224,6 +6231,139 @@ export async function deleteDirectMessage(
   return true;
 }
 
+export async function hideDirectMessageForUser(
+  userId1: string,
+  userId2: string,
+  messageId: string,
+  hidingUserId: string
+): Promise<boolean> {
+  if (!userId1 || !userId2 || !messageId || !hidingUserId) return false;
+  const convId = getConversationId(userId1, userId2);
+  const localKey = `direct_messages_${convId}`;
+  let updatedMsg: Message | null = null;
+
+  try {
+    const raw = localStorage.getItem(localKey);
+    if (raw) {
+      const list: Message[] = JSON.parse(raw);
+      const next = list.map((m) => {
+        if (m.id === messageId || m.tempId === messageId) {
+          const patched = {
+            ...m,
+            hiddenFor: { ...(m.hiddenFor || {}), [hidingUserId]: true },
+          };
+          updatedMsg = patched;
+          return patched;
+        }
+        return m;
+      });
+      localStorage.setItem(localKey, JSON.stringify(next));
+    }
+  } catch {}
+
+  if (updatedMsg) {
+    liveChatBus?.postMessage({ type: 'DIRECT_MESSAGE_UPDATE', convId, message: updatedMsg });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('shat_masr_sync_event', {
+          detail: { type: 'DIRECT_MESSAGE_UPDATE', convId, message: updatedMsg },
+        })
+      );
+    }
+  }
+
+  if (db) {
+    try {
+      await setDoc(
+        doc(db, 'privateChats', convId, 'messages', messageId),
+        { [`hiddenFor.${hidingUserId}`]: true },
+        { merge: true }
+      );
+    } catch (e) {
+      console.warn('Firestore hide DM for user notice:', e);
+    }
+  }
+
+  return true;
+}
+
+export async function toggleDirectMessageReaction(
+  userId1: string,
+  userId2: string,
+  messageId: string,
+  emoji: string,
+  actingUserId: string,
+  actingUserName: string,
+  fallbackMessage?: Message
+): Promise<void> {
+  if (!userId1 || !userId2 || !messageId || !emoji || !actingUserId) return;
+  const convId = getConversationId(userId1, userId2);
+  const localKey = `direct_messages_${convId}`;
+  let updatedMsg: Message | null = null;
+
+  try {
+    const raw = localStorage.getItem(localKey);
+    const list: Message[] = raw ? JSON.parse(raw) : [];
+    const target = list.find((m) => m.id === messageId) || (fallbackMessage ? { ...fallbackMessage } : null);
+    if (target) {
+      const computed = computeNextMessageReactions(target, emoji, actingUserId, actingUserName);
+      updatedMsg = {
+        ...target,
+        reactions: computed.reactions,
+        userReactions: computed.userReactions,
+        reactionUsers: computed.reactionUsers,
+      };
+      const idx = list.findIndex((m) => m.id === messageId);
+      if (idx >= 0) list[idx] = updatedMsg;
+      else list.push(updatedMsg);
+      localStorage.setItem(localKey, JSON.stringify(list));
+    }
+  } catch {}
+
+  if (updatedMsg) {
+    liveChatBus?.postMessage({ type: 'DIRECT_MESSAGE_UPDATE', convId, message: updatedMsg });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('shat_masr_sync_event', {
+          detail: { type: 'DIRECT_MESSAGE_UPDATE', convId, message: updatedMsg },
+        })
+      );
+    }
+  }
+
+  if (db) {
+    const msgRef = doc(db, 'privateChats', convId, 'messages', messageId);
+    try {
+      const committed = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(msgRef);
+        const base = snap.exists() ? (snap.data() as any) : (fallbackMessage || updatedMsg || {});
+        const computed = computeNextMessageReactions(base, emoji, actingUserId, actingUserName);
+        tx.set(
+          msgRef,
+          {
+            reactions: computed.reactions,
+            userReactions: computed.userReactions,
+            reactionUsers: computed.reactionUsers,
+          },
+          { merge: true }
+        );
+        return computed;
+      });
+      if (updatedMsg) {
+        const synced = {
+          ...updatedMsg,
+          reactions: committed.reactions,
+          userReactions: committed.userReactions,
+          reactionUsers: committed.reactionUsers,
+        };
+        liveChatBus?.postMessage({ type: 'DIRECT_MESSAGE_UPDATE', convId, message: synced });
+      }
+    } catch (e) {
+      handleFirestoreError(e, OperationType.UPDATE, `privateChats/${convId}/messages/${messageId}/reactions`);
+    }
+  }
+}
+
 /**
  * Checks whether this is the user's first entry into a public chat room.
  * Persists across sessions in localStorage + Firestore (users/{userId}.welcomedRooms) + RTDB.
@@ -6385,35 +6525,50 @@ export function syncCumulativeVisitorsRealtime(
         }
       );
 
-      // Perform unique first-time device visit increment atomically via visitors_devices/{deviceId}
+      // Perform unique first-time device visit increment atomically via visitors_devices/{deviceId} (create-only per firestore.rules)
       if (shouldIncrementThisSession && visitToken) {
         const deviceRef = doc(db, 'visitors_devices', visitToken);
-        runTransaction(db, async (tx) => {
-          const devSnap = await tx.get(deviceRef);
-          if (devSnap.exists()) {
-            return;
-          }
-          const statsSnap = await tx.get(visitorsDocRef);
-          const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
-          const seedVal = Math.max(currentRemote, currentMax, BASE);
-          tx.set(deviceRef, {
-            deviceId: visitToken,
-            firstVisitAt: Date.now()
-          });
-          tx.set(
-            visitorsDocRef,
-            { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
-            { merge: true }
-          );
-        })
-          .then(() => {
+        const rtdbDeviceRef = rtdb ? ref(rtdb, `visitors/devices/${visitToken}`) : null;
+        Promise.resolve(rtdbDeviceRef ? get(rtdbDeviceRef).catch(() => null) : null).then((rtdbSnap) => {
+          if (rtdbSnap && rtdbSnap.exists()) {
             try {
               localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
             } catch {}
+            return;
+          }
+          runTransaction(db!, async (tx) => {
+            const devSnap = await tx.get(deviceRef);
+            if (devSnap.exists()) {
+              return;
+            }
+            const statsSnap = await tx.get(visitorsDocRef);
+            const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
+            const seedVal = Math.max(currentRemote, currentMax, BASE);
+            tx.set(deviceRef, {
+              deviceId: visitToken,
+              firstVisitAt: Date.now()
+            });
+            tx.set(
+              visitorsDocRef,
+              { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
+              { merge: true }
+            );
           })
-          .catch((err) => {
-            handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
-          });
+            .then(() => {
+              if (rtdbDeviceRef) {
+                set(rtdbDeviceRef, { firstVisitAt: Date.now() }).catch(() => {});
+              }
+              try {
+                localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
+                if (typeof document !== 'undefined') {
+                  document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
+                }
+              } catch {}
+            })
+            .catch((err) => {
+              handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
+            });
+        });
       }
     } catch {}
   }
@@ -6513,9 +6668,15 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
     try {
       await update(ref(rtdb, `presence/${uid}`), {
         isOnline: false,
+        status: 'offline',
         currentRoom: null,
         lastSeen: rtdbServerTimestamp(),
         lastSeenMs: nowTs
+      }).catch(() => {});
+      await update(ref(rtdb, `status/${uid}`), {
+        online: false,
+        status: 'offline',
+        lastSeen: rtdbServerTimestamp()
       }).catch(() => {});
     } catch {}
   }
@@ -6627,7 +6788,7 @@ export function subscribeToAllRoomsOnlineCounts(
 }
 
 export function subscribeToRegisteredUsersCount(
-  onUpdate: (count: number, users: User[]) => void
+  onUpdate: (paidCount: number, paidUsers: User[], allUsers?: User[]) => void
 ): () => void {
   const cacheKey = 'shat_masr_registered_users_count';
   let lastCount = 0;
@@ -6635,32 +6796,34 @@ export function subscribeToRegisteredUsersCount(
     const saved = Number(localStorage.getItem(cacheKey) || '0');
     if (Number.isFinite(saved) && saved > 0) {
       lastCount = saved;
-      onUpdate(lastCount, []);
+      onUpdate(lastCount, [], []);
     }
   } catch {}
 
   return subscribeSharedFirestoreUsers((usersMap, meta) => {
     const nowMs = getServerNowMs();
-    // Count strictly verified Google-authenticated non-guest members with active ranks from Firestore users source
-    const rankedUsers = Array.from(usersMap.values()).filter((u) => {
+    const allUsers = Array.from(usersMap.values());
+    // Count strictly active upgraded/paid memberships ONLY:
+    // excludes 'guest' ('زائر'), standard 'member' ('عضو (جوجل)'), and expired VIP memberships.
+    const paidUsers = allUsers.filter((u) => {
       if (!u || u.role === 'guest' || u.isGuest || u.authProvider === 'guest') return false;
+      if (!isPaidMembershipRole(u.role)) return false;
       const exp = Number((u as any).vipExpiresAt || (u as any).vipActiveUntil || 0);
       if (String(u.role || '').startsWith('vip_') && exp > 0 && exp <= nowMs) return false;
       return true;
     });
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     if (meta?.fromCache || !isBrowserOnline) {
-      if (rankedUsers.length === 0 && lastCount > 0) return;
-      if (rankedUsers.length <= 1 && lastCount > 1) return;
+      if (paidUsers.length === 0 && lastCount > 0) return;
     }
     const nextCount = (!meta?.fromCache && isBrowserOnline)
-      ? rankedUsers.length
-      : Math.max(lastCount, rankedUsers.length);
+      ? paidUsers.length
+      : Math.max(lastCount, paidUsers.length);
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
     } catch {}
-    onUpdate(nextCount, rankedUsers);
+    onUpdate(nextCount, paidUsers, allUsers);
   });
 }
 

@@ -1,14 +1,62 @@
 import { getApps } from 'firebase/app';
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging';
-import { firebaseConfig } from './firebase';
+import { ref, set } from 'firebase/database';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { auth, db, firebaseConfig, rtdb } from './firebase';
 
 let fcmInitialized = false;
 
 export type NotificationDeepLink = {
   senderId?: string;
   roomId?: string;
+  groupId?: string;
   openForum?: boolean;
+  ludoMatchId?: string;
 };
+
+function getPersistentPushDeviceKey(): string {
+  try {
+    let key = localStorage.getItem('shat_masr_device_id');
+    if (!key) {
+      key = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      localStorage.setItem('shat_masr_device_id', key);
+    }
+    return key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  } catch {
+    return 'web_default';
+  }
+}
+
+export async function saveUserFcmToken(uid: string, token: string): Promise<void> {
+  if (!uid || !token) return;
+  const deviceKey = getPersistentPushDeviceKey();
+  try {
+    localStorage.setItem('shat_masr_fcm_token', token);
+  } catch {}
+
+  // Persist per-device token to RTDB /users/{uid}/fcmTokens/{deviceKey} (works for all signed-in & guest profiles)
+  if (rtdb) {
+    await set(ref(rtdb, `users/${uid}/fcmTokens/${deviceKey}`), {
+      token,
+      deviceId: deviceKey,
+      platform: 'web',
+      updatedAt: Date.now(),
+    }).catch(() => {});
+  }
+
+  // Persist to Firestore private/fcm only when Firebase Auth UID matches uid (obeys firestore.rules isOwnerDocId)
+  if (db && auth?.currentUser?.uid === uid) {
+    await setDoc(
+      doc(db, 'users', uid, 'private', 'fcm'),
+      {
+        latestToken: token,
+        deviceId: deviceKey,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+}
 
 /**
  * Registers /firebase-messaging-sw.js, initializes Firebase Messaging if supported,
@@ -16,13 +64,13 @@ export type NotificationDeepLink = {
  */
 export async function initExternalPushNotifications(
   onForegroundPayload?: (payload: { title: string; body: string; data?: NotificationDeepLink }) => void,
-  onDeepLinkClick?: (data: NotificationDeepLink) => void
+  onDeepLinkClick?: (data: NotificationDeepLink) => void,
+  userId?: string
 ): Promise<{ supported: boolean; permission: NotificationPermission | 'unsupported'; token?: string | null }> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return { supported: false, permission: 'unsupported', token: null };
   }
 
-  // Listen to Service Worker click messages
   if ('serviceWorker' in navigator && !fcmInitialized) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'NOTIFICATION_CLICK' && event.data.data && onDeepLinkClick) {
@@ -64,11 +112,16 @@ export async function initExternalPushNotifications(
 
       if (Notification.permission === 'granted') {
         try {
+          const vapidKey = (import.meta as any)?.env?.VITE_FIREBASE_VAPID_KEY || undefined;
           const token = await getToken(messaging, {
-            serviceWorkerRegistration: swRegistration
+            serviceWorkerRegistration: swRegistration,
+            ...(vapidKey ? { vapidKey } : {}),
           }).catch(() => null);
           if (token) {
             localStorage.setItem('shat_masr_fcm_token', token);
+            if (userId) {
+              await saveUserFcmToken(userId, token);
+            }
           }
           return { supported: true, permission: Notification.permission, token };
         } catch {
@@ -85,14 +138,14 @@ export async function initExternalPushNotifications(
   return { supported: true, permission: Notification.permission, token: null };
 }
 
-export async function requestPushNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+export async function requestPushNotificationPermission(userId?: string): Promise<NotificationPermission | 'unsupported'> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   try {
     const result = await Notification.requestPermission();
     if (result === 'granted') {
-      await initExternalPushNotifications();
+      await initExternalPushNotifications(undefined, undefined, userId);
     }
     return result;
   } catch {
@@ -109,7 +162,6 @@ export function triggerExternalBrowserNotification(
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
-  // Show external OS notification when tab is backgrounded OR for important incoming alerts
   const showViaNotification = () => {
     try {
       const n = new Notification(title, {
@@ -118,7 +170,13 @@ export function triggerExternalBrowserNotification(
         badge: '/pwa-192x192.png',
         dir: 'rtl',
         lang: 'ar',
-        tag: data?.senderId ? `dm_${data.senderId}` : data?.roomId ? `room_${data.roomId}` : 'shat_masr_alert'
+        tag: data?.senderId
+          ? `dm_${data.senderId}`
+          : data?.groupId
+          ? `group_${data.groupId}`
+          : data?.roomId
+          ? `room_${data.roomId}`
+          : 'shat_masr_alert'
       });
       n.onclick = () => {
         try {

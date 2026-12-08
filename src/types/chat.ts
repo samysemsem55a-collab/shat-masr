@@ -287,6 +287,54 @@ export interface Message {
   reactions?: { [emoji: string]: number };
   userReactions?: { [userId: string]: string };
   reactionUsers?: { [emoji: string]: string[] };
+  hiddenFor?: Record<string, boolean>;
+}
+
+export interface WhatsAppGroupMember {
+  id: string;
+  name: string;
+  avatar?: string;
+  role?: UserRole;
+  joinedAt: number;
+}
+
+export interface WhatsAppGroup {
+  id: string;
+  name: string;
+  description?: string;
+  avatarUrl?: string;
+  creatorId: string;
+  creatorName?: string;
+  admins: Record<string, boolean>;
+  members: Record<string, WhatsAppGroupMember>;
+  createdAt: number;
+  lastMessage?: string;
+  lastSenderName?: string;
+  lastTimestamp?: number;
+  lastReadBy?: Record<string, number>;
+}
+
+export interface GroupMessage {
+  id: string;
+  groupId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string;
+  senderRole?: UserRole;
+  senderVipBadge?: string;
+  type: 'text' | 'image' | 'sticker' | 'system';
+  content: string;
+  mediaUrl?: string;
+  replyTo?: {
+    id: string;
+    senderId?: string;
+    senderName: string;
+    content: string;
+  };
+  reactions?: { [emoji: string]: number };
+  userReactions?: { [userId: string]: string };
+  hiddenFor?: Record<string, boolean>;
+  createdAt: number;
 }
 
 export interface ForumComment {

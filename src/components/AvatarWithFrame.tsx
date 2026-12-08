@@ -72,6 +72,7 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
   const effectiveRole = role ?? user?.role ?? 'guest';
   const rankMeta = getRankDisplayMeta(effectiveRole, user?.vipBadge);
   const frameTheme = RANK_FRAME_THEMES[rankMeta.tierKey] || RANK_FRAME_THEMES.guest;
+  const isPrivilegedFrame = Boolean(rankMeta.isPrivileged && frameTheme.animatedShimmer);
   const metrics = SIZE_METRICS[size];
   const onlineNow = showOnlineDot && isUserTrulyOnline(user);
 
@@ -83,38 +84,66 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
         onClick ? 'cursor-pointer' : ''
       } ${className}`}
     >
-      {/* Concentric Circular Gradient Ring (flush to avatar with border-radius: 50%) */}
-      <div
-        className={`relative w-full h-full rounded-full ${metrics.ringPad} transition-transform duration-200`}
-        style={{
-          background: frameTheme.gradient,
-          boxShadow: `0 0 12px ${frameTheme.glowRgba}`,
-          borderRadius: '50%',
-        }}
-      >
-        {/* Crisp Inner Bezel + Avatar Image */}
+      {isPrivilegedFrame ? (
         <div
-          className="w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 flex items-center justify-center font-black text-slate-700 dark:text-slate-200"
+          className={`relative w-full h-full rounded-full ${metrics.ringPad} transition-transform duration-200 ${rankMeta.ringGlowClass}`}
           style={{
-            boxShadow: `inset 0 0 0 1.5px ${frameTheme.innerRing}`,
+            boxShadow: `0 0 12px ${frameTheme.glowRgba}`,
             borderRadius: '50%',
           }}
         >
-          {effectiveAvatar ? (
-            <img
-              src={effectiveAvatar}
-              alt={effectiveName}
-              className={`w-full h-full object-cover rounded-full ${metrics.text}`}
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <span className={metrics.text}>{effectiveName.charAt(0)}</span>
-          )}
-        </div>
-      </div>
+          {/* Rotating GPU-composited metallic ring */}
+          <div
+            aria-hidden="true"
+            className={`absolute inset-0 rounded-full ${rankMeta.frameAnimationClass}`}
+            style={{
+              background: frameTheme.gradient,
+              borderRadius: '50%',
+            }}
+          />
+          {/* Gloss metallic sweep */}
+          <span aria-hidden="true" className="vip-frame-shine-sweep z-[2]" />
 
-      {/* Top Centered Circular Rank Crest Badge (-top-2 left-1/2 -translate-x-1/2) */}
-      {frameTheme.badgeIcon && (
+          {/* Crisp Inner Bezel + Avatar Image */}
+          <div
+            className="relative z-[1] w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 flex items-center justify-center font-black text-slate-700 dark:text-slate-200"
+            style={{
+              boxShadow: `inset 0 0 0 1.5px ${frameTheme.innerRing}`,
+              borderRadius: '50%',
+            }}
+          >
+            {effectiveAvatar ? (
+              <img
+                src={effectiveAvatar}
+                alt={effectiveName}
+                className={`w-full h-full object-cover rounded-full ${metrics.text}`}
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <span className={metrics.text}>{effectiveName.charAt(0)}</span>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* Plain clean avatar for guest / standard Google member (no luxury shimmering frame) */
+        <div className="relative w-full h-full rounded-full p-[1.5px] bg-slate-200 dark:bg-slate-700">
+          <div className="w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 flex items-center justify-center font-bold text-slate-700 dark:text-slate-200">
+            {effectiveAvatar ? (
+              <img
+                src={effectiveAvatar}
+                alt={effectiveName}
+                className={`w-full h-full object-cover rounded-full ${metrics.text}`}
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <span className={metrics.text}>{effectiveName.charAt(0)}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Top Centered Circular Rank Crest Badge */}
+      {isPrivilegedFrame && frameTheme.badgeIcon && (
         <span
           aria-hidden="true"
           className={`absolute left-1/2 -translate-x-1/2 ${metrics.crest} rounded-full border shadow-sm flex items-center justify-center leading-none z-[3] pointer-events-none ${frameTheme.badgeBgClass}`}

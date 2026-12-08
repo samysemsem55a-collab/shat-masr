@@ -37,6 +37,7 @@ import { OnlineUsersModal } from './components/OnlineUsersModal';
 import { AllMembersModal } from './components/AllMembersModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { AvatarWithFrame } from './components/AvatarWithFrame';
+import { LiveFloatingToastCard, LiveFloatingToastItem } from './components/LiveFloatingToastCard';
 import { VerifiedBadge } from './utils/verifiedBadge';
 import { MusicRadioModal } from './components/MusicRadioModal';
 import { FloatingMiniRadioBar } from './components/FloatingMiniRadioBar';
@@ -395,13 +396,21 @@ export default function App() {
     }
   };
 
-  // Guaranteed Unique Device Identifier for Cumulative Visitor Counting (Requirement 7 & 9)
+  // Guaranteed Unique Device Identifier for Cumulative Visitor Counting (persisted in localStorage + cookie)
   const [deviceId] = useState<string>(() => {
     try {
-      let id = localStorage.getItem('shat_masr_device_id');
+      const cookieMatch =
+        typeof document !== 'undefined'
+          ? document.cookie.match(/(?:^|;\s*)shat_masr_device_id=([^;]+)/)
+          : null;
+      const fromCookie = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
+      let id = localStorage.getItem('shat_masr_device_id') || fromCookie;
       if (!id) {
         id = 'dev_' + Math.random().toString(36).substring(2, 9) + '_' + Date.now().toString(36);
-        localStorage.setItem('shat_masr_device_id', id);
+      }
+      localStorage.setItem('shat_masr_device_id', id);
+      if (typeof document !== 'undefined') {
+        document.cookie = `shat_masr_device_id=${encodeURIComponent(id)}; max-age=315360000; path=/; SameSite=Lax`;
       }
       return id;
     } catch {
@@ -511,6 +520,7 @@ export default function App() {
       return 0;
     }
   });
+  const [paidRegisteredUsers, setPaidRegisteredUsers] = useState<User[]>([]);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<User[]>([]);
 
   const prevTrulyOnlineRef = useRef<User[]>([]);
@@ -529,8 +539,8 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => (allRegisteredUsers.length > 0 ? allRegisteredUsers.length : registeredUsersCount),
-    [allRegisteredUsers.length, registeredUsersCount]
+    () => (paidRegisteredUsers.length > 0 ? paidRegisteredUsers.length : registeredUsersCount),
+    [paidRegisteredUsers.length, registeredUsersCount]
   );
 
   // Friend Requests State
@@ -562,17 +572,7 @@ export default function App() {
 
   const dismissDmBanner = useCallback((bannerId?: string, senderId?: string) => {
     setDmBannerList((prev) =>
-      prev.filter((item) => {
-        const drop = (bannerId && item.id === bannerId) || (senderId && item.senderId === senderId);
-        if (drop) {
-          const t = dmBannerTimersRef.current.get(item.id);
-          if (t) {
-            clearTimeout(t);
-            dmBannerTimersRef.current.delete(item.id);
-          }
-        }
-        return !drop;
-      })
+      prev.filter((item) => !((bannerId && item.id === bannerId) || (senderId && item.senderId === senderId)))
     );
   }, []);
 
@@ -580,16 +580,8 @@ export default function App() {
     const entry: DmBannerItem = { ...item, timestamp: Date.now() };
     setDmBannerList((prev) => {
       const withoutDup = prev.filter((x) => x.id !== entry.id && x.senderId !== entry.senderId);
-      const next = [entry, ...withoutDup].slice(0, 4);
-      return next;
+      return [entry, ...withoutDup].slice(0, 4);
     });
-    const oldTimer = dmBannerTimersRef.current.get(entry.id);
-    if (oldTimer) clearTimeout(oldTimer);
-    const timer = setTimeout(() => {
-      dmBannerTimersRef.current.delete(entry.id);
-      setDmBannerList((prev) => prev.filter((x) => x.id !== entry.id));
-    }, 8000);
-    dmBannerTimersRef.current.set(entry.id, timer);
   }, []);
 
   const [friendReqBanner, setFriendReqBanner] = useState<FriendRequest | null>(null);
@@ -614,11 +606,6 @@ export default function App() {
   const liveAlertTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   const dismissLiveAlertBanner = useCallback((bannerId: string) => {
-    const t = liveAlertTimersRef.current.get(bannerId);
-    if (t) {
-      clearTimeout(t);
-      liveAlertTimersRef.current.delete(bannerId);
-    }
     setLiveAlertBanners((prev) => prev.filter((item) => item.id !== bannerId));
   }, []);
 
@@ -628,13 +615,6 @@ export default function App() {
       const withoutDup = prev.filter((x) => x.id !== entry.id);
       return [entry, ...withoutDup].slice(0, 4);
     });
-    const oldTimer = liveAlertTimersRef.current.get(entry.id);
-    if (oldTimer) clearTimeout(oldTimer);
-    const timer = setTimeout(() => {
-      liveAlertTimersRef.current.delete(entry.id);
-      setLiveAlertBanners((prev) => prev.filter((x) => x.id !== entry.id));
-    }, 8500);
-    liveAlertTimersRef.current.set(entry.id, timer);
   }, []);
 
   const [incomingRoomInvite, setIncomingRoomInvite] = useState<RoomInvitation | null>(null);
@@ -1362,12 +1342,16 @@ export default function App() {
         });
       });
 
-      unsubRegisteredUsers = subscribeToRegisteredUsersCount((count, users) => {
-        setRegisteredUsersCount((prev) => (count >= 1 && (count > 1 || prev <= 1) && prev !== count ? count : prev));
-        if (users && users.length > 0) {
+      unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers) => {
+        setRegisteredUsersCount((prev) => (prev !== paidCount ? paidCount : prev));
+        if (Array.isArray(paidUsers)) {
+          setPaidRegisteredUsers(paidUsers);
+        }
+        const directoryList = Array.isArray(allUsers) && allUsers.length > 0 ? allUsers : paidUsers;
+        if (directoryList && directoryList.length > 0) {
           setAllRegisteredUsers((prev) => {
-            if (users.length <= 1 && prev.length > 1) return prev;
-            return users;
+            if (directoryList.length <= 1 && prev.length > 1) return prev;
+            return directoryList;
           });
         }
       });
@@ -1706,12 +1690,18 @@ export default function App() {
     const visitedStorageKey = 'shat_masr_unique_visitor_counted_v1';
     let alreadyCountedOnDevice = false;
     try {
-      alreadyCountedOnDevice = localStorage.getItem(visitedStorageKey) === 'true';
+      const hasCookie =
+        typeof document !== 'undefined' &&
+        document.cookie.includes('shat_masr_unique_visitor_counted_v1=true');
+      alreadyCountedOnDevice = localStorage.getItem(visitedStorageKey) === 'true' || hasCookie;
     } catch {}
     const shouldIncrement = !alreadyCountedOnDevice;
     if (shouldIncrement) {
       try {
         localStorage.setItem(visitedStorageKey, 'true');
+        if (typeof document !== 'undefined') {
+          document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
+        }
       } catch {}
     }
 
@@ -2055,7 +2045,7 @@ export default function App() {
     };
   }, [currentUser.id, currentUser.sessionId, isProfileReady]);
 
-  // Initialize External Push Notifications (FCM / Service Worker / Browser Deep-Link)
+  // Initialize External Push Notifications (FCM / Service Worker / Browser Deep-Link) & save token per user
   useEffect(() => {
     initExternalPushNotifications(
       (payload) => {
@@ -2065,16 +2055,24 @@ export default function App() {
       },
       (data) => {
         if (data?.senderId) {
-          const found = globalOnlineUsers.find(u => u.id === data.senderId);
+          const found = globalOnlineUsersRef.current.find(u => u.id === data.senderId);
           handleOpenIncomingChat({
             senderId: data.senderId,
             senderName: found?.name || 'عضو شات مصر',
             senderAvatar: found?.avatar || '',
           });
+        } else if (data?.roomId) {
+          const targetRoom = roomsRef.current.find((r) => r.id === data.roomId);
+          if (targetRoom) handleSelectRoom(targetRoom);
+        } else if (data?.openForum) {
+          setPendingForumJump({ postId: '', openSection: 'comments', seq: Date.now() });
+          setActiveRoom(null);
+          setCurrentTab('home');
         }
-      }
+      },
+      isProfileReady && currentUser?.id ? currentUser.id : undefined
     );
-  }, []);
+  }, [isProfileReady, currentUser?.id]);
 
   const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
     dismissDmBanner(undefined, toastItem.senderId);
@@ -2130,10 +2128,6 @@ export default function App() {
           unseen.forEach(r => seenFriendBannerIdsRef.current.add(`${r.id}:${r.createdAt || 0}`));
           const newest = unseen[0];
           setFriendReqBanner(newest);
-          if (friendReqBannerTimerRef.current) clearTimeout(friendReqBannerTimerRef.current);
-          friendReqBannerTimerRef.current = setTimeout(() => {
-            setFriendReqBanner((curr) => (curr?.id === newest.id ? null : curr));
-          }, 10000);
           sounds.playMessageReceived();
           if (typeof document !== 'undefined' && document.hidden) {
             triggerExternalBrowserNotification(
@@ -2586,15 +2580,9 @@ export default function App() {
     const onlineFriendsNow = new Set<string>();
     const onlineUserLookup = new Map<string, User>();
     trulyOnlineUsers.forEach((u) => {
-      if (u?.id && friendMap.has(u.id) && isUserTrulyOnline(u)) {
+      if (u?.id && friendMap.has(u.id) && isUserTrulyOnline(u) && u.status !== 'offline') {
         onlineFriendsNow.add(u.id);
         onlineUserLookup.set(u.id, u);
-      }
-    });
-    liveFriendsList.forEach((f) => {
-      const fid = f?.friendId || f?.id;
-      if (fid && fid !== currentUser.id && f.isOnline && !onlineFriendsNow.has(fid)) {
-        onlineFriendsNow.add(fid);
       }
     });
 
@@ -4330,21 +4318,9 @@ export default function App() {
             </motion.div>
           )}
 
-          {/* Unified iPhone-style Stacked Floating Notifications (up to 4 cards) */}
+          {/* Unified Stacked Floating Notifications (5s auto-dismiss, paused on hover/press/typing) */}
           {(() => {
-            const stackItems: Array<{
-              key: string;
-              senderId: string;
-              senderName: string;
-              senderAvatar: string;
-              preview: string;
-              typeBadge: string;
-              primaryLabel: string;
-              secondaryLabel?: string;
-              onPrimary: () => void;
-              onSecondary?: () => void;
-              onDismiss: () => void;
-            }> = [];
+            const stackItems: LiveFloatingToastItem[] = [];
 
             dmBannerList.forEach((dm) => {
               stackItems.push({
@@ -4355,6 +4331,23 @@ export default function App() {
                 preview: dm.preview || 'رسالة خاصة جديدة',
                 typeBadge: 'الآن • رسالة خاصة',
                 primaryLabel: 'فتح',
+                quickReplyEnabled: true,
+                onQuickReply: async (replyText) => {
+                  await sendDirectMessage(currentUserRef.current.id, dm.senderId, {
+                    senderId: currentUserRef.current.id,
+                    senderName: currentUserRef.current.name,
+                    senderAvatar: currentUserRef.current.avatar,
+                    senderRole: currentUserRef.current.role,
+                    senderVipBadge: currentUserRef.current.vipBadge,
+                    recipientName: dm.senderName,
+                    recipientAvatar: dm.senderAvatar,
+                    content: replyText,
+                    text: replyText,
+                    type: 'private',
+                  });
+                  clearUnreadForSender(dm.senderId);
+                  toast.success(`تم إرسال ردك السريع إلى ${dm.senderName} ✅`);
+                },
                 onPrimary: () =>
                   handleOpenIncomingChat({
                     senderId: dm.senderId,
@@ -4617,81 +4610,18 @@ export default function App() {
                 role: 'member',
               };
               return (
-                <motion.div
+                <LiveFloatingToastCard
                   key={item.key}
-                  layout
-                  initial={{ opacity: 0, y: -14, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -10, scale: 0.96 }}
-                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                  onClick={item.onPrimary}
-                  className="pointer-events-auto cursor-pointer flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-gradient-to-l from-[#FFFBF0] via-[#FFF8E7] to-[#FEF3C7] dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border border-amber-300/85 dark:border-amber-600/50 shadow-xl text-slate-900 dark:text-slate-100"
-                >
-                  {/* Right side (RTL start): Circular Avatar with Frame */}
-                  <div className="shrink-0">
-                    <AvatarWithFrame user={senderUser} size="sm" />
-                  </div>
-
-                  {/* Center: Name + Badge + Preview + Timestamp Badge */}
-                  <div className="min-w-0 flex-1 text-right">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="text-xs font-black text-slate-900 dark:text-white truncate">
-                        {item.senderName}
-                      </span>
-                      <VerifiedBadge verified={senderUser.verified} role={senderUser.role} size="xs" />
-                    </div>
-                    <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 truncate leading-snug">
-                      {item.preview}
-                    </p>
-                    <span className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300 block">
-                      {item.typeBadge}
-                    </span>
-                  </div>
-
-                  {/* Left side (RTL end): Gold Action Pill + Optional Secondary + Mute Toggle + Close */}
-                  <div
-                    className="flex items-center gap-1 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={item.onPrimary}
-                      className="px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer"
-                    >
-                      {item.primaryLabel}
-                    </button>
-                    {item.secondaryLabel && item.onSecondary && (
-                      <button
-                        type="button"
-                        onClick={item.onSecondary}
-                        className="px-2 py-1 rounded-full bg-white/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[10.5px] font-black cursor-pointer"
-                      >
-                        {item.secondaryLabel}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !notifSoundMuted;
-                        sounds.setNotifSoundMuted(next);
-                        setNotifSoundMutedState(next);
-                      }}
-                      title={notifSoundMuted ? 'تشغيل صوت الإشعارات' : 'كتم صوت الإشعارات'}
-                      aria-label={notifSoundMuted ? 'تشغيل صوت الإشعارات' : 'كتم صوت الإشعارات'}
-                      className="p-1.5 rounded-full hover:bg-amber-200/60 dark:hover:bg-slate-700 text-amber-900 dark:text-amber-300 cursor-pointer"
-                    >
-                      {notifSoundMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={item.onDismiss}
-                      aria-label="إغلاق"
-                      className="p-1.5 rounded-full hover:bg-amber-200/60 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </motion.div>
+                  item={item}
+                  senderUser={senderUser}
+                  notifSoundMuted={notifSoundMuted}
+                  autoDismissMs={5000}
+                  onToggleMute={() => {
+                    const next = !notifSoundMuted;
+                    sounds.setNotifSoundMuted(next);
+                    setNotifSoundMutedState(next);
+                  }}
+                />
               );
             });
           })()}
@@ -4851,6 +4781,8 @@ export default function App() {
               pendingStoryJump={pendingStoryJump}
               onConsumeStoryJump={() => setPendingStoryJump(null)}
               roomUnreadCounts={publicRoomUnreadCounts}
+              allUsers={allRegisteredUsers}
+              friendsList={liveFriendsList}
             />
           </SectionErrorBoundary>
         </div>
@@ -5172,11 +5104,11 @@ export default function App() {
         }}
       />
 
-      {/* Full Registered Members Directory Modal (Stacked vertically: Online first, Offline with last seen) */}
+      {/* Paid Members Directory Modal (Active VIP & Staff ranks matching "إجمالي الأعضاء") */}
       <AllMembersModal
         isOpen={isAllMembersOpen}
         onClose={() => setIsAllMembersOpen(false)}
-        allUsers={allRegisteredUsers}
+        allUsers={paidRegisteredUsers}
         onlineUsers={trulyOnlineUsers}
         registeredUsersCount={authoritativeRegisteredCount}
         currentUser={currentUser}

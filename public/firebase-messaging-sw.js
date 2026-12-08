@@ -50,8 +50,12 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification?.data || {};
   const targetUrl = data.senderId
     ? `/?chatWith=${encodeURIComponent(data.senderId)}`
+    : data.groupId
+    ? `/?group=${encodeURIComponent(data.groupId)}`
     : data.roomId
     ? `/?room=${encodeURIComponent(data.roomId)}`
+    : data.ludoMatchId
+    ? `/?ludo=${encodeURIComponent(data.ludoMatchId)}`
     : '/';
 
   event.waitUntil(

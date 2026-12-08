@@ -141,10 +141,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         className="absolute inset-0 bg-cover bg-center scale-105"
         style={{ backgroundImage: "url('/assets/wallpapers/nature_nile_sunset.jpg')" }}
       />
-      {/* Deep Sunset Purple -> Amber Atmospheric Overlay */}
+      {/* Deep Sunset Purple -> Amber Atmospheric Overlay (High-Contrast Bottom Scrim) */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-b from-[#1e103b]/90 via-[#381a54]/62 to-[#120922]/92"
+        className="absolute inset-0 bg-gradient-to-b from-[#1e103b]/92 via-[#2b1448]/68 to-[#0e071d]/96"
       />
       {/* Giza Pyramids Silhouette on Sunset Horizon */}
       <svg
@@ -168,10 +168,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       </svg>
 
       {/* Main Content Container */}
-      <div className="relative z-10 w-full max-w-md mx-auto flex-1 flex flex-col items-center justify-between px-6 pt-8 pb-7 sm:py-10 text-center">
+      <div className="relative z-10 w-full max-w-md mx-auto flex-1 flex flex-col items-center justify-between px-4 sm:px-6 pt-6 pb-6 sm:py-10 text-center">
         {/* Upper Section: Official Logo + Golden Title + Description */}
-        <div className="flex flex-col items-center space-y-2.5 mt-1">
-          <div className="w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center drop-shadow-[0_14px_30px_rgba(0,0,0,0.55)]">
+        <div className="flex flex-col items-center space-y-2 mt-1">
+          <div className="w-24 h-24 sm:w-32 sm:h-32 flex items-center justify-center drop-shadow-[0_14px_30px_rgba(0,0,0,0.55)]">
             <img
               src={officialBrandIcon}
               alt="شعار شات مصر الرسمي"
@@ -180,26 +180,26 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           </div>
 
           <h1
-            className="text-4xl sm:text-5xl font-black tracking-tight drop-shadow-[0_4px_14px_rgba(0,0,0,0.65)] bg-gradient-to-b from-[#FFF1B8] via-[#F7C95B] to-[#C8861B] bg-clip-text text-transparent"
+            className="text-4xl sm:text-5xl font-black tracking-tight drop-shadow-[0_4px_14px_rgba(0,0,0,0.75)] bg-gradient-to-b from-[#FFF1B8] via-[#F7C95B] to-[#C8861B] bg-clip-text text-transparent"
           >
             شات مصر
           </h1>
 
-          <p className="text-sm sm:text-base font-bold text-white/95 leading-relaxed max-w-sm drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+          <p className="text-[13px] sm:text-base font-bold text-white/95 leading-relaxed max-w-sm drop-shadow-[0_2px_10px_rgba(0,0,0,0.92)]">
             شات مصر هو مجتمع دردشة مصري يجمع أصدقاء من كل المحافظات في مكان واحد آمن وسريع
           </p>
         </div>
 
-        {/* Middle Section: Horizontal Features Row */}
-        <div className="w-full flex flex-wrap items-center justify-center gap-2 sm:gap-3 my-4">
+        {/* Middle Section: Clean Single-Row Horizontal Features */}
+        <div className="w-full flex flex-nowrap items-center justify-center gap-1.5 sm:gap-2.5 my-3 overflow-hidden">
           {['دردشة فورية', 'غرف صوتية', 'سريع وآمن'].map((feature, idx) => (
             <React.Fragment key={feature}>
               {idx > 0 && (
-                <span className="text-amber-300/60 font-black text-base select-none" aria-hidden="true">
+                <span className="text-amber-300/70 font-black text-xs sm:text-sm select-none shrink-0" aria-hidden="true">
                   |
                 </span>
               )}
-              <div className="px-3.5 py-2 rounded-2xl bg-black/35 backdrop-blur-xs border border-amber-300/30 text-sm sm:text-base font-black text-white tracking-wide drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+              <div className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl bg-black/50 backdrop-blur-xs border border-amber-300/35 text-[11px] sm:text-sm font-black text-white tracking-tight whitespace-nowrap drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
                 {feature}
               </div>
             </React.Fragment>
