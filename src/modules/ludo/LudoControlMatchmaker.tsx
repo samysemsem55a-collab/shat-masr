@@ -8,6 +8,7 @@ import { toast } from '../../utils/appToast';
 import {
   joinLudoMatchmakingQueue,
   leaveLudoMatchmakingQueue,
+  refreshLudoMatchmakingHeartbeat,
   tryPairWithWaitingLudoPlayer,
 } from './ludoService';
 import { useLudoMatchmakingQueue } from './useLudoHooks';
@@ -52,6 +53,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
         !consumedMatchIdsRef.current.has(selfEntry.matchedMatchId)
       ) {
         consumedMatchIdsRef.current.add(selfEntry.matchedMatchId);
+        isQueuedRef.current = false;
         setIsQueued(false);
         setIsPairing(false);
         sounds.playNotificationChime();
@@ -70,7 +72,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       const stillWaiting = Boolean(
         selfEntry &&
           selfEntry.status === 'waiting' &&
-          Date.now() - (selfEntry.updatedAt || Date.now()) < 180000
+          Date.now() - (selfEntry.updatedAt || Date.now()) < 90000
       );
       setIsQueued(stillWaiting);
 
@@ -88,6 +90,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
             .then((ref) => {
               if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
                 consumedMatchIdsRef.current.add(ref.matchId);
+                isQueuedRef.current = false;
                 setIsQueued(false);
                 sounds.playNotificationChime();
                 toast.success(`⚡ تم التوصيل مع ${candidate.name}!`);
@@ -106,16 +109,33 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   useLudoMatchmakingQueue(Boolean(currentUser?.id), handleQueueUpdate);
 
   useEffect(() => {
-    return () => {
+    if (!isQueued || !currentUser?.id) return;
+    const heartbeatTimer = setInterval(() => {
+      refreshLudoMatchmakingHeartbeat(currentUser.id).catch(() => {});
+    }, 15000);
+    return () => clearInterval(heartbeatTimer);
+  }, [isQueued, currentUser?.id]);
+
+  useEffect(() => {
+    const cleanupQueue = () => {
       if (isQueuedRef.current && currentUser?.id) {
+        isQueuedRef.current = false;
         leaveLudoMatchmakingQueue(currentUser.id).catch(() => {});
       }
+    };
+    window.addEventListener('pagehide', cleanupQueue);
+    window.addEventListener('beforeunload', cleanupQueue);
+    return () => {
+      window.removeEventListener('pagehide', cleanupQueue);
+      window.removeEventListener('beforeunload', cleanupQueue);
+      cleanupQueue();
     };
   }, [currentUser?.id]);
 
   const handleToggleQueue = async () => {
     if (!currentUser?.id) return;
     if (isQueued) {
+      isQueuedRef.current = false;
       setIsQueued(false);
       await leaveLudoMatchmakingQueue(currentUser.id);
       toast.info('تم الخروج من قائمة الانتظار العشوائي');
@@ -123,7 +143,9 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
     }
     setIsJoining(true);
     try {
+      mountedAtRef.current = Date.now();
       await joinLudoMatchmakingQueue(currentUser, 0, desiredPlayerCount);
+      isQueuedRef.current = true;
       setIsQueued(true);
       toast.success(`⚡ دخلت قائمة الكنترول العشوائي (${opponentCount} ${opponentCount === 1 ? 'خصم' : 'خصوم'}) — جارٍ انتظار المنافسين...`);
     } finally {

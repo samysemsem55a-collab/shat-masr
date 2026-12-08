@@ -89,9 +89,9 @@ export async function createWhatsAppGroup(params: {
   writeCachedGroups([group, ...cached]);
 
   if (rtdb) {
-    await set(ref(rtdb, `groups/${groupId}`), group);
+    await set(ref(rtdb, `app_config/groups/${groupId}`), group);
     const sysRef = push(ref(rtdb, `messages/${groupId}`));
-    const sysMsg: GroupMessage = {
+    const sysMsg: GroupMessage & { timestamp: number } = {
       id: sysRef.key || `gmsg_${now}`,
       groupId,
       senderId: 'system',
@@ -99,6 +99,7 @@ export async function createWhatsAppGroup(params: {
       type: 'system',
       content: `مرحباً بكم في مجموعة "${cleanName}" 🎉`,
       createdAt: now,
+      timestamp: now,
     };
     await set(sysRef, sysMsg);
   }
@@ -130,7 +131,7 @@ export function subscribeToUserGroups(
     return () => {};
   }
 
-  const groupsRef = ref(rtdb, 'groups');
+  const groupsRef = ref(rtdb, 'app_config/groups');
   const unsub = onValue(
     groupsRef,
     (snap) => {
@@ -251,8 +252,8 @@ export async function sendGroupMessage(params: {
 
   if (rtdb) {
     const newRef = ref(rtdb, `messages/${params.groupId}/${msgId}`);
-    await set(newRef, msg);
-    await update(ref(rtdb, `groups/${params.groupId}`), {
+    await set(newRef, { ...msg, timestamp: now });
+    await update(ref(rtdb, `app_config/groups/${params.groupId}`), {
       lastMessage: type === 'image' ? '📷 صورة' : msg.content.slice(0, 140),
       lastSenderName: msg.senderName,
       lastTimestamp: now,
@@ -266,7 +267,7 @@ export async function sendGroupMessage(params: {
 export async function markGroupAsRead(groupId: string, userId: string): Promise<void> {
   if (!rtdb || !groupId || !userId) return;
   const now = getServerNowMs();
-  await set(ref(rtdb, `groups/${groupId}/lastReadBy/${userId}`), now).catch(() => {});
+  await set(ref(rtdb, `app_config/groups/${groupId}/lastReadBy/${userId}`), now).catch(() => {});
 }
 
 export async function addGroupMembers(groupId: string, users: User[], actorName?: string): Promise<void> {
@@ -285,7 +286,7 @@ export async function addGroupMembers(groupId: string, users: User[], actorName?
       joinedAt: now,
     };
   });
-  await update(ref(rtdb, `groups/${groupId}`), updates);
+  await update(ref(rtdb, `app_config/groups/${groupId}`), updates);
   if (addedNames.length > 0) {
     const msgId = `gsys_${now}_${Math.random().toString(36).slice(2, 6)}`;
     await set(ref(rtdb, `messages/${groupId}/${msgId}`), {
@@ -296,14 +297,15 @@ export async function addGroupMembers(groupId: string, users: User[], actorName?
       type: 'system',
       content: `${actorName ? actorName + ' أضاف' : 'تمت إضافة'}: ${addedNames.join('، ')}`,
       createdAt: now,
+      timestamp: now,
     }).catch(() => {});
   }
 }
 
 export async function removeGroupMember(groupId: string, memberId: string, memberName?: string): Promise<void> {
   if (!rtdb || !groupId || !memberId) return;
-  await remove(ref(rtdb, `groups/${groupId}/members/${memberId}`));
-  await remove(ref(rtdb, `groups/${groupId}/admins/${memberId}`)).catch(() => {});
+  await remove(ref(rtdb, `app_config/groups/${groupId}/members/${memberId}`));
+  await remove(ref(rtdb, `app_config/groups/${groupId}/admins/${memberId}`)).catch(() => {});
   const now = getServerNowMs();
   const msgId = `gsys_${now}_${Math.random().toString(36).slice(2, 6)}`;
   await set(ref(rtdb, `messages/${groupId}/${msgId}`), {
@@ -314,6 +316,7 @@ export async function removeGroupMember(groupId: string, memberId: string, membe
     type: 'system',
     content: `غادر ${memberName || 'أحد الأعضاء'} المجموعة`,
     createdAt: now,
+    timestamp: now,
   }).catch(() => {});
 }
 
@@ -333,7 +336,7 @@ export async function updateWhatsAppGroupInfo(
     cleanPatch.avatarUrl = patch.avatarUrl.trim();
   }
   if (Object.keys(cleanPatch).length === 0) return;
-  await update(ref(rtdb, `groups/${groupId}`), cleanPatch);
+  await update(ref(rtdb, `app_config/groups/${groupId}`), cleanPatch);
 }
 
 export async function setGroupTyping(

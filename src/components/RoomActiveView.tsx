@@ -351,9 +351,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
     ? isDarkRoomBg
       ? highlightOpt.darkBoxClass
       : highlightOpt.lightBoxClass
-    : isDarkRoomBg
-    ? 'bg-slate-900/75 border border-white/10 shadow-2xs backdrop-blur-xs'
-    : 'bg-white/88 border border-slate-200/75 shadow-2xs backdrop-blur-xs';
+    : 'bg-transparent';
 
   const heartCount = Number(msg.reactions?.['❤️'] || 0);
   const userLikedHeart = msg.userReactions?.[currentUserId] === '❤️';

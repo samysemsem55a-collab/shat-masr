@@ -62,7 +62,9 @@ import {
 import {
   createLudoMatch,
   sendLudoInvite,
+  sendLudoLiveEvent,
   sendLudoReaction,
+  subscribeToLudoLiveEvents,
   updateLudoMatch,
 } from './ludoService';
 import { useLudoMatchSubscription } from './useLudoHooks';
@@ -861,9 +863,10 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   }, [onlineHostRef?.hostId, onlineHostRef?.matchId]);
 
   useEffect(() => {
-    if (matchMode !== 'online' || !onlineHostRef?.matchId) return;
+    if (matchMode !== 'online' || !onlineHostRef?.matchId || !onlineHostRef?.hostId) return;
     const matchId = onlineHostRef.matchId;
-    const unsubSync = realtimeSocket.subscribeToLudoSync(matchId, ({ event, patch }) => {
+    const hostId = onlineHostRef.hostId;
+    const unsubSync = subscribeToLudoLiveEvents(hostId, matchId, ({ event, patch }) => {
       if (!event || event.actorId === currentUser.id) return;
       if (event.type === 'dice_rolling') {
         setIsRolling(true);
@@ -921,7 +924,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         remoteRollTimeoutRef.current = null;
       }
     };
-  }, [matchMode, onlineHostRef?.matchId, currentUser.id]);
+  }, [matchMode, onlineHostRef?.hostId, onlineHostRef?.matchId, currentUser.id]);
 
   useLudoMatchSubscription(onlineHostRef?.hostId, onlineHostRef?.matchId, (match) => {
     if (!match) return;
@@ -1415,7 +1418,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const targetUserIds = (nextState.seats || [])
         .map((s) => s.userId)
         .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
-      realtimeSocket.sendLudoSync(
+      sendLudoLiveEvent(
         onlineHostRef.hostId,
         onlineHostRef.matchId,
         { type: 'match_patch', actorId: currentUser.id },
@@ -1565,7 +1568,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const targetUserIds = (matchSnapshot.seats || [])
         .map((s) => s.userId)
         .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
-      realtimeSocket.sendLudoSync(
+      sendLudoLiveEvent(
         onlineHostRef.hostId,
         onlineHostRef.matchId,
         {
@@ -1621,7 +1624,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const targetUserIds = (matchSnapshot.seats || [])
         .map((s) => s.userId)
         .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id);
-      realtimeSocket.sendLudoSync(
+      sendLudoLiveEvent(
         onlineHostRef.hostId,
         onlineHostRef.matchId,
         {
@@ -1786,7 +1789,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             .filter((uid) => uid && !uid.startsWith('bot_') && uid !== currentUser.id)
         : [];
     if (matchMode === 'online' && onlineHostRef) {
-      realtimeSocket.sendLudoSync(
+      sendLudoLiveEvent(
         onlineHostRef.hostId,
         onlineHostRef.matchId,
         { type: 'dice_rolling', actorId: currentUser.id, seatColor: seat.color },
@@ -1826,7 +1829,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           ...goldenPatch,
         };
         if (matchMode === 'online' && onlineHostRef) {
-          realtimeSocket.sendLudoSync(
+          sendLudoLiveEvent(
             onlineHostRef.hostId,
             onlineHostRef.matchId,
             { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: 7 },
@@ -1855,7 +1858,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           lastActionText: `⚠️ ثلاث ستات متتالية لـ ${seat.name}! انتقل الدور إلى ${nextSeat?.name}`,
         };
         if (matchMode === 'online' && onlineHostRef) {
-          realtimeSocket.sendLudoSync(
+          sendLudoLiveEvent(
             onlineHostRef.hostId,
             onlineHostRef.matchId,
             { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: 6 },
@@ -1880,7 +1883,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           ...noMovePatch,
         };
         if (matchMode === 'online' && onlineHostRef) {
-          realtimeSocket.sendLudoSync(
+          sendLudoLiveEvent(
             onlineHostRef.hostId,
             onlineHostRef.matchId,
             { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: rolled },
@@ -1931,7 +1934,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         ...movePatch,
       };
       if (matchMode === 'online' && onlineHostRef) {
-        realtimeSocket.sendLudoSync(
+        sendLudoLiveEvent(
           onlineHostRef.hostId,
           onlineHostRef.matchId,
           { type: 'dice_result', actorId: currentUser.id, seatColor: seat.color, diceValue: rolled },

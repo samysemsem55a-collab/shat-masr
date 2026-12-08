@@ -192,6 +192,8 @@ function areUserListsEqual(a: User[], b: User[], selfId?: string): boolean {
       u1.status !== u2.status ||
       u1.role !== u2.role ||
       u1.vipBadge !== u2.vipBadge ||
+      (u1.frameStyle || '') !== (u2.frameStyle || '') ||
+      Boolean(u1.verified) !== Boolean(u2.verified) ||
       (u1.coins || 0) !== (u2.coins || 0) ||
       (u1.bannedUntil || 0) !== (u2.bannedUntil || 0) ||
       Boolean(u1.isOnline) !== Boolean(u2.isOnline) ||
@@ -485,6 +487,7 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>('home');
   const [publicRoomUnreadCounts, setPublicRoomUnreadCounts] = useState<Record<string, number>>({});
   const lastMarkedRoomReadKeyRef = useRef<string>('');
+  const [reconcileEpoch, setReconcileEpoch] = useState<number>(0);
 
   // Real-time Presence
   const [roomActiveUsers, setRoomActiveUsers] = useState<User[]>([]);
@@ -1160,9 +1163,50 @@ export default function App() {
   }, [isProfileReady, currentUser.id, activeRoom?.id]);
 
   const lastHiddenAtRef = useRef<number>(0);
+  const hiddenOfflineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
+    const clearHiddenTimer = () => {
+      if (hiddenOfflineTimerRef.current) {
+        clearTimeout(hiddenOfflineTimerRef.current);
+        hiddenOfflineTimerRef.current = null;
+      }
+    };
+    const resumeActiveSession = (isOnlineEvent = false) => {
+      const me = currentUserRef.current;
+      if (!me?.id) return;
+      clearHiddenTimer();
+      const hiddenDurationMs = lastHiddenAtRef.current > 0 ? Date.now() - lastHiddenAtRef.current : 0;
+      lastHiddenAtRef.current = 0;
+      recoverFirebaseNetwork(isOnlineEvent || hiddenDurationMs >= 1200).catch(() => {});
+      syncSelfPresenceProfile(me);
+      updatePresenceCurrentRoom(me.id, activeRoomRef.current?.id || null).catch(() => {});
+      if (realtimeSocket.isConnected()) {
+        realtimeSocket.registerUser(me);
+        if (activeRoomRef.current) {
+          realtimeSocket.joinRoom(activeRoomRef.current.id, me, Boolean(activeRoomRef.current.isPrivate));
+        }
+      } else {
+        realtimeSocket.connect(me);
+      }
+      setReconcileEpoch((prev) => prev + 1);
+      if (hiddenDurationMs > 2500) {
+        const missedDms = totalUnreadMessagesCountRef.current;
+        const missedNotifs = unreadNotificationsCountRef.current;
+        if (missedDms > 0 || missedNotifs > 0) {
+          sounds.playNotificationChime();
+          const parts: string[] = [];
+          if (missedDms > 0) parts.push(`${missedDms} رسالة خاصة غير مقروءة`);
+          if (missedNotifs > 0) parts.push(`${missedNotifs} إشعار جديد`);
+          toast.info(`أهلاً بعودتك! لديك ${parts.join(' و ')} 🔔`, {
+            id: 'visibility_catchup_summary',
+          });
+        }
+      }
+    };
     const handleBeforeUnload = () => {
+      clearHiddenTimer();
+      if (getLocalActiveCall()) return;
       markUserPresenceOffline(currentUser.id, activeRoomRef.current?.id).catch(() => {});
     };
     const handleVisibilityChange = () => {
@@ -1170,42 +1214,32 @@ export default function App() {
       if (!me?.id) return;
       if (document.visibilityState === 'hidden') {
         lastHiddenAtRef.current = Date.now();
-        markUserPresenceOffline(me.id, activeRoomRef.current?.id).catch(() => {});
+        clearHiddenTimer();
+        if (getLocalActiveCall()) return;
+        hiddenOfflineTimerRef.current = setTimeout(() => {
+          hiddenOfflineTimerRef.current = null;
+          if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return;
+          if (getLocalActiveCall()) return;
+          markUserPresenceOffline(me.id, activeRoomRef.current?.id).catch(() => {});
+        }, 20000);
       } else if (document.visibilityState === 'visible') {
-        const hiddenDurationMs = lastHiddenAtRef.current > 0 ? Date.now() - lastHiddenAtRef.current : 0;
-        lastHiddenAtRef.current = 0;
-        recoverFirebaseNetwork().catch(() => {});
-        syncSelfPresenceProfile(me);
-        updatePresenceCurrentRoom(me.id, activeRoomRef.current?.id || null).catch(() => {});
-        if (realtimeSocket.isConnected()) {
-          realtimeSocket.registerUser(me);
-          if (activeRoomRef.current) {
-            realtimeSocket.joinRoom(activeRoomRef.current.id, me, Boolean(activeRoomRef.current.isPrivate));
-          }
-        } else {
-          realtimeSocket.connect(me);
-        }
-        if (hiddenDurationMs > 2500) {
-          const missedDms = totalUnreadMessagesCountRef.current;
-          const missedNotifs = unreadNotificationsCountRef.current;
-          if (missedDms > 0 || missedNotifs > 0) {
-            sounds.playNotificationChime();
-            const parts: string[] = [];
-            if (missedDms > 0) parts.push(`${missedDms} رسالة خاصة غير مقروءة`);
-            if (missedNotifs > 0) parts.push(`${missedNotifs} إشعار جديد`);
-            toast.info(`أهلاً بعودتك! لديك ${parts.join(' و ')} 🔔`, {
-              id: 'visibility_catchup_summary',
-            });
-          }
-        }
+        resumeActiveSession(false);
+      }
+    };
+    const handleOnline = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        resumeActiveSession(true);
       }
     };
     window.addEventListener('pagehide', handleBeforeUnload);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      clearHiddenTimer();
       window.removeEventListener('pagehide', handleBeforeUnload);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [isProfileReady, currentUser.id]);
@@ -1812,7 +1846,9 @@ export default function App() {
           acknowledgePrivateMessageDelivered(getConvId(me.id, rawMsg.senderId), rawMsg.id).catch(() => {});
         }
         const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
+        const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
         const isViewingThisSender =
+          isAppVisible &&
           (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
           isInsidePrivateChatRef.current &&
           activePeerId === rawMsg.senderId;
@@ -1971,7 +2007,9 @@ export default function App() {
               const clearedAt = recentlyClearedPeerRef.current.get(rec.senderId) || 0;
               if (now - clearedAt < 2500) return;
               const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
+              const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
               const isViewingPeer =
+                isAppVisible &&
                 (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
                 isInsidePrivateChatRef.current &&
                 activePeerId === rec.senderId;
@@ -2803,9 +2841,10 @@ export default function App() {
     };
   }, [isProfileReady, currentUser.id, publicRoomIdsKey, activeRoom?.id]);
 
-  // Keep Firestore room read cursor updated while viewing an active room
+  // Keep Firestore room read cursor updated while viewing an active room (not while hidden/locked)
   useEffect(() => {
     if (!isProfileReady || !currentUser.id || !activeRoom?.id) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const latestMsg = activeRoomMessages.length > 0 ? activeRoomMessages[activeRoomMessages.length - 1] : null;
     const latestTs = latestMsg
       ? resolveTimestampMs(latestMsg.createdAt || latestMsg.timestamp) || Date.now()
@@ -2814,7 +2853,7 @@ export default function App() {
     if (lastMarkedRoomReadKeyRef.current === markKey) return;
     lastMarkedRoomReadKeyRef.current = markKey;
     void markRoomAsReadInDB(currentUser.id, activeRoom.id, latestTs, latestMsg?.id);
-  }, [isProfileReady, currentUser.id, activeRoom?.id, activeRoomMessages]);
+  }, [isProfileReady, currentUser.id, activeRoom?.id, activeRoomMessages, reconcileEpoch]);
 
   // Send one public join notification through the real-time message flow (ranked banner vs plain notice handled at render)
   const lastAnnouncedJoinedRoomRef = useRef<string | null>(null);
@@ -4887,6 +4926,7 @@ export default function App() {
                   prefilledDraft={privateChatDraft}
                   onClearPrefilledDraft={() => setPrivateChatDraft(null)}
                   onTriggerGiftCelebration={triggerGiftCelebration}
+                  reconcileEpoch={reconcileEpoch}
                 />
                 </SectionErrorBoundary>
               )}
@@ -5174,6 +5214,7 @@ export default function App() {
                   prefilledDraft={privateChatDraft}
                   onClearPrefilledDraft={() => setPrivateChatDraft(null)}
                   onTriggerGiftCelebration={triggerGiftCelebration}
+                  reconcileEpoch={reconcileEpoch}
                 />
               </SectionErrorBoundary>
             </motion.div>

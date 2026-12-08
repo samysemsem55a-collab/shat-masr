@@ -132,6 +132,14 @@ export const GamesView: React.FC<GamesViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!externalLudoMatchRef?.matchId) return;
+    Object.values(pendingInviteTimersRef.current).forEach((t) => clearTimeout(t));
+    pendingInviteTimersRef.current = {};
+    setPendingLudoInviteIds({});
+    setIsLudoInviteModalOpen(false);
+  }, [externalLudoMatchRef?.matchId]);
+
+  useEffect(() => {
     if (externalLudoMatchRef || externalQuickInviteUser) {
       setActiveSubTab('ludo');
       setPendingLudoInviteIds({});

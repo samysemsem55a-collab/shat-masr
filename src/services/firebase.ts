@@ -48,6 +48,8 @@ import {
   update,
   get,
   remove,
+  goOnline,
+  runTransaction as rtdbRunTransaction,
   Database,
   query as rtdbQuery,
   limitToLast,
@@ -290,9 +292,9 @@ export async function getFreshAuthToken(forceRefresh: boolean = false): Promise<
 export async function recoverFirebaseNetwork(forceResume: boolean = false): Promise<void> {
   await getFreshAuthToken(false).catch(() => null);
   const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
-  if (!db || !onlineNow) return;
+  if (!onlineNow) return;
   const now = Date.now();
-  const minInterval = forceResume ? 15000 : 8000;
+  const minInterval = forceResume ? 2000 : 8000;
   if (
     (isBrowserMarkedOffline || hasFirestoreNetworkWarning || forceResume) &&
     now - lastFirestoreRecoveryAttemptAt >= minInterval
@@ -300,9 +302,16 @@ export async function recoverFirebaseNetwork(forceResume: boolean = false): Prom
     lastFirestoreRecoveryAttemptAt = now;
     isBrowserMarkedOffline = false;
     hasFirestoreNetworkWarning = false;
-    try {
-      await enableNetwork(db);
-    } catch {}
+    if (rtdb) {
+      try {
+        goOnline(rtdb);
+      } catch {}
+    }
+    if (db) {
+      try {
+        await enableNetwork(db);
+      } catch {}
+    }
   }
 }
 
@@ -661,11 +670,6 @@ export function syncSelfPresenceProfile(user: User): void {
       ...basePayload,
       lastSeen: rtdbServerTimestamp(),
     }).catch(() => {});
-    update(ref(rtdb, `status/${user.id}`), {
-      online: user.status !== 'offline',
-      status: basePayload.status,
-      lastSeen: rtdbServerTimestamp(),
-    }).catch(() => {});
   }
   if (db && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
     setDoc(
@@ -742,7 +746,7 @@ export function subscribeToGlobalPresence(
     const sig = list
       .map(
         (u) =>
-          `${u.id}:${u.name || ''}:${u.avatar || ''}:${u.status || ''}:${u.role || ''}:${u.vipBadge || ''}:${u.currentRoom || ''}:${u.countryFlag || ''}:${u.coins || 0}:${u.isBanned ? 1 : 0}:${u.isMuted ? 1 : 0}:${u.id === selfUser?.id ? 0 : (Number(u.lastSeen) || 0)}`
+          `${u.id}:${u.name || ''}:${u.avatar || ''}:${u.status || ''}:${u.role || ''}:${u.vipBadge || ''}:${u.frameStyle || ''}:${u.verified ? 1 : 0}:${u.currentRoom || ''}:${u.countryFlag || ''}:${u.coins || 0}:${u.isBanned ? 1 : 0}:${u.isMuted ? 1 : 0}:${u.id === selfUser?.id ? 0 : (Number(u.lastSeen) || 0)}`
       )
       .sort()
       .join('|');
@@ -867,7 +871,6 @@ export function subscribeToGlobalPresence(
 
   if (rtdb && user && user.id) {
     const globalStatusRef = ref(rtdb, `presence/${user.id}`);
-    const statusNodeRef = ref(rtdb, `status/${user.id}`);
     const connectedRef = ref(rtdb, '.info/connected');
 
     try {
@@ -877,16 +880,6 @@ export function subscribeToGlobalPresence(
             isOnline: false,
             status: 'offline',
             currentRoom: null,
-            lastSeen: rtdbServerTimestamp()
-          }).catch(() => {});
-          onDisconnect(statusNodeRef).update({
-            online: false,
-            status: 'offline',
-            lastSeen: rtdbServerTimestamp()
-          }).catch(() => {});
-          update(statusNodeRef, {
-            online: true,
-            status: getLatestSelf()?.status === 'offline' ? 'offline' : (getLatestSelf()?.status || 'online'),
             lastSeen: rtdbServerTimestamp()
           }).catch(() => {});
           sendPresenceHeartbeat();
@@ -924,8 +917,16 @@ export function subscribeToGlobalPresence(
   }
 
   let unloadHandler: (() => void) | null = null;
+  let hiddenOfflineTimer: ReturnType<typeof setTimeout> | null = null;
   if (user && user.id) {
+    const clearHiddenOfflineTimer = () => {
+      if (hiddenOfflineTimer) {
+        clearTimeout(hiddenOfflineTimer);
+        hiddenOfflineTimer = null;
+      }
+    };
     const startForegroundTimers = () => {
+      clearHiddenOfflineTimer();
       if (!heartbeatTimer) {
         heartbeatTimer = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
       }
@@ -951,6 +952,7 @@ export function subscribeToGlobalPresence(
 
     focusOnlineHandler = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        clearHiddenOfflineTimer();
         startForegroundTimers();
         sendPresenceHeartbeat();
         emitPresence();
@@ -959,15 +961,28 @@ export function subscribeToGlobalPresence(
     visibilityHandler = () => {
       if (typeof document === 'undefined') return;
       if (document.visibilityState === 'hidden') {
-        stopForegroundTimers();
-        markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
+        // Keep presence & heartbeat alive during active WebRTC calls or brief screen lock
+        if (getLocalActiveCall()) {
+          sendPresenceHeartbeat();
+          return;
+        }
+        clearHiddenOfflineTimer();
+        hiddenOfflineTimer = setTimeout(() => {
+          hiddenOfflineTimer = null;
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !getLocalActiveCall()) {
+            stopForegroundTimers();
+            markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
+          }
+        }, 20000);
       } else if (document.visibilityState === 'visible') {
+        clearHiddenOfflineTimer();
         startForegroundTimers();
         sendPresenceHeartbeat();
         emitPresence();
       }
     };
     unloadHandler = () => {
+      clearHiddenOfflineTimer();
       stopForegroundTimers();
       markUserPresenceOffline(user.id, roomPresenceSelfState.get(user.id)).catch(() => {});
     };
@@ -983,6 +998,7 @@ export function subscribeToGlobalPresence(
   }
 
   return () => {
+    if (hiddenOfflineTimer) clearTimeout(hiddenOfflineTimer);
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     if (freshnessInterval) clearInterval(freshnessInterval);
     if (visibilityHandler && typeof document !== 'undefined') {
@@ -1007,11 +1023,6 @@ export function subscribeToGlobalPresence(
           currentRoom: null,
           lastSeen: rtdbServerTimestamp(),
           lastSeenMs: getServerNowMs()
-        }).catch(() => {});
-        update(ref(rtdb, `status/${user.id}`), {
-          online: false,
-          status: 'offline',
-          lastSeen: rtdbServerTimestamp()
         }).catch(() => {});
       }
       if (db) {
@@ -1575,6 +1586,7 @@ export function subscribeToUserProfile(
   onUpdate: (user: Partial<User>) => void
 ): () => void {
   let unsubFirestore: (() => void) | null = null;
+  let unsubRtdbProfile: (() => void) | null = null;
   if (db && userId) {
     try {
       const userDocRef = doc(db, 'users', userId);
@@ -1597,6 +1609,24 @@ export function subscribeToUserProfile(
     } catch {}
   }
 
+  if (rtdb && userId) {
+    try {
+      unsubRtdbProfile = onValue(
+        ref(rtdb, `users/${userId}/live_profile`),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            onUpdate({
+              ...val,
+              id: userId,
+            } as Partial<User>);
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   const handleBroadcast = (e: MessageEvent) => {
     if (e.data?.type === 'USER_PROFILE_SYNC' && e.data.userId === userId) {
       onUpdate(e.data.user);
@@ -1606,6 +1636,7 @@ export function subscribeToUserProfile(
 
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (unsubRtdbProfile) unsubRtdbProfile();
     liveChatBus?.removeEventListener('message', handleBroadcast);
   };
 }
@@ -2068,9 +2099,10 @@ export async function adminUpdateUser(
   const cleanUpdates = Object.fromEntries(
     Object.entries(updates).filter(([, v]) => v !== undefined)
   );
+  const nowTs = getServerNowMs();
   const payloadWithTime = {
     ...cleanUpdates,
-    updatedAt: getServerNowMs()
+    updatedAt: nowTs
   };
 
   if (db) {
@@ -2082,6 +2114,10 @@ export async function adminUpdateUser(
   }
 
   if (rtdb) {
+    update(ref(rtdb, `users/${targetUserId}/live_profile`), {
+      ...cleanUpdates,
+      updatedAt: nowTs,
+    }).catch(() => {});
     const rtdbPresencePatch: Record<string, any> = {};
     if (updates.name !== undefined) {
       rtdbPresencePatch.name = updates.name;
@@ -2090,6 +2126,9 @@ export async function adminUpdateUser(
     if (updates.avatar !== undefined) rtdbPresencePatch.avatar = updates.avatar;
     if (updates.role !== undefined) rtdbPresencePatch.role = updates.role;
     if (updates.vipBadge !== undefined) rtdbPresencePatch.vipBadge = updates.vipBadge;
+    if (updates.frameStyle !== undefined) rtdbPresencePatch.frameStyle = updates.frameStyle;
+    if (updates.verified !== undefined) rtdbPresencePatch.verified = updates.verified;
+    if (updates.badges !== undefined) rtdbPresencePatch.badges = updates.badges;
     if (updates.isBanned !== undefined) rtdbPresencePatch.isBanned = updates.isBanned;
     if (updates.bannedUntil !== undefined) rtdbPresencePatch.bannedUntil = updates.bannedUntil;
     if (updates.banReason !== undefined) rtdbPresencePatch.banReason = updates.banReason;
@@ -3562,6 +3601,12 @@ export async function acceptFriendRequestInDB(
     } catch {}
   }
 
+  // Dual-mirror accepted friend entries to RTDB `users/{uid}/friends/{fid}` for instant two-sided UI sync
+  if (rtdb) {
+    set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), currentFriendRecord).catch(() => {});
+    set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), peerFriendRecord).catch(() => {});
+  }
+
   // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
   try {
     const localKey = `user_friends_${currentUserId}`;
@@ -3916,6 +3961,10 @@ export function subscribeToFriendsList(
     };
 
     let currentFriendsMap: { [id: string]: Friend } = {};
+    let fsFriendsMap: { [id: string]: Friend } = {};
+    let rtdbFriendsMap: { [id: string]: Friend } = {};
+    let hasFsServerFriends = false;
+    let lastFsFriendsSyncAt = 0;
     loadLocal().forEach((f) => {
       const id = f.friendId || f.id;
       if (id) currentFriendsMap[id] = f;
@@ -3931,6 +3980,32 @@ export function subscribeToFriendsList(
       listeners,
       latest: [] as Friend[],
       cleanup: () => {},
+    };
+
+    const rebuildCurrentFriendsMap = () => {
+      const next: { [id: string]: Friend } = {};
+      if (hasFsServerFriends) {
+        Object.entries(fsFriendsMap).forEach(([id, f]) => {
+          next[id] = f;
+        });
+        // Include newly accepted RTDB friend mirrors until Firestore confirms
+        Object.entries(rtdbFriendsMap).forEach(([id, f]) => {
+          if (!next[id] && (Number(f.addedAt) || 0) >= lastFsFriendsSyncAt - 4000) {
+            next[id] = f;
+          }
+        });
+      } else {
+        Object.entries(currentFriendsMap).forEach(([id, f]) => {
+          next[id] = f;
+        });
+        Object.entries(rtdbFriendsMap).forEach(([id, f]) => {
+          next[id] = f;
+        });
+        Object.entries(fsFriendsMap).forEach(([id, f]) => {
+          next[id] = f;
+        });
+      }
+      currentFriendsMap = next;
     };
 
     const emitUpdatedFriends = () => {
@@ -3960,6 +4035,7 @@ export function subscribeToFriendsList(
     emitUpdatedFriends();
 
     let unsubFirestore: (() => void) | null = null;
+    let unsubRtdbFriends: (() => void) | null = null;
     let unsubFsPresence: (() => void) | null = null;
     let unsubRtdbPresence: (() => void) | null = null;
 
@@ -3989,7 +4065,12 @@ export function subscribeToFriendsList(
                 addedAt: data.addedAt || getServerNowMs()
               };
             });
-            currentFriendsMap = nextMap;
+            fsFriendsMap = nextMap;
+            if (!snapshot.metadata?.fromCache) {
+              hasFsServerFriends = true;
+              lastFsFriendsSyncAt = getServerNowMs();
+            }
+            rebuildCurrentFriendsMap();
             try {
               localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
             } catch {}
@@ -4020,6 +4101,42 @@ export function subscribeToFriendsList(
                 }
               }
             });
+            emitUpdatedFriends();
+          },
+          () => {}
+        );
+      } catch {}
+    }
+
+    if (rtdb) {
+      try {
+        unsubRtdbFriends = onValue(
+          ref(rtdb, `users/${currentUserId}/friends`),
+          (snap) => {
+            const val = snap.val();
+            const nextRtdb: { [id: string]: Friend } = {};
+            if (val && typeof val === 'object') {
+              Object.entries(val).forEach(([fId, data]: [string, any]) => {
+                if (!data || typeof data !== 'object') return;
+                nextRtdb[fId] = {
+                  id: fId,
+                  friendId: fId,
+                  name: data.name || 'صديق',
+                  avatar: data.avatar || '',
+                  countryFlag: data.countryFlag || '🇪🇬',
+                  role: data.role || 'عضو مميز',
+                  vipBadge: data.vipBadge || '',
+                  bio: data.bio || '',
+                  status: data.status,
+                  addedAt: Number(data.addedAt) || getServerNowMs(),
+                };
+              });
+            }
+            rtdbFriendsMap = nextRtdb;
+            rebuildCurrentFriendsMap();
+            try {
+              localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
+            } catch {}
             emitUpdatedFriends();
           },
           () => {}
@@ -4074,6 +4191,7 @@ export function subscribeToFriendsList(
 
     sharedEntry.cleanup = () => {
       if (unsubFirestore) unsubFirestore();
+      if (unsubRtdbFriends) unsubRtdbFriends();
       if (unsubFsPresence) unsubFsPresence();
       if (unsubRtdbPresence) unsubRtdbPresence();
       liveChatBus?.removeEventListener('message', handleBroadcast);
@@ -4120,6 +4238,11 @@ export async function removeFriendInDB(currentUserId: string, friendId: string):
       localStorage.setItem(resKey, JSON.stringify(parsed));
     }
   } catch {}
+
+  if (rtdb) {
+    remove(ref(rtdb, `users/${currentUserId}/friends/${friendId}`)).catch(() => {});
+    remove(ref(rtdb, `users/${friendId}/friends/${currentUserId}`)).catch(() => {});
+  }
 
   if (db) {
     try {
@@ -4738,6 +4861,7 @@ export function subscribeToDirectMessages(
   const deletedStorageKey = `shat_masr_deleted_dm_msgs_${convId}`;
   const localMsgsMap = new Map<string, Message>();
   const wsMsgsMap = new Map<string, Message>();
+  const rtdbMsgsMap = new Map<string, Message>();
   const fsMsgsMap = new Map<string, Message>();
   const tempIdToRealId = new Map<string, string>();
   const deletedIds = readDeletedIdsStorage(deletedStorageKey);
@@ -4745,11 +4869,11 @@ export function subscribeToDirectMessages(
 
   const emit = (meta: { fromFirestore: boolean; fromCache: boolean } = { fromFirestore: false, fromCache: false }) => {
     const merged = new Map<string, Message>();
-    [localMsgsMap, wsMsgsMap].forEach((sourceMap) => {
+    [localMsgsMap, wsMsgsMap, rtdbMsgsMap].forEach((sourceMap) => {
       sourceMap.forEach((m, id) => {
         if (!m || !id || deletedIds.has(id)) return;
         const mappedRealId = m.tempId ? tempIdToRealId.get(m.tempId) : undefined;
-        if (mappedRealId && fsMsgsMap.has(mappedRealId)) return;
+        if (mappedRealId && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
         merged.set(id, mergeTwoMessages(merged.get(id), m));
       });
     });
@@ -4796,7 +4920,54 @@ export function subscribeToDirectMessages(
     })
     .catch(() => {});
 
-  // Single real-time Firestore onSnapshot on `privateChats/{convId}/messages`
+  // 1a. Real-time Firebase RTDB listener on `direct_messages/{convId}` (instant cross-phone fallback even without WS)
+  let rtdbUnsub: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      const dmRtdbQ = rtdbQuery(ref(rtdb, `direct_messages/${convId}`), orderByChild('timestamp'), limitToLast(initialLimit));
+      rtdbUnsub = onValue(
+        dmRtdbQ,
+        (snap) => {
+          const val = snap.val();
+          rtdbMsgsMap.clear();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([msgId, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const id = String(raw.id || msgId);
+              if (!id || deletedIds.has(id)) return;
+              const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt) ?? Date.now();
+              const normalized: Message = {
+                ...raw,
+                id,
+                isPrivate: true,
+                senderId: String(raw.senderId || ''),
+                recipientId: String(raw.recipientId || ''),
+                content: String(raw.content || raw.text || ''),
+                text: String(raw.text || raw.content || ''),
+                createdAt: ts,
+                timestamp: ts,
+                status: raw.status || 'sent',
+              };
+              if (isMsgExpired(normalized, DM_MESSAGE_TTL_MS)) return;
+              if (normalized.tempId) {
+                tempIdToRealId.set(normalized.tempId, id);
+                localMsgsMap.delete(normalized.tempId);
+                wsMsgsMap.delete(normalized.tempId);
+              }
+              if (normalized.senderId !== userId1 && normalized.status === 'sent') {
+                acknowledgePrivateMessageDelivered(convId, id).catch(() => {});
+              }
+              rtdbMsgsMap.set(id, normalized);
+            });
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
+  // 1b. Real-time Firestore onSnapshot on `privateChats/{convId}/messages`
   let firestoreUnsub: (() => void) | null = null;
   if (db) {
     try {
@@ -4805,7 +4976,7 @@ export function subscribeToDirectMessages(
       firestoreUnsub = onSnapshot(
         dmQuery,
         (snapshot) => {
-          if (snapshot.metadata?.fromCache && snapshot.empty && fsMsgsMap.size > 0) {
+          if (snapshot.metadata?.fromCache && snapshot.empty && (fsMsgsMap.size > 0 || rtdbMsgsMap.size > 0)) {
             return;
           }
           const nextFsIds = new Set<string>();
@@ -4821,6 +4992,7 @@ export function subscribeToDirectMessages(
             if (isMsgExpired(msgItem, DM_MESSAGE_TTL_MS)) {
               localMsgsMap.delete(msgItem.id);
               wsMsgsMap.delete(msgItem.id);
+              rtdbMsgsMap.delete(msgItem.id);
               if (!snapshot.metadata?.fromCache && dmCleanupCount < 4) {
                 dmCleanupCount++;
                 deleteDoc(doc(db!, 'privateChats', convId, 'messages', msgItem.id)).catch(() => {});
@@ -4904,7 +5076,7 @@ export function subscribeToDirectMessages(
   const unsubReadSocket = realtimeSocket.subscribeToDirectMessagesRead(convId, (messageIds) => {
     let changed = false;
     messageIds.forEach((id) => {
-      [localMsgsMap, wsMsgsMap, fsMsgsMap].forEach((map) => {
+      [localMsgsMap, wsMsgsMap, rtdbMsgsMap, fsMsgsMap].forEach((map) => {
         const existing = map.get(id);
         if (existing && existing.status !== 'seen' && existing.status !== 'read') {
           map.set(id, { ...existing, status: 'seen' });
@@ -4922,6 +5094,7 @@ export function subscribeToDirectMessages(
     persistDeletedIdStorage(deletedStorageKey, targetId);
     localMsgsMap.delete(targetId);
     wsMsgsMap.delete(targetId);
+    rtdbMsgsMap.delete(targetId);
     fsMsgsMap.delete(targetId);
     emit();
   };
@@ -4945,7 +5118,7 @@ export function subscribeToDirectMessages(
         localMsgsMap.set(e.data.message.id, e.data.message);
       } else if (e.data.type === 'DIRECT_MESSAGE_READ_UPDATE' && Array.isArray(e.data.messageIds)) {
         e.data.messageIds.forEach((id: string) => {
-          [localMsgsMap, wsMsgsMap, fsMsgsMap].forEach((map) => {
+          [localMsgsMap, wsMsgsMap, rtdbMsgsMap, fsMsgsMap].forEach((map) => {
             const existing = map.get(id);
             if (existing) map.set(id, { ...existing, status: 'seen' });
           });
@@ -4977,6 +5150,7 @@ export function subscribeToDirectMessages(
     unsubConvSocket();
     unsubGlobalDmSocket();
     unsubReadSocket();
+    if (rtdbUnsub) rtdbUnsub();
     if (firestoreUnsub) firestoreUnsub();
     liveChatBus?.removeEventListener('message', handleBroadcast);
     if (typeof window !== 'undefined') {
@@ -5002,6 +5176,9 @@ export async function resetDirectChatUnreadInDB(
     }
   } catch {}
 
+  if (rtdb) {
+    update(ref(rtdb, `user_direct_chats/${currentUserId}/${convId}`), { unreadCount: 0 }).catch(() => {});
+  }
   if (db) {
     updateDoc(doc(db, 'privateChats', convId), { [`unread_${currentUserId}`]: 0 }).catch(() => {});
   }
@@ -5037,6 +5214,11 @@ export async function resetAllDirectChatsUnreadInDB(
     }
   } catch {}
 
+  if (rtdb && chatIdsToReset.size > 0) {
+    chatIdsToReset.forEach((chatId) => {
+      update(ref(rtdb!, `user_direct_chats/${currentUserId}/${chatId}`), { unreadCount: 0 }).catch(() => {});
+    });
+  }
   if (db && chatIdsToReset.size > 0) {
     chatIdsToReset.forEach((chatId) => {
       updateDoc(doc(db!, 'privateChats', chatId), { [`unread_${currentUserId}`]: 0 }).catch(() => {});
@@ -5051,7 +5233,7 @@ export async function acknowledgePrivateMessageDelivered(
   convId: string,
   messageId: string
 ): Promise<void> {
-  if (!db || !convId || !messageId) return;
+  if (!convId || !messageId) return;
   const dedupKey = `${convId}::${messageId}`;
   if (acknowledgedDeliveredDmIds.has(dedupKey)) return;
   acknowledgedDeliveredDmIds.add(dedupKey);
@@ -5059,8 +5241,13 @@ export async function acknowledgePrivateMessageDelivered(
     const first = acknowledgedDeliveredDmIds.values().next().value;
     if (first) acknowledgedDeliveredDmIds.delete(first);
   }
-  updateDoc(doc(db, 'privateChats', convId, 'messages', messageId), { status: 'delivered' }).catch(() => {});
-  updateDoc(doc(db, 'privateChats', convId), { lastMessageStatus: 'delivered' }).catch(() => {});
+  if (rtdb) {
+    update(ref(rtdb, `direct_messages/${convId}/${messageId}`), { status: 'delivered' }).catch(() => {});
+  }
+  if (db) {
+    updateDoc(doc(db, 'privateChats', convId, 'messages', messageId), { status: 'delivered' }).catch(() => {});
+    updateDoc(doc(db, 'privateChats', convId), { lastMessageStatus: 'delivered' }).catch(() => {});
+  }
 }
 
 export async function markDirectMessagesAsRead(
@@ -5108,6 +5295,16 @@ export async function markDirectMessagesAsRead(
     messageIds: unreadIds
   });
 
+  if (rtdb) {
+    unreadIds.forEach((id) => {
+      update(ref(rtdb!, `direct_messages/${convId}/${id}`), { status: 'seen', read: true }).catch(() => {});
+    });
+    update(ref(rtdb, `user_direct_chats/${currentUserId}/${convId}`), {
+      unreadCount: 0,
+      lastMessageStatus: 'seen',
+    }).catch(() => {});
+  }
+
   if (db) {
     unreadIds.forEach((id) => {
       updateDoc(doc(db!, 'privateChats', convId, 'messages', id), { status: 'seen', read: true }).catch(() => {});
@@ -5131,17 +5328,23 @@ export async function sendDirectMessage(
     throw new Error('OFFLINE');
   }
 
-  // Enforce bilateral block check before sending direct messages
+  // Enforce bilateral block check before sending direct messages (bounded timeout so slow reads never stall sends)
   if (db) {
     try {
-      const [sSnap, rSnap] = await Promise.all([
-        getDoc(doc(db, 'users', userId1)).catch(() => null),
-        getDoc(doc(db, 'users', userId2)).catch(() => null),
+      const blockRes = await Promise.race([
+        Promise.all([
+          getDoc(doc(db, 'users', userId1)).catch(() => null),
+          getDoc(doc(db, 'users', userId2)).catch(() => null),
+        ]),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
       ]);
-      const sBlocked: string[] = Array.isArray(sSnap?.data()?.blockedUsers) ? sSnap!.data()!.blockedUsers : [];
-      const rBlocked: string[] = Array.isArray(rSnap?.data()?.blockedUsers) ? rSnap!.data()!.blockedUsers : [];
-      if (sBlocked.includes(userId2) || rBlocked.includes(userId1)) {
-        throw new Error('BLOCKED_USER');
+      if (Array.isArray(blockRes)) {
+        const [sSnap, rSnap] = blockRes;
+        const sBlocked: string[] = Array.isArray(sSnap?.data()?.blockedUsers) ? sSnap!.data()!.blockedUsers : [];
+        const rBlocked: string[] = Array.isArray(rSnap?.data()?.blockedUsers) ? rSnap!.data()!.blockedUsers : [];
+        if (sBlocked.includes(userId2) || rBlocked.includes(userId1)) {
+          throw new Error('BLOCKED_USER');
+        }
       }
     } catch (err: any) {
       if (err?.message === 'BLOCKED_USER') throw err;
@@ -5167,6 +5370,9 @@ export async function sendDirectMessage(
       ? `${message.stickerEmoji || ''} ${message.stickerLabel || 'ملصق'}`.trim()
       : (message.content || message.text || 'رسالة خاصة');
 
+  const safeFsContent = String(message.content || message.text || previewText).slice(0, 2500);
+  const safeFsPreview = String(previewText).slice(0, 2000);
+
   const newMsg: Message = {
     id: messageId,
     tempId,
@@ -5180,8 +5386,8 @@ export async function sendDirectMessage(
     type: message.type || 'private',
     isPrivate: true,
     recipientId: userId2,
-    content: message.content || message.text || previewText,
-    text: message.content || message.text || previewText,
+    content: safeFsContent,
+    text: safeFsContent,
     audioDuration: message.audioDuration,
     audioUrl: message.audioUrl,
     voiceUrl: message.voiceUrl,
@@ -5225,7 +5431,53 @@ export async function sendDirectMessage(
     type: 'DIRECT_CHATS_UPDATED'
   });
 
-  // 2. Persist to Firestore `privateChats/{convId}/messages/{messageId}` & parent `privateChats/{convId}`
+  // 2. Dual-write to Firebase RTDB (`direct_messages/{convId}` + `user_direct_chats/{uid}`) for 0ms cross-phone live delivery
+  if (rtdb) {
+    set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), {
+      ...cleanMsgPayload,
+      id: newMsg.id,
+      senderId: String(newMsg.senderId),
+      recipientId: String(userId2),
+      text: safeFsContent.slice(0, 4000),
+      content: safeFsContent.slice(0, 4000),
+      timestamp: now,
+      createdAt: now,
+      status: 'sent',
+    }).catch(() => {});
+
+    rtdbRunTransaction(ref(rtdb, `user_direct_chats/${userId2}/${convId}/unreadCount`), (cur) => (Number(cur) || 0) + 1)
+      .catch(() => {});
+    update(ref(rtdb, `user_direct_chats/${userId2}/${convId}`), {
+      chatId: convId,
+      peerId: userId1,
+      peerName: newMsg.senderName,
+      peerAvatar: newMsg.senderAvatar || '',
+      senderName: newMsg.senderName,
+      senderAvatar: newMsg.senderAvatar || '',
+      lastMessage: safeFsPreview,
+      lastMessageId: newMsg.id,
+      lastMessageStatus: 'sent',
+      lastSenderId: userId1,
+      lastSenderName: newMsg.senderName,
+      lastTimestamp: now,
+    }).catch(() => {});
+
+    update(ref(rtdb, `user_direct_chats/${userId1}/${convId}`), {
+      chatId: convId,
+      peerId: userId2,
+      peerName: message.recipientName || 'عضو شات مصر',
+      peerAvatar: message.recipientAvatar || '',
+      lastMessage: safeFsPreview,
+      lastMessageId: newMsg.id,
+      lastMessageStatus: 'sent',
+      lastSenderId: userId1,
+      lastSenderName: newMsg.senderName,
+      lastTimestamp: now,
+      unreadCount: 0,
+    }).catch(() => {});
+  }
+
+  // 3. Persist to Firestore `privateChats/{convId}/messages/{messageId}` & parent `privateChats/{convId}`
   if (db) {
     try {
       const parentDocRef = doc(db, 'privateChats', convId);
@@ -5251,7 +5503,7 @@ export async function sendDirectMessage(
                 }
               : {})
           },
-          lastMessage: previewText,
+          lastMessage: safeFsPreview,
           lastMessageId: newMsg.id,
           lastMessageStatus: 'sent',
           lastSenderId: userId1,
@@ -5271,7 +5523,8 @@ export async function sendDirectMessage(
         recipientId: userId2,
         receiverId: userId2,
         senderName: newMsg.senderName,
-        text: newMsg.content,
+        text: safeFsContent,
+        content: safeFsContent,
         read: false,
         chatId: convId,
         createdAtMs: now,
@@ -5384,61 +5637,143 @@ export function subscribeToUnreadMessagesCount(
   currentUserId: string,
   onUpdate: (records: UnreadMessageRecord[]) => void
 ): () => void {
-  if (!currentUserId || !db) {
+  if (!currentUserId || (!db && !rtdb)) {
     onUpdate([]);
     return () => {};
   }
 
   let hasServerSnapshot = false;
-  const unsubPrivate = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
-    if (fromCache && docs.length === 0 && hasServerSnapshot) {
-      return;
-    }
-    if (!fromCache) {
-      hasServerSnapshot = true;
-    }
-    const bySender = new Map<string, UnreadMessageRecord>();
-    docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
-      const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-      const participants: string[] = Array.isArray(data.participants)
-        ? data.participants
-        : docSnap.id.includes('_')
-        ? docSnap.id.split('_')
-        : [];
-      const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
-      if (!peerId) return;
+  const fsRecordsBySender = new Map<string, UnreadMessageRecord>();
+  const fsAllChatsByConv = new Map<string, { unreadCount: number; lastMessageId?: string; lastTimestamp: number }>();
+  const rtdbRecordsBySender = new Map<string, UnreadMessageRecord>();
 
-      if (data.lastSenderId && data.lastSenderId !== currentUserId) {
-        if (data.lastMessageStatus === 'sent' && data.lastMessageId) {
-          acknowledgePrivateMessageDelivered(docSnap.id, String(data.lastMessageId)).catch(() => {});
-        }
-      }
-
-      const count = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
-      if (count <= 0 || data.lastSenderId === currentUserId) return;
-
-      const peerMeta = data.participantDetails?.[peerId] || {};
-      const ts =
-        resolveTimestampMs(data.updatedAt) ??
-        resolveTimestampMs(data.lastTimestamp) ??
-        Date.now();
-      bySender.set(peerId, {
-        senderId: peerId,
-        senderName: peerMeta.name || data.lastSenderName || 'عضو شات مصر',
-        senderAvatar: peerMeta.avatar || '',
-        count,
-        lastMessage: data.lastMessage || 'رسالة خاصة',
-        lastMessageId: data.lastMessageId,
-        lastSenderId: data.lastSenderId,
-        lastTimestamp: ts
-      });
+  const emitCombined = () => {
+    const combined = new Map<string, UnreadMessageRecord>();
+    fsRecordsBySender.forEach((rec, senderId) => {
+      combined.set(senderId, rec);
     });
-    const list = Array.from(bySender.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+    rtdbRecordsBySender.forEach((rtdbRec, senderId) => {
+      const convId = getConversationId(currentUserId, senderId);
+      const fsChat = fsAllChatsByConv.get(convId);
+      const existingFs = combined.get(senderId);
+      if (existingFs) {
+        if (rtdbRec.lastTimestamp > existingFs.lastTimestamp || rtdbRec.count > existingFs.count) {
+          combined.set(senderId, {
+            ...existingFs,
+            ...rtdbRec,
+            count: Math.max(existingFs.count, rtdbRec.count),
+          });
+        }
+      } else if (
+        !fsChat ||
+        (fsChat.unreadCount === 0 && rtdbRec.lastTimestamp > fsChat.lastTimestamp + 800)
+      ) {
+        combined.set(senderId, rtdbRec);
+      }
+    });
+    const list = Array.from(combined.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
     onUpdate(list);
-  });
+  };
+
+  let unsubPrivate: (() => void) | null = null;
+  if (db) {
+    unsubPrivate = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
+      if (fromCache && docs.length === 0 && hasServerSnapshot) {
+        return;
+      }
+      if (!fromCache) {
+        hasServerSnapshot = true;
+      }
+      fsRecordsBySender.clear();
+      fsAllChatsByConv.clear();
+      docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+        const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+        const participants: string[] = Array.isArray(data.participants)
+          ? data.participants
+          : docSnap.id.includes('_')
+          ? docSnap.id.split('_')
+          : [];
+        const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
+        if (!peerId) return;
+
+        if (data.lastSenderId && data.lastSenderId !== currentUserId) {
+          if (data.lastMessageStatus === 'sent' && data.lastMessageId) {
+            acknowledgePrivateMessageDelivered(docSnap.id, String(data.lastMessageId)).catch(() => {});
+          }
+        }
+
+        const count = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
+        const ts =
+          resolveTimestampMs(data.updatedAt) ??
+          resolveTimestampMs(data.lastTimestamp) ??
+          Date.now();
+        fsAllChatsByConv.set(docSnap.id, {
+          unreadCount: count,
+          lastMessageId: data.lastMessageId,
+          lastTimestamp: ts,
+        });
+        if (count <= 0 || data.lastSenderId === currentUserId) return;
+
+        const peerMeta = data.participantDetails?.[peerId] || {};
+        fsRecordsBySender.set(peerId, {
+          senderId: peerId,
+          senderName: peerMeta.name || data.lastSenderName || 'عضو شات مصر',
+          senderAvatar: peerMeta.avatar || '',
+          count,
+          lastMessage: data.lastMessage || 'رسالة خاصة',
+          lastMessageId: data.lastMessageId,
+          lastSenderId: data.lastSenderId,
+          lastTimestamp: ts
+        });
+      });
+      emitCombined();
+    });
+  }
+
+  let unsubRtdbChats: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbChats = onValue(
+        ref(rtdb, `user_direct_chats/${currentUserId}`),
+        (snap) => {
+          rtdbRecordsBySender.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([convId, data]: [string, any]) => {
+              if (!data || typeof data !== 'object') return;
+              const peerId = String(
+                data.peerId ||
+                  convId.split('_').find((p) => p && p !== currentUserId) ||
+                  ''
+              );
+              if (!peerId) return;
+              if (data.lastSenderId && data.lastSenderId !== currentUserId && data.lastMessageStatus === 'sent' && data.lastMessageId) {
+                acknowledgePrivateMessageDelivered(convId, String(data.lastMessageId)).catch(() => {});
+              }
+              const count = Math.max(0, Number(data.unreadCount) || 0);
+              if (count <= 0 || data.lastSenderId === currentUserId) return;
+              rtdbRecordsBySender.set(peerId, {
+                senderId: peerId,
+                senderName: data.peerName || data.senderName || data.lastSenderName || 'عضو شات مصر',
+                senderAvatar: data.peerAvatar || data.senderAvatar || '',
+                count,
+                lastMessage: data.lastMessage || 'رسالة خاصة',
+                lastMessageId: data.lastMessageId,
+                lastSenderId: data.lastSenderId,
+                lastTimestamp: Number(data.lastTimestamp) || Date.now(),
+              });
+            });
+          }
+          emitCombined();
+        },
+        () => {}
+      );
+    } catch {}
+  }
 
   return () => {
-    unsubPrivate();
+    if (unsubPrivate) unsubPrivate();
+    if (unsubRtdbChats) unsubRtdbChats();
   };
 }
 
@@ -5453,11 +5788,12 @@ export function subscribeToUserRecentDirectChats(
   const localKey = `recent_direct_chats_${currentUserId}`;
   const localMap = new Map<string, any>();
   const socketMap = new Map<string, any>();
+  const rtdbMap = new Map<string, any>();
   const privateFsMap = new Map<string, any>();
 
   const emit = () => {
     const merged = new Map<string, any>();
-    [localMap, socketMap, privateFsMap].forEach((source) => {
+    [localMap, socketMap, rtdbMap, privateFsMap].forEach((source) => {
       source.forEach((chat, chatId) => {
         if (!chat || !chat.peerId || chat.peerId === 'null') return;
         const prev = merged.get(chatId);
@@ -5467,14 +5803,17 @@ export function subscribeToUserRecentDirectChats(
           let nextUnread = Number(chat.unreadCount) || 0;
           if (fsEntry && isAuthoritativeFs) {
             const wsEntry = socketMap.get(chatId);
-            if (
-              wsEntry &&
-              wsEntry.lastSenderId !== currentUserId &&
-              (wsEntry.unreadCount || 0) > 0 &&
-              (!wsEntry.lastMessageId || wsEntry.lastMessageId !== fsEntry.lastMessageId) &&
-              (wsEntry.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) + 1000
-            ) {
-              nextUnread = Math.max(nextUnread, Number(wsEntry.unreadCount) || 0);
+            const rtEntry = rtdbMap.get(chatId);
+            const fresherRemote = [wsEntry, rtEntry].find(
+              (cand) =>
+                cand &&
+                cand.lastSenderId !== currentUserId &&
+                (cand.unreadCount || 0) > 0 &&
+                (!cand.lastMessageId || cand.lastMessageId !== fsEntry.lastMessageId) &&
+                (cand.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) + 1000
+            );
+            if (fresherRemote) {
+              nextUnread = Math.max(nextUnread, Number(fresherRemote.unreadCount) || 0);
             }
           } else if (prev) {
             nextUnread = Math.max(nextUnread, Number(prev.unreadCount) || 0);
@@ -5558,6 +5897,44 @@ export function subscribeToUserRecentDirectChats(
     emit();
   });
 
+  let unsubRtdbRecent: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbRecent = onValue(
+        ref(rtdb, `user_direct_chats/${currentUserId}`),
+        (snap) => {
+          rtdbMap.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([convId, data]: [string, any]) => {
+              if (!data || typeof data !== 'object') return;
+              const peerId = String(
+                data.peerId ||
+                  convId.split('_').find((p) => p && p !== currentUserId) ||
+                  ''
+              );
+              if (!peerId || peerId === 'null') return;
+              rtdbMap.set(convId, {
+                chatId: convId,
+                peerId,
+                peerName: data.peerName || (data.lastSenderId === peerId ? data.lastSenderName : '') || 'عضو شات مصر',
+                peerAvatar: data.peerAvatar || (data.lastSenderId === peerId ? data.senderAvatar : '') || '',
+                lastMessage: data.lastMessage || 'رسالة خاصة',
+                lastMessageId: data.lastMessageId,
+                lastSenderId: data.lastSenderId,
+                lastSenderName: data.lastSenderName,
+                lastTimestamp: Number(data.lastTimestamp) || Date.now(),
+                unreadCount: Math.max(0, Number(data.unreadCount) || 0),
+              });
+            });
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   const unsubSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, convId) => {
     const isPeer = msg.senderId !== currentUserId;
     const peerId = isPeer ? msg.senderId : msg.recipientId;
@@ -5579,7 +5956,7 @@ export function subscribeToUserRecentDirectChats(
   const applyUnreadZero = (convId?: string, zeroUserId?: string) => {
     if (!convId || zeroUserId !== currentUserId) return;
     let changed = false;
-    [localMap, socketMap, privateFsMap].forEach((m) => {
+    [localMap, socketMap, rtdbMap, privateFsMap].forEach((m) => {
       const existing = m.get(convId);
       if (existing && (existing.unreadCount || 0) > 0) {
         m.set(convId, { ...existing, unreadCount: 0 });
@@ -5607,6 +5984,7 @@ export function subscribeToUserRecentDirectChats(
 
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (unsubRtdbRecent) unsubRtdbRecent();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleRecentBus);
     if (typeof window !== 'undefined') {
@@ -6528,47 +6906,35 @@ export function syncCumulativeVisitorsRealtime(
       // Perform unique first-time device visit increment atomically via visitors_devices/{deviceId} (create-only per firestore.rules)
       if (shouldIncrementThisSession && visitToken) {
         const deviceRef = doc(db, 'visitors_devices', visitToken);
-        const rtdbDeviceRef = rtdb ? ref(rtdb, `visitors/devices/${visitToken}`) : null;
-        Promise.resolve(rtdbDeviceRef ? get(rtdbDeviceRef).catch(() => null) : null).then((rtdbSnap) => {
-          if (rtdbSnap && rtdbSnap.exists()) {
-            try {
-              localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
-            } catch {}
+        runTransaction(db!, async (tx) => {
+          const devSnap = await tx.get(deviceRef);
+          if (devSnap.exists()) {
             return;
           }
-          runTransaction(db!, async (tx) => {
-            const devSnap = await tx.get(deviceRef);
-            if (devSnap.exists()) {
-              return;
-            }
-            const statsSnap = await tx.get(visitorsDocRef);
-            const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
-            const seedVal = Math.max(currentRemote, currentMax, BASE);
-            tx.set(deviceRef, {
-              deviceId: visitToken,
-              firstVisitAt: Date.now()
-            });
-            tx.set(
-              visitorsDocRef,
-              { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
-              { merge: true }
-            );
-          })
-            .then(() => {
-              if (rtdbDeviceRef) {
-                set(rtdbDeviceRef, { firstVisitAt: Date.now() }).catch(() => {});
+          const statsSnap = await tx.get(visitorsDocRef);
+          const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
+          const seedVal = Math.max(currentRemote, currentMax, BASE);
+          tx.set(deviceRef, {
+            deviceId: visitToken,
+            firstVisitAt: Date.now()
+          });
+          tx.set(
+            visitorsDocRef,
+            { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        })
+          .then(() => {
+            try {
+              localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
+              if (typeof document !== 'undefined') {
+                document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
               }
-              try {
-                localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
-                if (typeof document !== 'undefined') {
-                  document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
-                }
-              } catch {}
-            })
-            .catch((err) => {
-              handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
-            });
-        });
+            } catch {}
+          })
+          .catch((err) => {
+            handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
+          });
       }
     } catch {}
   }
@@ -6672,11 +7038,6 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
         currentRoom: null,
         lastSeen: rtdbServerTimestamp(),
         lastSeenMs: nowTs
-      }).catch(() => {});
-      await update(ref(rtdb, `status/${uid}`), {
-        online: false,
-        status: 'offline',
-        lastSeen: rtdbServerTimestamp()
       }).catch(() => {});
     } catch {}
   }
@@ -6927,11 +7288,30 @@ const LOCAL_STORIES_KEY = 'shat_masr_stories_v1';
 const DELETED_STORIES_KEY = 'shat_masr_deleted_stories_v1';
 
 export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => void): () => void {
+  let rtdbStoryStats: Record<string, any> = {};
+
+  const mergeStoryWithStats = (s: StoryItem): StoryItem => {
+    const st = rtdbStoryStats[s.id];
+    if (!st || typeof st !== 'object') return s;
+    const likedBy = Array.isArray(st.likedBy) ? st.likedBy : (s.likedBy || []);
+    const likedUsers = st.likedUsers && typeof st.likedUsers === 'object' ? st.likedUsers : (s.likedUsers || {});
+    const likesCount = typeof st.likesCount === 'number' ? st.likesCount : likedBy.length;
+    const commentsCount = Math.max(Number(s.commentsCount) || 0, Number(st.commentsCount) || 0);
+    return {
+      ...s,
+      likedBy,
+      likedUsers,
+      likesCount,
+      commentsCount,
+    };
+  };
+
   const filterValid = (list: StoryItem[]) => {
     const now = getServerNowMs();
     const deleted = readDeletedIdsStorage(DELETED_STORIES_KEY);
     return list
       .filter((s) => s?.id && !deleted.has(s.id) && typeof s.expiresAt === 'number' && s.expiresAt > now)
+      .map(mergeStoryWithStats)
       .sort((a, b) => b.createdAt - a.createdAt);
   };
 
@@ -6971,6 +7351,23 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
       onUpdate(valid);
     }
   });
+
+  let unsubRtdbStats: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbStats = onValue(
+        ref(rtdb, 'app_config/story_stats'),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            rtdbStoryStats = val;
+            onUpdate(readLocal());
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
 
   let unsubFs: (() => void) | null = null;
 
@@ -7026,6 +7423,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
   return () => {
     if (unsubFs) unsubFs();
+    if (unsubRtdbStats) unsubRtdbStats();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
@@ -7048,17 +7446,18 @@ export async function createStory(
 ): Promise<StoryItem> {
   const now = getServerNowMs();
   const id = `story_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  const cleanCaption = payload.caption.trim().slice(0, 400);
   const story: StoryItem = {
     id,
     userId: user.id,
-    userName: user.name,
+    userName: (user.name || 'عضو شات مصر').slice(0, 120),
     userAvatar: user.avatar || '',
     userRole: user.role,
     userVipBadge: user.vipBadge || '',
     userVerified: Boolean(user.verified || user.role === 'owner'),
     mediaType: payload.mediaType,
     ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
-    caption: payload.caption.trim(),
+    caption: cleanCaption,
     bgGradient: payload.bgGradient || 'from-indigo-600 via-purple-600 to-fuchsia-600',
     ...(payload.musicTrackId ? { musicTrackId: payload.musicTrackId } : {}),
     ...(payload.musicUrl ? { musicUrl: payload.musicUrl } : {}),
@@ -7097,7 +7496,7 @@ export async function createStory(
   }
   recordMyContentArchive(user.id, 'story', {
     id,
-    title: payload.caption.trim() || (payload.mediaType === 'image' ? 'قصة مصورة' : 'قصة جديدة'),
+    title: cleanCaption || (payload.mediaType === 'image' ? 'قصة مصورة' : 'قصة جديدة'),
     imageUrl: payload.imageUrl || '',
     createdAt: now,
     expiresAt: now + STORY_TTL_MS,
@@ -7184,6 +7583,9 @@ export async function toggleStoryLike(
     gender: user.gender || 'male',
   };
 
+  let nextLikedIdsSnapshot: string[] | null = null;
+  let nextLikedUsersSnapshot: Record<string, any> | null = null;
+
   try {
     const raw = localStorage.getItem(LOCAL_STORIES_KEY);
     if (raw) {
@@ -7202,6 +7604,8 @@ export async function toggleStoryLike(
           nextLikedUsers[user.id] = likerSummary;
         }
         const likedBy = Array.from(likedSet);
+        nextLikedIdsSnapshot = likedBy;
+        nextLikedUsersSnapshot = nextLikedUsers;
         return { ...s, likedBy, likedUsers: nextLikedUsers, likesCount: likedBy.length };
       });
       localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(updated));
@@ -7234,6 +7638,8 @@ export async function toggleStoryLike(
         } else {
           prevLikedUsers[user.id] = likerSummary;
         }
+        nextLikedIdsSnapshot = nextLiked;
+        nextLikedUsersSnapshot = prevLikedUsers;
         tx.update(storyRef, {
           likedBy: nextLiked,
           likedUsers: prevLikedUsers,
@@ -7241,6 +7647,30 @@ export async function toggleStoryLike(
         });
       });
     } catch {}
+  }
+
+  if (rtdb) {
+    rtdbRunTransaction(ref(rtdb, `app_config/story_stats/${storyId}`), (cur: any) => {
+      const prev = cur && typeof cur === 'object' ? cur : {};
+      const likedBy = nextLikedIdsSnapshot ?? (Array.isArray(prev.likedBy) ? [...prev.likedBy] : []);
+      if (!nextLikedIdsSnapshot) {
+        const idx = likedBy.indexOf(user.id);
+        if (addedLike && idx === -1) likedBy.push(user.id);
+        if (!addedLike && idx >= 0) likedBy.splice(idx, 1);
+      }
+      const likedUsers = nextLikedUsersSnapshot ?? { ...(prev.likedUsers || {}) };
+      if (!nextLikedUsersSnapshot) {
+        if (addedLike) likedUsers[user.id] = likerSummary;
+        else delete likedUsers[user.id];
+      }
+      return {
+        ...prev,
+        likedBy,
+        likedUsers,
+        likesCount: likedBy.length,
+        updatedAt: getServerNowMs(),
+      };
+    }).catch(() => {});
   }
 
   if (addedLike && resolvedOwnerId && resolvedOwnerId !== user.id) {
@@ -7270,61 +7700,80 @@ export function subscribeToStoryComments(
       return [];
     }
   };
-  const initial = readLocal();
-  if (initial.length > 0) onUpdate(initial);
+
+  const commentsMap = new Map<string, StoryComment>();
+  readLocal().forEach((c) => {
+    if (c?.id) commentsMap.set(c.id, c);
+  });
+
+  const emitComments = (persist = false) => {
+    const next = Array.from(commentsMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    if (persist) {
+      try {
+        localStorage.setItem(localKey, JSON.stringify(next));
+      } catch {}
+    }
+    onUpdate(next);
+  };
+
+  if (commentsMap.size > 0) emitComments(false);
 
   fetch(`/api/stories/${encodeURIComponent(storyId)}/comments`)
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok && Array.isArray(res.comments) && res.comments.length > 0) {
-        const mergedMap = new Map<string, StoryComment>();
-        readLocal().forEach((c) => c?.id && mergedMap.set(c.id, c));
-        res.comments.forEach((c: StoryComment) => c?.id && mergedMap.set(c.id, c));
-        const next = Array.from(mergedMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-        try {
-          localStorage.setItem(localKey, JSON.stringify(next));
-        } catch {}
-        onUpdate(next);
+        res.comments.forEach((c: StoryComment) => c?.id && commentsMap.set(c.id, c));
+        emitComments(true);
       }
     })
     .catch(() => {});
 
-  let unsubFs: (() => void) | null = null;
-  if (db) {
+  // RTDB live comments listener under rule-permitted `messages/story_{storyId}`
+  let unsubRtdb: (() => void) | null = null;
+  if (rtdb) {
     try {
-      const q = query(collection(db, 'stories', storyId, 'comments'), orderBy('createdAt', 'asc'), limit(60));
-      unsubFs = onSnapshot(
-        q,
+      const commentsQ = rtdbQuery(ref(rtdb, `messages/story_${storyId}`), orderByChild('timestamp'), limitToLast(80));
+      unsubRtdb = onValue(
+        commentsQ,
         (snap) => {
-          const list: StoryComment[] = snap.docs.map((d) => {
-            const data = d.data() as any;
-            return {
-              id: d.id,
-              ...data,
-              createdAt: resolveTimestampMs(data.createdAt) ?? Date.now()
-            };
-          });
-          try {
-            localStorage.setItem(localKey, JSON.stringify(list));
-          } catch {}
-          onUpdate(list);
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([cid, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const id = String(raw.id || cid);
+              const createdAt = resolveTimestampMs(raw.timestamp ?? raw.createdAt) ?? Date.now();
+              commentsMap.set(id, {
+                id,
+                storyId,
+                authorId: String(raw.authorId || raw.senderId || ''),
+                authorName: String(raw.authorName || raw.senderName || 'عضو شات مصر'),
+                authorAvatar: String(raw.authorAvatar || ''),
+                authorRole: raw.authorRole || 'member',
+                authorVipBadge: raw.authorVipBadge || '',
+                authorVerified: Boolean(raw.authorVerified),
+                text: String(raw.text || raw.content || ''),
+                createdAt,
+              });
+            });
+            emitComments(true);
+          }
         },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, `stories/${storyId}/comments`);
-        }
+        () => {}
       );
     } catch {}
   }
 
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'STORY_COMMENTS_CHANGED' && e.data?.storyId === storyId) {
-      onUpdate(readLocal());
+      readLocal().forEach((c) => c?.id && commentsMap.set(c.id, c));
+      emitComments(false);
     }
   };
   const handleCustomSync = (e: Event) => {
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'STORY_COMMENTS_CHANGED' && detail?.storyId === storyId) {
-      onUpdate(readLocal());
+      readLocal().forEach((c) => c?.id && commentsMap.set(c.id, c));
+      emitComments(false);
     }
   };
   liveChatBus?.addEventListener('message', handleBus);
@@ -7333,7 +7782,7 @@ export function subscribeToStoryComments(
   }
 
   return () => {
-    if (unsubFs) unsubFs();
+    if (unsubRtdb) unsubRtdb();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleCustomSync);
@@ -7347,21 +7796,22 @@ export async function addStoryComment(
   text: string,
   storyOwnerId?: string
 ): Promise<StoryComment | null> {
-  const cleanText = (text || '').trim();
+  const cleanText = (text || '').trim().slice(0, 1200);
   if (!storyId || !user?.id || !cleanText) return null;
   let resolvedOwnerId = storyOwnerId || '';
-  const id = `scmt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const now = getServerNowMs();
+  const id = `scmt_${now}_${Math.random().toString(36).substring(2, 6)}`;
   const comment: StoryComment = {
     id,
     storyId,
     authorId: user.id,
-    authorName: user.name || 'عضو شات مصر',
+    authorName: (user.name || 'عضو شات مصر').slice(0, 120),
     authorAvatar: user.avatar || '',
     authorRole: user.role || 'member',
     authorVipBadge: user.vipBadge || '',
     authorVerified: Boolean(user.verified || user.role === 'owner'),
     text: cleanText,
-    createdAt: Date.now()
+    createdAt: now
   };
 
   try {
@@ -7399,6 +7849,20 @@ export async function addStoryComment(
     body: JSON.stringify({ comment })
   }).catch(() => {});
 
+  if (rtdb) {
+    set(ref(rtdb, `messages/story_${storyId}/${id}`), {
+      ...comment,
+      id,
+      senderId: user.id,
+      timestamp: now,
+      createdAt: now,
+      text: cleanText.slice(0, 4000),
+    }).catch(() => {});
+
+    rtdbRunTransaction(ref(rtdb, `app_config/story_stats/${storyId}/commentsCount`), (cur) => (Number(cur) || 0) + 1)
+      .catch(() => {});
+  }
+
   if (db) {
     try {
       if (!resolvedOwnerId) {
@@ -7409,10 +7873,9 @@ export async function addStoryComment(
           if (ownerCandidate) resolvedOwnerId = String(ownerCandidate);
         }
       }
-      await setDoc(doc(db, 'stories', storyId, 'comments', id), comment);
       await updateDoc(doc(db, 'stories', storyId), {
         commentsCount: increment(1)
-      });
+      }).catch(() => {});
     } catch {}
   }
 
@@ -8104,15 +8567,35 @@ export function subscribeToForumPosts(
   pageLimit: number = 20
 ): () => void {
   const cleanedForumIds = new Set<string>();
+  let rtdbForumStats: Record<string, any> = {};
+
   const isForumPostExpired = (post: { createdAt?: number }, nowTs = getServerNowMs()): boolean => {
     const ts = Number(post?.createdAt) || 0;
     return ts > 0 && nowTs - ts > FORUM_POST_TTL_MS;
   };
 
+  const mergePostWithStats = (p: ForumPost): ForumPost => {
+    const st = rtdbForumStats[p.id];
+    if (!st || typeof st !== 'object') return p;
+    const likedBy = Array.isArray(st.likedBy) ? st.likedBy : (p.likedBy || []);
+    const likedUsers = st.likedUsers && typeof st.likedUsers === 'object' ? st.likedUsers : (p.likedUsers || {});
+    const likesCount = typeof st.likesCount === 'number' ? st.likesCount : likedBy.length;
+    const commentsCount = Math.max(Number(p.commentsCount) || 0, Number(st.commentsCount) || 0);
+    return {
+      ...p,
+      likedBy,
+      likedUsers,
+      likesCount,
+      commentsCount,
+    };
+  };
+
   const filterDeleted = (list: ForumPost[]) => {
     const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
     const nowTs = getServerNowMs();
-    return list.filter((p) => p?.id && !deleted.has(p.id) && !isForumPostExpired(p, nowTs));
+    return list
+      .filter((p) => p?.id && !deleted.has(p.id) && !isForumPostExpired(p, nowTs))
+      .map(mergePostWithStats);
   };
 
   const readLocal = (): ForumPost[] => {
@@ -8154,11 +8637,28 @@ export function subscribeToForumPosts(
     }
   });
 
+  let unsubRtdbForumStats: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbForumStats = onValue(
+        ref(rtdb, 'app_config/forum_stats'),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            rtdbForumStats = val;
+            onUpdate(readLocal());
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   let unsubFirestore: (() => void) | null = null;
   if (db) {
     try {
       const fetchLimit = Math.max(pageLimit, 150);
-      const q = query(collection(db, 'forum_posts'), limit(fetchLimit));
+      const q = query(collection(db, 'forum_posts'), orderBy('createdAt', 'desc'), limit(fetchLimit));
       unsubFirestore = onSnapshot(
         q,
         (snapshot) => {
@@ -8176,7 +8676,7 @@ export function subscribeToForumPosts(
                 resolveTimestampMs(data.createdAt) ??
                 resolveTimestampMs(data.timestamp) ??
                 nowFallback;
-              return {
+              return mergePostWithStats({
                 id: data.id || d.id,
                 authorId: data.authorId || '',
                 authorName: data.authorName || 'عضو',
@@ -8204,7 +8704,7 @@ export function subscribeToForumPosts(
                 viewers: data.viewers && typeof data.viewers === 'object' ? data.viewers : {},
                 mentions: Array.isArray(data.mentions) ? data.mentions : [],
                 createdAt: resolvedCreatedAt
-              };
+              });
             })
             .filter((p) => {
               if (!p.id || deleted.has(p.id)) return false;
@@ -8247,6 +8747,7 @@ export function subscribeToForumPosts(
 
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (unsubRtdbForumStats) unsubRtdbForumStats();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
@@ -8327,18 +8828,19 @@ export async function recordForumPostView(postId: string, viewer: User | string)
 export async function createForumPost(user: User, text: string, imageUrl?: string): Promise<ForumPost> {
   const now = getServerNowMs();
   const id = `post_${now}_${Math.random().toString(36).substring(2, 7)}`;
-  const mentionMatches = Array.from(text.matchAll(/@([^\s،.!؟]+)/g)).map((m) => m[1].trim()).filter(Boolean);
+  const cleanText = text.trim().slice(0, 2500);
+  const mentionMatches = Array.from(cleanText.matchAll(/@([^\s،.!؟]+)/g)).map((m) => m[1].trim()).filter(Boolean);
   const post: ForumPost = {
     id,
     authorId: user.id,
-    authorName: user.name,
+    authorName: (user.name || 'عضو شات مصر').slice(0, 120),
     authorAvatar: user.avatar || '',
     authorGender: user.gender || 'male',
     authorCountryFlag: user.countryFlag || '🇪🇬',
     authorVipBadge: user.vipBadge || '',
     authorRole: user.role || 'member',
     authorVerified: Boolean(user.verified || user.role === 'owner'),
-    text: text.trim(),
+    text: cleanText,
     ...(imageUrl ? { imageUrl } : {}),
     isPinned: false,
     likedBy: [],
@@ -8463,6 +8965,9 @@ export async function toggleForumPostLike(
       }
     : null;
 
+  let nextLikedIdsSnapshot: string[] | null = null;
+  let nextLikedUsersSnapshot: Record<string, any> | null = null;
+
   try {
     const raw = localStorage.getItem(LOCAL_FORUM_KEY);
     if (raw) {
@@ -8482,6 +8987,8 @@ export async function toggleForumPostLike(
           }
         }
         const likedBy = Array.from(setIds);
+        nextLikedIdsSnapshot = likedBy;
+        nextLikedUsersSnapshot = nextLikedUsers;
         return { ...p, likedBy, likedUsers: nextLikedUsers, likesCount: likedBy.length };
       });
       localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(updated));
@@ -8490,6 +8997,30 @@ export async function toggleForumPostLike(
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
+
+  if (rtdb) {
+    rtdbRunTransaction(ref(rtdb, `app_config/forum_stats/${postId}`), (cur: any) => {
+      const prev = cur && typeof cur === 'object' ? cur : {};
+      const likedBy = nextLikedIdsSnapshot ?? (Array.isArray(prev.likedBy) ? [...prev.likedBy] : []);
+      if (!nextLikedIdsSnapshot) {
+        const idx = likedBy.indexOf(userId);
+        if (!currentlyLiked && idx === -1) likedBy.push(userId);
+        if (currentlyLiked && idx >= 0) likedBy.splice(idx, 1);
+      }
+      const likedUsers = nextLikedUsersSnapshot ?? { ...(prev.likedUsers || {}) };
+      if (!nextLikedUsersSnapshot) {
+        if (currentlyLiked) delete likedUsers[userId];
+        else if (likerSummary) likedUsers[userId] = likerSummary;
+      }
+      return {
+        ...prev,
+        likedBy,
+        likedUsers,
+        likesCount: likedBy.length,
+        updatedAt: getServerNowMs(),
+      };
+    }).catch(() => {});
   }
 
   if (db) {
@@ -8545,8 +9076,56 @@ export function subscribeToForumComments(
       return [];
     }
   };
-  const initial = readLocal();
-  if (initial.length > 0) onUpdate(initial);
+  const commentsMap = new Map<string, ForumComment>();
+  readLocal().forEach((c) => {
+    if (c?.id) commentsMap.set(c.id, c);
+  });
+
+  const emitComments = (persist = false) => {
+    const next = Array.from(commentsMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    if (persist) {
+      try {
+        localStorage.setItem(localKey, JSON.stringify(next));
+      } catch {}
+    }
+    onUpdate(next);
+  };
+
+  if (commentsMap.size > 0) emitComments(false);
+
+  let unsubRtdb: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      const commentsQ = rtdbQuery(ref(rtdb, `messages/forum_${postId}`), orderByChild('timestamp'), limitToLast(60));
+      unsubRtdb = onValue(
+        commentsQ,
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([cid, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const id = String(raw.id || cid);
+              const createdAt = resolveTimestampMs(raw.timestamp ?? raw.createdAt) ?? Date.now();
+              commentsMap.set(id, {
+                id,
+                postId,
+                authorId: String(raw.authorId || raw.senderId || ''),
+                authorName: String(raw.authorName || raw.senderName || 'عضو شات مصر'),
+                authorAvatar: String(raw.authorAvatar || ''),
+                authorRole: raw.authorRole || 'member',
+                authorVipBadge: raw.authorVipBadge || '',
+                authorVerified: Boolean(raw.authorVerified),
+                text: String(raw.text || raw.content || ''),
+                createdAt,
+              });
+            });
+            emitComments(true);
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
 
   let unsubFs: (() => void) | null = null;
   if (db) {
@@ -8555,18 +9134,15 @@ export function subscribeToForumComments(
       unsubFs = onSnapshot(
         q,
         (snap) => {
-          const list: ForumComment[] = snap.docs.map((d) => {
+          snap.docs.forEach((d) => {
             const data = d.data() as any;
-            return {
+            commentsMap.set(d.id, {
               id: d.id,
               ...data,
               createdAt: resolveTimestampMs(data.createdAt) ?? Date.now()
-            };
+            });
           });
-          try {
-            localStorage.setItem(localKey, JSON.stringify(list));
-          } catch {}
-          onUpdate(list);
+          emitComments(true);
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, `forum_posts/${postId}/comments`);
@@ -8577,13 +9153,15 @@ export function subscribeToForumComments(
 
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'FORUM_COMMENTS_CHANGED' && e.data?.postId === postId) {
-      onUpdate(readLocal());
+      readLocal().forEach((c) => c?.id && commentsMap.set(c.id, c));
+      emitComments(false);
     }
   };
   const handleCustomSync = (e: Event) => {
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'FORUM_COMMENTS_CHANGED' && detail?.postId === postId) {
-      onUpdate(readLocal());
+      readLocal().forEach((c) => c?.id && commentsMap.set(c.id, c));
+      emitComments(false);
     }
   };
   liveChatBus?.addEventListener('message', handleBus);
@@ -8593,6 +9171,7 @@ export function subscribeToForumComments(
 
   return () => {
     if (unsubFs) unsubFs();
+    if (unsubRtdb) unsubRtdb();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleCustomSync);
@@ -8606,18 +9185,20 @@ export async function addForumComment(
   text: string,
   postAuthorId?: string
 ): Promise<ForumComment> {
-  const id = `cmt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const now = getServerNowMs();
+  const id = `cmt_${now}_${Math.random().toString(36).substring(2, 6)}`;
+  const cleanText = text.trim().slice(0, 1200);
   const comment: ForumComment = {
     id,
     postId,
     authorId: user.id,
-    authorName: user.name,
+    authorName: (user.name || 'عضو شات مصر').slice(0, 120),
     authorAvatar: user.avatar || '',
     authorRole: user.role || 'member',
     authorVipBadge: user.vipBadge || '',
     authorVerified: Boolean(user.verified || user.role === 'owner'),
-    text: text.trim(),
-    createdAt: Date.now()
+    text: cleanText,
+    createdAt: now
   };
 
   let resolvedAuthorId = postAuthorId || '';
@@ -8649,6 +9230,20 @@ export async function addForumComment(
       window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_COMMENTS_CHANGED', postId } }));
     }
   } catch {}
+
+  if (rtdb) {
+    set(ref(rtdb, `messages/forum_${postId}/${id}`), {
+      ...comment,
+      id,
+      senderId: user.id,
+      timestamp: now,
+      createdAt: now,
+      text: cleanText.slice(0, 4000),
+    }).catch(() => {});
+
+    rtdbRunTransaction(ref(rtdb, `app_config/forum_stats/${postId}/commentsCount`), (cur) => (Number(cur) || 0) + 1)
+      .catch(() => {});
+  }
 
   if (db) {
     try {
@@ -9941,7 +10536,7 @@ export async function closeRoomInDB(roomId: string, closedBy = 'creator'): Promi
   if (rtdb) {
     try {
       await set(ref(rtdb, `room_join_requests/${roomId}`), null).catch(() => {});
-      await set(ref(rtdb, `room_presence/${roomId}`), null).catch(() => {});
+      await set(ref(rtdb, `rooms_presence/${roomId}`), null).catch(() => {});
     } catch {}
   }
   liveChatBus?.postMessage({ type: 'PRIVATE_ROOM_DELETED', payload: { roomId } });
@@ -11243,6 +11838,17 @@ export async function sendUserRealtimeNotification(params: {
     window.dispatchEvent(new CustomEvent(winEvent, { detail: item }));
   }
 
+  const rtdbTasks: Promise<unknown>[] = [];
+  if (rtdb) {
+    rtdbTasks.push(
+      set(ref(rtdb, `users/${targetUserId}/rtdb_notifications/${subcollection}/${id}`), {
+        ...item,
+        createdAt: nowMs,
+        createdAtMs: nowMs,
+      }).catch(() => {})
+    );
+  }
+
   if (db) {
     try {
       await setDoc(doc(db, 'users', targetUserId, subcollection, id), {
@@ -11253,6 +11859,9 @@ export async function sendUserRealtimeNotification(params: {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/${subcollection}/${id}`);
     }
+  }
+  if (rtdbTasks.length > 0) {
+    await Promise.allSettled(rtdbTasks);
   }
 }
 
@@ -11306,16 +11915,33 @@ export async function markUserNotificationsRead(
     );
   }
 
-  const firestore = db;
-  if (!firestore) return;
   const subcollections = ['notifications', 'forum_notifications', 'story_notifications'] as const;
-  await Promise.allSettled(
-    notificationIds.slice(0, 30).flatMap((nid) =>
-      subcollections.map((col) =>
-        updateDoc(doc(firestore, 'users', userId, col, nid), { isRead: true, read: true }).catch(() => {})
-      )
-    )
-  );
+  const tasks: Promise<unknown>[] = [];
+  if (rtdb) {
+    notificationIds.slice(0, 30).forEach((nid) => {
+      subcollections.forEach((col) => {
+        tasks.push(
+          rtdbRunTransaction(
+            ref(rtdb!, `users/${userId}/rtdb_notifications/${col}/${nid}`),
+            (cur) => (cur && typeof cur === 'object' ? { ...cur, isRead: true, read: true } : cur)
+          ).catch(() => {})
+        );
+      });
+    });
+  }
+  const firestore = db;
+  if (firestore) {
+    notificationIds.slice(0, 30).forEach((nid) => {
+      subcollections.forEach((col) => {
+        tasks.push(
+          updateDoc(doc(firestore, 'users', userId, col, nid), { isRead: true, read: true }).catch(() => {})
+        );
+      });
+    });
+  }
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
 }
 
 export async function deleteUserNotification(
@@ -11342,9 +11968,15 @@ export async function deleteUserNotification(
     );
   }
 
+  const subcollections = ['notifications', 'forum_notifications', 'story_notifications'] as const;
+  if (rtdb) {
+    subcollections.forEach((col) => {
+      remove(ref(rtdb!, `users/${userId}/rtdb_notifications/${col}/${notificationId}`)).catch(() => {});
+    });
+  }
   if (db) {
     const firestore = db;
-    (['notifications', 'forum_notifications', 'story_notifications'] as const).forEach((col) => {
+    subcollections.forEach((col) => {
       deleteDoc(doc(firestore, 'users', userId, col, notificationId)).catch(() => {});
     });
   }
@@ -11368,18 +12000,26 @@ export async function clearAllUserNotifications(userId: string): Promise<void> {
     );
   }
 
+  const tasks: Promise<unknown>[] = [];
+  if (rtdb) {
+    tasks.push(remove(ref(rtdb, `users/${userId}/rtdb_notifications`)).catch(() => {}));
+  }
   if (db) {
     const firestore = db;
-    try {
-      await Promise.all(
-        (['notifications', 'forum_notifications', 'story_notifications'] as const).map(async (col) => {
-          const snap = await getDocs(collection(firestore, 'users', userId, col)).catch(() => null);
-          if (snap && !snap.empty) {
-            await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
-          }
-        })
+    (['notifications', 'forum_notifications', 'story_notifications'] as const).forEach((col) => {
+      tasks.push(
+        getDocs(collection(firestore, 'users', userId, col))
+          .then((snap) => {
+            if (snap && !snap.empty) {
+              return Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+            }
+          })
+          .catch(() => {})
       );
-    } catch {}
+    });
+  }
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
   }
 }
 
@@ -11573,8 +12213,29 @@ function createIsolatedNotificationSubscription(params: {
     window.addEventListener('shatmasr:user_notifications_cleared', handleWindowCleared);
   }
 
+  let unsubRtdbNotifs: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbNotifs = onValue(
+        ref(rtdb, `users/${userId}/rtdb_notifications/${subcollection}`),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.values(val).forEach((raw: any) => {
+              if (raw && typeof raw === 'object') {
+                ingestNotification(raw as RealtimeUserNotification);
+              }
+            });
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (unsubRtdbNotifs) unsubRtdbNotifs();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
     if (typeof window !== 'undefined') {

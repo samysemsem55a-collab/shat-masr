@@ -514,6 +514,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const activeUnreadCount = activeContact?.id ? (unreadBySender[activeContact.id] || 0) : 0;
   useEffect(() => {
     if (!activeContact?.id || !currentUser?.id) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     resetDirectChatUnreadInDB(currentUser.id, activeContact.id).catch(() => {});
     if (activeUnreadCount > 0) {
       onMarkSenderReadRef.current?.(activeContact.id);
@@ -527,7 +528,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     if (lastMarkedBatchRef.current === batchKey) return;
     lastMarkedBatchRef.current = batchKey;
     markDirectMessagesAsRead(currentUser.id, activeContact.id, messages);
-  }, [activeContact?.id, currentUser?.id, messages, activeUnreadCount]);
+  }, [activeContact?.id, currentUser?.id, messages, activeUnreadCount, reconcileEpoch]);
 
   const [inputText, setInputText] = useState('');
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
