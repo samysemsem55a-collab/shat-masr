@@ -78,6 +78,17 @@ import {
   getServerNowMs
 } from '../utils/presenceStatus';
 import { isPaidMembershipRole } from '../utils/userRanks';
+import {
+  encryptChatText,
+  decryptChatText,
+  decryptMessageList,
+  applyCachedMessageDecryption,
+  tryDecryptChatTextSync,
+  isEncryptedPayload,
+  sanitizeTextPayload,
+  sanitizeSafeMediaUrl,
+  buildSafePublicRtdbProfile,
+} from '../utils/messageCrypto';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 // 1. Firebase Configuration from provided user credentials & applet config
@@ -1127,6 +1138,54 @@ function mapFirestoreRoomMessage(
   };
 }
 
+function mapRtdbRoomMessage(
+  roomId: string,
+  msgId: string,
+  raw: Record<string, any>
+): Message {
+  const createdMs = resolveTimestampMs(raw.createdAt ?? raw.timestamp) ?? Date.now();
+  const ts = resolveTimestampMs(raw.timestamp) ?? createdMs;
+  const id = String(raw.id || msgId);
+  return {
+    id,
+    roomId,
+    tempId: raw.tempId || raw.clientId || id,
+    clientId: raw.clientId || raw.tempId || id,
+    senderId: String(raw.senderId || raw.userId || 'usr_guest'),
+    senderName: String(raw.senderName || raw.userName || 'عضو شات مصر'),
+    senderAvatar: String(raw.senderAvatar || raw.userAvatar || ''),
+    senderRole: raw.senderRole || raw.userVipTier || 'member',
+    senderVipBadge: raw.senderVipBadge || raw.userVipBadge || '',
+    badges: Array.isArray(raw.badges) ? raw.badges : [],
+    type: raw.type || 'text',
+    isPrivate: !!raw.isPrivate || raw.type === 'private',
+    recipientId: raw.recipientId || undefined,
+    content: String(raw.content || raw.text || ''),
+    text: String(raw.text || raw.content || ''),
+    gift: raw.gift || undefined,
+    replyTo: raw.replyTo || undefined,
+    audioDuration: raw.audioDuration || undefined,
+    audioUrl: raw.audioUrl || undefined,
+    voiceUrl: raw.voiceUrl || undefined,
+    mediaUrl: raw.mediaUrl || undefined,
+    mediaType: raw.mediaType || undefined,
+    stickerId: raw.stickerId || undefined,
+    stickerEmoji: raw.stickerEmoji || undefined,
+    stickerLabel: raw.stickerLabel || undefined,
+    stickerAnimation: raw.stickerAnimation || undefined,
+    stickerUrl: raw.stickerUrl || undefined,
+    reactions: raw.reactions || {},
+    userReactions: raw.userReactions || {},
+    reactionUsers: raw.reactionUsers || {},
+    isHighlighted: Boolean(raw.isHighlighted),
+    highlightColor: raw.highlightColor || undefined,
+    expiresAt: raw.expiresAt || undefined,
+    createdAt: createdMs,
+    timestamp: ts,
+    status: raw.status || 'sent'
+  };
+}
+
 function readDeletedIdsStorage(storageKey: string): Set<string> {
   if (typeof window === 'undefined') return new Set<string>();
   try {
@@ -1156,18 +1215,29 @@ export function subscribeToRoomMessages(
   const deletedStorageKey = `shat_masr_deleted_room_msgs_${roomId}`;
   const deletedIds = readDeletedIdsStorage(deletedStorageKey);
   const fsMsgsMap = new Map<string, Message>();
+  const rtdbMsgsMap = new Map<string, Message>();
   const localMsgsMap = new Map<string, Message>();
   const tempIdToRealId = new Map<string, string>();
   const seenFsIds = new Set<string>();
+  const scopeId = `room:${roomId}`;
+  let disposed = false;
 
   const cleanedExpiredIds = new Set<string>();
 
   const emitMerged = (meta: { fromFirestore: boolean; fromCache: boolean } = { fromFirestore: false, fromCache: false }) => {
+    if (disposed) return;
     const combined = new Map<string, Message>();
     localMsgsMap.forEach((m, id) => {
       if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
       const mappedRealId = m.tempId ? tempIdToRealId.get(m.tempId) : undefined;
-      if (mappedRealId && fsMsgsMap.has(mappedRealId)) return;
+      if (mappedRealId && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
+      combined.set(id, mergeTwoMessages(combined.get(id), m));
+    });
+    rtdbMsgsMap.forEach((m, id) => {
+      if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
+      if (m.tempId && combined.has(m.tempId) && m.tempId !== id) {
+        combined.delete(m.tempId);
+      }
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
     fsMsgsMap.forEach((m, id) => {
@@ -1178,13 +1248,34 @@ export function subscribeToRoomMessages(
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
 
-    const list = Array.from(combined.values())
+    const rawList = Array.from(combined.values())
       .sort((a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0));
+    const displayList = rawList.map((m) => applyCachedMessageDecryption(m, scopeId));
 
     try {
-      localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
+      const cacheable = displayList
+        .filter((m) => !isEncryptedPayload(m.content) && m.content !== '🔒 جاري فك التشفير...')
+        .slice(-60);
+      localStorage.setItem(localKey, JSON.stringify(cacheable));
     } catch {}
-    onMessages(list, meta);
+    onMessages(displayList, meta);
+
+    const needsAsyncDecrypt = rawList.some(
+      (m) =>
+        isEncryptedPayload(m.content) ||
+        isEncryptedPayload(m.text) ||
+        isEncryptedPayload(m.replyTo?.content) ||
+        isEncryptedPayload(m.replyTo?.text)
+    );
+    if (needsAsyncDecrypt) {
+      decryptMessageList(rawList, scopeId)
+        .then(({ resolvedAny }) => {
+          if (resolvedAny && !disposed) {
+            emitMerged(meta);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   try {
@@ -1197,6 +1288,38 @@ export function subscribeToRoomMessages(
     });
   } catch {}
   emitMerged();
+
+  let rtdbUnsub: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      const roomRtdbQ = rtdbQuery(
+        ref(rtdb, `messages/${roomId}`),
+        orderByChild('timestamp'),
+        limitToLast(initialLimit)
+      );
+      rtdbUnsub = onValue(
+        roomRtdbQ,
+        (snap) => {
+          const val = snap.val();
+          rtdbMsgsMap.clear();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([mId, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const msgItem = mapRtdbRoomMessage(roomId, mId, raw);
+              if (deletedIds.has(msgItem.id) || isMsgExpired(msgItem, PUBLIC_MESSAGE_TTL_MS)) return;
+              if (msgItem.tempId) {
+                tempIdToRealId.set(msgItem.tempId, msgItem.id);
+                localMsgsMap.delete(msgItem.tempId);
+              }
+              rtdbMsgsMap.set(msgItem.id, msgItem);
+            });
+          }
+          emitMerged();
+        },
+        () => {}
+      );
+    } catch {}
+  }
 
   let firestoreUnsub: (() => void) | null = null;
   if (db) {
@@ -1220,6 +1343,7 @@ export function subscribeToRoomMessages(
             if (deletedIds.has(msgItem.id)) return;
             if (isMsgExpired(msgItem, PUBLIC_MESSAGE_TTL_MS)) {
               localMsgsMap.delete(msgItem.id);
+              rtdbMsgsMap.delete(msgItem.id);
               if (!snapshot.metadata.fromCache && !cleanedExpiredIds.has(msgItem.id) && cleanupCount < 4) {
                 cleanedExpiredIds.add(msgItem.id);
                 cleanupCount++;
@@ -1274,6 +1398,7 @@ export function subscribeToRoomMessages(
     deletedIds.add(targetId);
     persistDeletedIdStorage(deletedStorageKey, targetId);
     localMsgsMap.delete(targetId);
+    rtdbMsgsMap.delete(targetId);
     fsMsgsMap.delete(targetId);
     seenFsIds.delete(targetId);
     emitMerged();
@@ -1291,11 +1416,12 @@ export function subscribeToRoomMessages(
       const m = e.data.updatedMessage;
       if (deletedIds.has(m.id)) return;
       localMsgsMap.set(m.id, m);
+      if (rtdbMsgsMap.has(m.id)) rtdbMsgsMap.set(m.id, mergeTwoMessages(rtdbMsgsMap.get(m.id), m));
       if (fsMsgsMap.has(m.id)) fsMsgsMap.set(m.id, mergeTwoMessages(fsMsgsMap.get(m.id), m));
       emitMerged();
     } else if (e.data?.type === 'ROOM_MESSAGES_READ_UPDATE' && Array.isArray(e.data.messageIds)) {
       const idSet = new Set<string>(e.data.messageIds);
-      [localMsgsMap, fsMsgsMap].forEach((source) => {
+      [localMsgsMap, rtdbMsgsMap, fsMsgsMap].forEach((source) => {
         source.forEach((m, id) => {
           if (idSet.has(id) && m.status !== 'read' && m.status !== 'seen') {
             source.set(id, { ...m, status: 'seen' });
@@ -1314,6 +1440,7 @@ export function subscribeToRoomMessages(
       const m = detail.updatedMessage as Message;
       if (deletedIds.has(m.id)) return;
       localMsgsMap.set(m.id, mergeTwoMessages(localMsgsMap.get(m.id), m));
+      if (rtdbMsgsMap.has(m.id)) rtdbMsgsMap.set(m.id, mergeTwoMessages(rtdbMsgsMap.get(m.id), m));
       if (fsMsgsMap.has(m.id)) fsMsgsMap.set(m.id, mergeTwoMessages(fsMsgsMap.get(m.id), m));
       emitMerged();
     }
@@ -1324,6 +1451,8 @@ export function subscribeToRoomMessages(
     window.addEventListener('shat_masr_sync_event', handleLocalSync);
   }
   return () => {
+    disposed = true;
+    if (rtdbUnsub) rtdbUnsub();
     if (firestoreUnsub) firestoreUnsub();
     liveChatBus?.removeEventListener('message', handleBroadcast);
     if (typeof window !== 'undefined') {
@@ -1414,43 +1543,60 @@ export function subscribeToRoomPublicMessageCount(
   };
 }
 
-// Send Real Message to Firestore (`rooms/{roomId}/messages`) with serverTimestamp & tempId
+// Send Real Message to RTDB (`messages/{roomId}`) & Firestore (`rooms/{roomId}/messages`) with AES-256-GCM encryption
 export async function sendFirestoreMessage(
   roomId: string,
   message: Partial<Message>
 ): Promise<Message> {
-  const uid = message.senderId || currentAuthUid || 'usr_guest';
+  const uid = sanitizeTextPayload(message.senderId || currentAuthUid || 'usr_guest', 160) || 'usr_guest';
   const isPrivateMsg = !!message.isPrivate || message.type === 'private';
-  const deviceNow = Date.now();
+  const deviceNow = getServerNowMs();
   const tempId = message.tempId || message.clientId || message.id || `msg_${deviceNow}_${Math.random().toString(36).substring(2, 8)}`;
   const msgId = message.id || tempId;
+  const plainText = sanitizeTextPayload(message.content || message.text || '', 1400);
+  const safeSenderName = sanitizeTextPayload(message.senderName || 'عضو شات مصر', 120) || 'عضو شات مصر';
+  const safeAvatar = sanitizeSafeMediaUrl(message.senderAvatar) || '';
+  const safeAudioUrl = sanitizeSafeMediaUrl(message.audioUrl);
+  const safeVoiceUrl = sanitizeSafeMediaUrl(message.voiceUrl);
+  const safeMediaUrl = sanitizeSafeMediaUrl(message.mediaUrl);
+  const safeStickerUrl = sanitizeSafeMediaUrl(message.stickerUrl);
+  const sanitizedReplyTo = message.replyTo
+    ? {
+        ...message.replyTo,
+        senderName: sanitizeTextPayload(message.replyTo.senderName || '', 120),
+        content: sanitizeTextPayload(message.replyTo.content || message.replyTo.text || '', 400),
+        text: sanitizeTextPayload(message.replyTo.text || message.replyTo.content || '', 400),
+      }
+    : undefined;
+
   const newMsg: Message = {
     id: msgId,
     tempId,
     clientId: tempId,
     roomId,
     senderId: uid,
-    senderName: message.senderName || 'عضو شات مصر',
-    senderAvatar: message.senderAvatar || '',
+    senderName: safeSenderName,
+    senderAvatar: safeAvatar,
     senderRole: message.senderRole || 'member',
     senderVipBadge: message.senderVipBadge || '',
     badges: message.badges || [],
     type: message.type || 'text',
     isPrivate: isPrivateMsg,
     recipientId: message.recipientId,
-    content: message.content || message.text || '',
-    text: message.content || message.text || '',
+    content: plainText,
+    text: plainText,
     gift: message.gift,
-    replyTo: message.replyTo,
+    replyTo: sanitizedReplyTo,
     audioDuration: message.audioDuration,
-    audioUrl: message.audioUrl,
-    voiceUrl: message.voiceUrl,
-    mediaUrl: message.mediaUrl,
+    audioUrl: safeAudioUrl,
+    voiceUrl: safeVoiceUrl,
+    mediaUrl: safeMediaUrl,
     mediaType: message.mediaType,
     stickerId: message.stickerId,
     stickerEmoji: message.stickerEmoji,
     stickerLabel: message.stickerLabel,
     stickerAnimation: message.stickerAnimation,
+    stickerUrl: safeStickerUrl,
     reactions: message.reactions || {},
     userReactions: message.userReactions || {},
     reactionUsers: message.reactionUsers || {},
@@ -1462,7 +1608,7 @@ export async function sendFirestoreMessage(
     status: message.status || 'sent'
   };
 
-  // 1. Save to local storage for 0ms optimistic UI
+  // 1. Save plaintext to local storage for 0ms optimistic UI
   const localKey = `messages_room_${roomId}`;
   try {
     const saved = localStorage.getItem(localKey);
@@ -1480,7 +1626,76 @@ export async function sendFirestoreMessage(
     message: newMsg
   });
 
-  // 3. Save exclusively to Firestore `rooms/{roomId}/messages/{msgId}`
+  // 3. Encrypt message payload via AES-256-GCM before storing in RTDB & Firestore
+  const scopeId = `room:${roomId}`;
+  const isSystemMsg = newMsg.type === 'system_welcome' || newMsg.type === 'join';
+  const dbText =
+    plainText && !isSystemMsg
+      ? await encryptChatText(plainText, scopeId)
+      : plainText;
+  let dbReplyTo = sanitizedReplyTo
+    ? (JSON.parse(JSON.stringify(sanitizedReplyTo)) as typeof sanitizedReplyTo)
+    : null;
+  if (dbReplyTo && (dbReplyTo.content || dbReplyTo.text)) {
+    const encReplyText = await encryptChatText(dbReplyTo.content || dbReplyTo.text || '', scopeId);
+    dbReplyTo = {
+      ...dbReplyTo,
+      content: encReplyText,
+      text: encReplyText,
+    };
+  }
+
+  // 4. Dual-write encrypted message to Firebase Realtime Database (`messages/{roomId}/{msgId}`)
+  if (rtdb) {
+    const rtdbMsgPayload = JSON.parse(
+      JSON.stringify({
+        id: msgId,
+        roomId,
+        tempId,
+        clientId: tempId,
+        text: dbText.slice(0, 4000),
+        content: dbText.slice(0, 4000),
+        userId: uid,
+        senderId: uid,
+        userName: safeSenderName,
+        senderName: safeSenderName,
+        userAvatar: safeAvatar,
+        senderAvatar: safeAvatar,
+        userVipTier: newMsg.senderRole,
+        senderRole: newMsg.senderRole,
+        userVipBadge: newMsg.senderVipBadge,
+        senderVipBadge: newMsg.senderVipBadge,
+        badges: newMsg.badges || [],
+        type: newMsg.type,
+        isPrivate: isPrivateMsg,
+        recipientId: newMsg.recipientId || null,
+        gift: newMsg.gift || null,
+        replyTo: dbReplyTo,
+        audioDuration: newMsg.audioDuration || null,
+        audioUrl: newMsg.audioUrl || null,
+        voiceUrl: newMsg.voiceUrl || null,
+        mediaUrl: newMsg.mediaUrl || null,
+        mediaType: newMsg.mediaType || null,
+        stickerId: newMsg.stickerId || null,
+        stickerEmoji: newMsg.stickerEmoji || null,
+        stickerLabel: newMsg.stickerLabel || null,
+        stickerAnimation: newMsg.stickerAnimation || null,
+        stickerUrl: newMsg.stickerUrl || null,
+        reactions: newMsg.reactions || {},
+        userReactions: newMsg.userReactions || {},
+        reactionUsers: newMsg.reactionUsers || {},
+        isHighlighted: Boolean(newMsg.isHighlighted),
+        highlightColor: newMsg.highlightColor || null,
+        expiresAt: newMsg.expiresAt,
+        status: 'sent',
+        timestamp: newMsg.timestamp,
+        createdAt: newMsg.createdAt,
+      })
+    );
+    set(ref(rtdb, `messages/${roomId}/${msgId}`), rtdbMsgPayload).catch(() => {});
+  }
+
+  // 5. Persist encrypted message to Firestore `rooms/{roomId}/messages/{msgId}`
   if (db) {
     const msgDocRef = doc(db, 'rooms', roomId, 'messages', msgId);
     try {
@@ -1491,14 +1706,14 @@ export async function sendFirestoreMessage(
           roomId,
           tempId,
           clientId: tempId,
-          text: newMsg.content,
-          content: newMsg.content,
+          text: dbText.slice(0, 2500),
+          content: dbText.slice(0, 2500),
           userId: uid,
           senderId: uid,
-          userName: newMsg.senderName,
-          senderName: newMsg.senderName,
-          userAvatar: newMsg.senderAvatar,
-          senderAvatar: newMsg.senderAvatar,
+          userName: safeSenderName,
+          senderName: safeSenderName,
+          userAvatar: safeAvatar,
+          senderAvatar: safeAvatar,
           userVipTier: newMsg.senderRole,
           senderRole: newMsg.senderRole,
           userVipBadge: newMsg.senderVipBadge,
@@ -1508,7 +1723,7 @@ export async function sendFirestoreMessage(
           isPrivate: isPrivateMsg,
           recipientId: newMsg.recipientId || null,
           gift: newMsg.gift || null,
-          replyTo: newMsg.replyTo || null,
+          replyTo: dbReplyTo,
           audioDuration: newMsg.audioDuration || null,
           audioUrl: newMsg.audioUrl || null,
           voiceUrl: newMsg.voiceUrl || null,
@@ -1535,37 +1750,50 @@ export async function sendFirestoreMessage(
       handleFirestoreError(err, OperationType.WRITE, `rooms/${roomId}/messages/${msgId}`);
       throw err;
     }
+  }
 
-    if (newMsg.type !== 'system_welcome' && newMsg.type !== 'join' && !isPrivateMsg) {
-      const previewContent =
-        newMsg.type === 'gift' && newMsg.gift?.name
-          ? `🎁 أرسل ${newMsg.gift.name}`
-          : newMsg.type === 'voice'
-          ? '🎤 رسالة صوتية'
-          : newMsg.type === 'image'
-          ? '📷 صورة'
-          : newMsg.type === 'video'
-          ? '🎬 فيديو'
-          : newMsg.type === 'sticker'
-          ? `${newMsg.stickerEmoji || ''} ${newMsg.stickerLabel || 'ملصق'}`.trim()
-          : newMsg.content || newMsg.text || '';
-      if (previewContent) {
-        const lastSummary = {
-          senderName: newMsg.senderName || 'عضو شات مصر',
-          content: previewContent.slice(0, 120),
-          type: newMsg.type,
-          timestamp: newMsg.timestamp
-        };
-        liveChatBus?.postMessage({
-          type: 'ROOM_LAST_MESSAGE_UPDATED',
-          roomId,
-          lastMessage: lastSummary
-        });
+  if (!isSystemMsg && !isPrivateMsg) {
+    const previewContent =
+      newMsg.type === 'gift' && newMsg.gift?.name
+        ? `🎁 أرسل ${newMsg.gift.name}`
+        : newMsg.type === 'voice'
+        ? '🎤 رسالة صوتية'
+        : newMsg.type === 'image'
+        ? '📷 صورة'
+        : newMsg.type === 'video'
+        ? '🎬 فيديو'
+        : newMsg.type === 'sticker'
+        ? `${newMsg.stickerEmoji || ''} ${newMsg.stickerLabel || 'ملصق'}`.trim()
+        : plainText;
+    if (previewContent) {
+      const plainLastSummary = {
+        senderName: safeSenderName,
+        content: previewContent.slice(0, 120),
+        type: newMsg.type,
+        timestamp: newMsg.timestamp
+      };
+      liveChatBus?.postMessage({
+        type: 'ROOM_LAST_MESSAGE_UPDATED',
+        roomId,
+        lastMessage: plainLastSummary
+      });
+
+      const encPreviewContent = await encryptChatText(previewContent.slice(0, 120), scopeId);
+      const encryptedLastSummary = {
+        senderName: safeSenderName,
+        content: encPreviewContent,
+        type: newMsg.type,
+        timestamp: newMsg.timestamp
+      };
+      if (rtdb) {
+        set(ref(rtdb, `room_last_messages/${roomId}`), encryptedLastSummary).catch(() => {});
+      }
+      if (db) {
         setDoc(
           doc(db, 'rooms', roomId),
           {
             roomId,
-            lastMessage: lastSummary,
+            lastMessage: encryptedLastSummary,
             updatedAt: Date.now()
           },
           { merge: true }
@@ -1833,11 +2061,32 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
   });
 
   if (rtdb && user.id) {
+    const safeName = sanitizeTextPayload(profilePayload.name || profilePayload.username || 'عضو شات مصر', 120) || 'عضو شات مصر';
+    const safeAvatar = sanitizeSafeMediaUrl(profilePayload.avatar) || '';
+    const safeBanner = sanitizeSafeMediaUrl(profilePayload.profileBanner) || '';
+    const safeMusic = sanitizeSafeMediaUrl(profilePayload.favoriteMusicUrl) || '';
+    const safeBio = sanitizeTextPayload(profilePayload.bio || '', 600);
+
+    const safeRtdbProfile = buildSafePublicRtdbProfile({
+      ...profilePayload,
+      name: safeName,
+      username: sanitizeTextPayload(profilePayload.username || safeName, 64) || safeName,
+      avatar: safeAvatar,
+      bio: safeBio,
+      profileBanner: safeBanner,
+      favoriteMusicUrl: safeMusic,
+      isOnline: profilePayload.status !== 'offline',
+      lastSeen: nowTs,
+      lastSeenMs: nowTs,
+    });
+
+    update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile).catch(() => {});
+
     update(ref(rtdb, `presence/${user.id}`), {
       userId: user.id,
-      username: profilePayload.name || profilePayload.username,
-      name: profilePayload.name,
-      avatar: profilePayload.avatar,
+      username: safeName,
+      name: safeName,
+      avatar: safeAvatar,
       role: profilePayload.role,
       vipBadge: profilePayload.vipBadge,
       countryFlag: profilePayload.countryFlag,
@@ -1847,6 +2096,22 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
       isBanned: profilePayload.isBanned,
       isMuted: profilePayload.isMuted,
       coins: profilePayload.coins,
+      lastSeen: rtdbServerTimestamp(),
+      lastSeenMs: nowTs
+    }).catch(() => {});
+
+    update(ref(rtdb, `global_presence/${user.id}`), {
+      uid: user.id,
+      id: user.id,
+      name: safeName,
+      username: safeName,
+      avatar: safeAvatar,
+      role: profilePayload.role,
+      vipBadge: profilePayload.vipBadge,
+      frameStyle: profilePayload.frameStyle || '',
+      countryFlag: profilePayload.countryFlag || '',
+      status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
+      isOnline: profilePayload.status !== 'offline',
       lastSeen: rtdbServerTimestamp(),
       lastSeenMs: nowTs
     }).catch(() => {});
@@ -1902,11 +2167,19 @@ export async function updateUserActivityStatus(
 
   if (rtdb) {
     const nowTs = getServerNowMs();
-    update(ref(rtdb, `presence/${userId}`), {
+    const statusPatch = {
       status: normalizedStatus,
       isOnline: normalizedStatus !== 'offline',
       lastSeen: rtdbServerTimestamp(),
       lastSeenMs: nowTs
+    };
+    update(ref(rtdb, `presence/${userId}`), statusPatch).catch(() => {});
+    update(ref(rtdb, `global_presence/${userId}`), statusPatch).catch(() => {});
+    update(ref(rtdb, `users/${userId}/live_profile`), {
+      status: normalizedStatus,
+      isOnline: normalizedStatus !== 'offline',
+      lastSeenMs: nowTs,
+      updatedAt: nowTs,
     }).catch(() => {});
   }
 
@@ -4877,8 +5150,11 @@ export function subscribeToDirectMessages(
   const tempIdToRealId = new Map<string, string>();
   const deletedIds = readDeletedIdsStorage(deletedStorageKey);
   let seenFsIds = new Set<string>();
+  const scopeId = `dm:${convId}`;
+  let disposed = false;
 
   const emit = (meta: { fromFirestore: boolean; fromCache: boolean } = { fromFirestore: false, fromCache: false }) => {
+    if (disposed) return;
     const merged = new Map<string, Message>();
     [localMsgsMap, wsMsgsMap, rtdbMsgsMap].forEach((sourceMap) => {
       sourceMap.forEach((m, id) => {
@@ -4896,13 +5172,35 @@ export function subscribeToDirectMessages(
       merged.set(id, mergeTwoMessages(merged.get(id), m));
     });
 
-    const list = Array.from(merged.values())
+    const rawList = Array.from(merged.values())
       .filter((m) => !isMsgExpired(m, DM_MESSAGE_TTL_MS))
       .sort((a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0));
+    const displayList = rawList.map((m) => applyCachedMessageDecryption(m, scopeId));
+
     try {
-      localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
+      const cacheable = displayList
+        .filter((m) => !isEncryptedPayload(m.content) && m.content !== '🔒 جاري فك التشفير...')
+        .slice(-60);
+      localStorage.setItem(localKey, JSON.stringify(cacheable));
     } catch {}
-    onMessages(list, meta);
+    onMessages(displayList, meta);
+
+    const needsAsyncDecrypt = rawList.some(
+      (m) =>
+        isEncryptedPayload(m.content) ||
+        isEncryptedPayload(m.text) ||
+        isEncryptedPayload(m.replyTo?.content) ||
+        isEncryptedPayload(m.replyTo?.text)
+    );
+    if (needsAsyncDecrypt) {
+      decryptMessageList(rawList, scopeId)
+        .then(({ resolvedAny }) => {
+          if (resolvedAny && !disposed) {
+            emit(meta);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   try {
@@ -5158,6 +5456,7 @@ export function subscribeToDirectMessages(
   }
 
   return () => {
+    disposed = true;
     unsubConvSocket();
     unsubGlobalDmSocket();
     unsubReadSocket();
@@ -5381,36 +5680,48 @@ export async function sendDirectMessage(
       ? `${message.stickerEmoji || ''} ${message.stickerLabel || 'ملصق'}`.trim()
       : (message.content || message.text || 'رسالة خاصة');
 
-  const safeFsContent = String(message.content || message.text || previewText).slice(0, 2500);
-  const safeFsPreview = String(previewText).slice(0, 2000);
+  const safePlainContent = sanitizeTextPayload(message.content || message.text || previewText, 1400) || 'رسالة خاصة';
+  const safePlainPreview = sanitizeTextPayload(previewText, 120) || 'رسالة خاصة';
+  const safeSenderName = sanitizeTextPayload(message.senderName || 'عضو شات مصر', 120) || 'عضو شات مصر';
+  const safeSenderAvatar = sanitizeSafeMediaUrl(message.senderAvatar) || '';
+  const safeRecipientAvatar = sanitizeSafeMediaUrl(message.recipientAvatar) || '';
+  const safeRecipientName = sanitizeTextPayload(message.recipientName || 'عضو شات مصر', 120) || 'عضو شات مصر';
+  const sanitizedReplyTo = message.replyTo
+    ? {
+        ...message.replyTo,
+        senderName: sanitizeTextPayload(message.replyTo.senderName || '', 120),
+        content: sanitizeTextPayload(message.replyTo.content || message.replyTo.text || '', 400),
+        text: sanitizeTextPayload(message.replyTo.text || message.replyTo.content || '', 400),
+      }
+    : undefined;
 
   const newMsg: Message = {
     id: messageId,
     tempId,
     clientId: tempId,
-    senderId: message.senderId || userId1,
-    senderName: message.senderName || 'عضو شات مصر',
-    senderAvatar: message.senderAvatar || '',
+    senderId: sanitizeTextPayload(message.senderId || userId1, 160) || userId1,
+    senderName: safeSenderName,
+    senderAvatar: safeSenderAvatar,
     senderRole: message.senderRole || 'member',
     senderVipBadge: message.senderVipBadge || '',
     badges: message.badges || [],
     type: message.type || 'private',
     isPrivate: true,
     recipientId: userId2,
-    content: safeFsContent,
-    text: safeFsContent,
+    content: safePlainContent,
+    text: safePlainContent,
     audioDuration: message.audioDuration,
-    audioUrl: message.audioUrl,
-    voiceUrl: message.voiceUrl,
-    mediaUrl: message.mediaUrl,
+    audioUrl: sanitizeSafeMediaUrl(message.audioUrl),
+    voiceUrl: sanitizeSafeMediaUrl(message.voiceUrl),
+    mediaUrl: sanitizeSafeMediaUrl(message.mediaUrl),
     mediaType: message.mediaType,
     stickerId: message.stickerId,
     stickerEmoji: message.stickerEmoji,
     stickerLabel: message.stickerLabel,
     stickerAnimation: message.stickerAnimation,
-    stickerUrl: message.stickerUrl,
+    stickerUrl: sanitizeSafeMediaUrl(message.stickerUrl),
     gift: message.gift,
-    replyTo: message.replyTo,
+    replyTo: sanitizedReplyTo,
     expiresAt: now + DM_MESSAGE_TTL_MS,
     createdAt: now,
     timestamp: now,
@@ -5442,15 +5753,39 @@ export async function sendDirectMessage(
     type: 'DIRECT_CHATS_UPDATED'
   });
 
-  // 2. Dual-write to Firebase RTDB (`direct_messages/{convId}` + `user_direct_chats/{uid}`) for 0ms cross-phone live delivery
+  // Encrypt direct message text & preview via AES-256-GCM before storing in RTDB & Firestore
+  const scopeId = `dm:${convId}`;
+  const encContent = await encryptChatText(safePlainContent, scopeId);
+  const encPreview = await encryptChatText(safePlainPreview, scopeId);
+  let encReplyTo = sanitizedReplyTo
+    ? (JSON.parse(JSON.stringify(sanitizedReplyTo)) as typeof sanitizedReplyTo)
+    : undefined;
+  if (encReplyTo && (encReplyTo.content || encReplyTo.text)) {
+    const encReplyText = await encryptChatText(encReplyTo.content || encReplyTo.text || '', scopeId);
+    encReplyTo = {
+      ...encReplyTo,
+      content: encReplyText,
+      text: encReplyText,
+    };
+  }
+  const cleanEncryptedDbPayload = JSON.parse(
+    JSON.stringify({
+      ...newMsg,
+      content: encContent.slice(0, 2500),
+      text: encContent.slice(0, 2500),
+      replyTo: encReplyTo,
+    })
+  );
+
+  // 2. Dual-write encrypted payload to Firebase RTDB (`direct_messages/{convId}` + `user_direct_chats/{uid}`) for 0ms cross-phone live delivery
   if (rtdb) {
     set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), {
-      ...cleanMsgPayload,
+      ...cleanEncryptedDbPayload,
       id: newMsg.id,
       senderId: String(newMsg.senderId),
       recipientId: String(userId2),
-      text: safeFsContent.slice(0, 4000),
-      content: safeFsContent.slice(0, 4000),
+      text: encContent.slice(0, 4000),
+      content: encContent.slice(0, 4000),
       timestamp: now,
       createdAt: now,
       status: 'sent',
@@ -5461,34 +5796,34 @@ export async function sendDirectMessage(
     update(ref(rtdb, `user_direct_chats/${userId2}/${convId}`), {
       chatId: convId,
       peerId: userId1,
-      peerName: newMsg.senderName,
-      peerAvatar: newMsg.senderAvatar || '',
-      senderName: newMsg.senderName,
-      senderAvatar: newMsg.senderAvatar || '',
-      lastMessage: safeFsPreview,
+      peerName: safeSenderName,
+      peerAvatar: safeSenderAvatar,
+      senderName: safeSenderName,
+      senderAvatar: safeSenderAvatar,
+      lastMessage: encPreview,
       lastMessageId: newMsg.id,
       lastMessageStatus: 'sent',
       lastSenderId: userId1,
-      lastSenderName: newMsg.senderName,
+      lastSenderName: safeSenderName,
       lastTimestamp: now,
     }).catch(() => {});
 
     update(ref(rtdb, `user_direct_chats/${userId1}/${convId}`), {
       chatId: convId,
       peerId: userId2,
-      peerName: message.recipientName || 'عضو شات مصر',
-      peerAvatar: message.recipientAvatar || '',
-      lastMessage: safeFsPreview,
+      peerName: safeRecipientName,
+      peerAvatar: safeRecipientAvatar,
+      lastMessage: encPreview,
       lastMessageId: newMsg.id,
       lastMessageStatus: 'sent',
       lastSenderId: userId1,
-      lastSenderName: newMsg.senderName,
+      lastSenderName: safeSenderName,
       lastTimestamp: now,
       unreadCount: 0,
     }).catch(() => {});
   }
 
-  // 3. Persist to Firestore `privateChats/{convId}/messages/{messageId}` & parent `privateChats/{convId}`
+  // 3. Persist encrypted payload to Firestore `privateChats/{convId}/messages/{messageId}` & parent `privateChats/{convId}`
   if (db) {
     try {
       const parentDocRef = doc(db, 'privateChats', convId);
@@ -5501,24 +5836,24 @@ export async function sendDirectMessage(
           participantDetails: {
             [userId1]: {
               id: userId1,
-              name: newMsg.senderName,
-              avatar: newMsg.senderAvatar
+              name: safeSenderName,
+              avatar: safeSenderAvatar
             },
             ...(message.recipientName || message.recipientAvatar
               ? {
                   [userId2]: {
                     id: userId2,
-                    name: message.recipientName || 'عضو شات مصر',
-                    avatar: message.recipientAvatar || ''
+                    name: safeRecipientName,
+                    avatar: safeRecipientAvatar
                   }
                 }
               : {})
           },
-          lastMessage: safeFsPreview,
+          lastMessage: encPreview.slice(0, 2000),
           lastMessageId: newMsg.id,
           lastMessageStatus: 'sent',
           lastSenderId: userId1,
-          lastSenderName: newMsg.senderName,
+          lastSenderName: safeSenderName,
           lastTimestamp: now,
           [`unread_${userId1}`]: 0,
           [`unread_${userId2}`]: increment(1),
@@ -5529,13 +5864,13 @@ export async function sendDirectMessage(
 
       const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
       batch.set(msgDocRef, {
-        ...cleanMsgPayload,
+        ...cleanEncryptedDbPayload,
         senderId: newMsg.senderId,
         recipientId: userId2,
         receiverId: userId2,
-        senderName: newMsg.senderName,
-        text: safeFsContent,
-        content: safeFsContent,
+        senderName: safeSenderName,
+        text: encContent.slice(0, 2500),
+        content: encContent.slice(0, 2500),
         read: false,
         chatId: convId,
         createdAtMs: now,
@@ -5657,8 +5992,10 @@ export function subscribeToUnreadMessagesCount(
   const fsRecordsBySender = new Map<string, UnreadMessageRecord>();
   const fsAllChatsByConv = new Map<string, { unreadCount: number; lastMessageId?: string; lastTimestamp: number }>();
   const rtdbRecordsBySender = new Map<string, UnreadMessageRecord>();
+  let disposed = false;
 
   const emitCombined = () => {
+    if (disposed) return;
     const combined = new Map<string, UnreadMessageRecord>();
     fsRecordsBySender.forEach((rec, senderId) => {
       combined.set(senderId, rec);
@@ -5682,8 +6019,32 @@ export function subscribeToUnreadMessagesCount(
         combined.set(senderId, rtdbRec);
       }
     });
-    const list = Array.from(combined.values()).sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+
+    const pendingDecrypts: Promise<void>[] = [];
+    const list = Array.from(combined.values())
+      .map((rec) => {
+        if (!isEncryptedPayload(rec.lastMessage)) return rec;
+        const scopeId = `dm:${getConversationId(currentUserId, rec.senderId)}`;
+        const cached = tryDecryptChatTextSync(rec.lastMessage, scopeId);
+        if (cached) {
+          return { ...rec, lastMessage: cached };
+        }
+        const rawEnc = rec.lastMessage;
+        pendingDecrypts.push(
+          decryptChatText(rawEnc, scopeId).then((plain) => {
+            if (plain !== rawEnc && !disposed) {
+              emitCombined();
+            }
+          })
+        );
+        return { ...rec, lastMessage: '🔒 رسالة خاصة مشفرة' };
+      })
+      .sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+
     onUpdate(list);
+    if (pendingDecrypts.length > 0) {
+      Promise.all(pendingDecrypts).catch(() => {});
+    }
   };
 
   let unsubPrivate: (() => void) | null = null;
@@ -5783,6 +6144,7 @@ export function subscribeToUnreadMessagesCount(
   }
 
   return () => {
+    disposed = true;
     if (unsubPrivate) unsubPrivate();
     if (unsubRtdbChats) unsubRtdbChats();
   };
@@ -5801,8 +6163,10 @@ export function subscribeToUserRecentDirectChats(
   const socketMap = new Map<string, any>();
   const rtdbMap = new Map<string, any>();
   const privateFsMap = new Map<string, any>();
+  let disposed = false;
 
   const emit = () => {
+    if (disposed) return;
     const merged = new Map<string, any>();
     [localMap, socketMap, rtdbMap, privateFsMap].forEach((source) => {
       source.forEach((chat, chatId) => {
@@ -5837,13 +6201,36 @@ export function subscribeToUserRecentDirectChats(
         }
       });
     });
-    const list = Array.from(merged.values()).sort(
-      (a: any, b: any) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0)
-    );
+
+    const pendingDecrypts: Promise<void>[] = [];
+    const list = Array.from(merged.values())
+      .map((c: any) => {
+        if (!isEncryptedPayload(c.lastMessage)) return c;
+        const scopeId = `dm:${c.chatId}`;
+        const cached = tryDecryptChatTextSync(c.lastMessage, scopeId);
+        if (cached) {
+          return { ...c, lastMessage: cached };
+        }
+        const rawEnc = c.lastMessage;
+        pendingDecrypts.push(
+          decryptChatText(rawEnc, scopeId).then((plain) => {
+            if (plain !== rawEnc && !disposed) {
+              emit();
+            }
+          })
+        );
+        return { ...c, lastMessage: '🔒 رسالة خاصة مشفرة' };
+      })
+      .sort((a: any, b: any) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
+
     try {
-      localStorage.setItem(localKey, JSON.stringify(list));
+      const cacheable = list.filter((c: any) => c.lastMessage !== '🔒 رسالة خاصة مشفرة');
+      localStorage.setItem(localKey, JSON.stringify(cacheable));
     } catch {}
     onChats(list);
+    if (pendingDecrypts.length > 0) {
+      Promise.all(pendingDecrypts).catch(() => {});
+    }
   };
 
   try {
@@ -5994,6 +6381,7 @@ export function subscribeToUserRecentDirectChats(
   }
 
   return () => {
+    disposed = true;
     if (unsubFirestore) unsubFirestore();
     if (unsubRtdbRecent) unsubRtdbRecent();
     unsubSocket();
@@ -6566,7 +6954,10 @@ export async function deleteRoomMessage(roomId: string, messageId: string): Prom
     }));
   }
 
-  // 3. Delete document from Firestore
+  // 3. Delete document from RTDB & Firestore
+  if (rtdb) {
+    remove(ref(rtdb, `messages/${roomId}/${messageId}`)).catch(() => {});
+  }
   if (db) {
     try {
       const docRef = doc(db, 'rooms', roomId, 'messages', messageId);
@@ -6609,6 +7000,9 @@ export async function deleteDirectMessage(
     }));
   }
 
+  if (rtdb) {
+    remove(ref(rtdb, `direct_messages/${convId}/${messageId}`)).catch(() => {});
+  }
   if (db) {
     try {
       await deleteDoc(doc(db, 'privateChats', convId, 'messages', messageId));
@@ -9929,6 +10323,10 @@ export async function purgeRoomMessages(roomId: string): Promise<void> {
   } catch {}
   realtimeSocket.sendClearRoomMessages(roomId);
 
+  if (rtdb) {
+    remove(ref(rtdb, `messages/${roomId}`)).catch(() => {});
+    remove(ref(rtdb, `room_last_messages/${roomId}`)).catch(() => {});
+  }
   if (db) {
     try {
       const snap = await getDocs(collection(db, 'rooms', roomId, 'messages'));
@@ -9981,11 +10379,30 @@ export function subscribeAllDirectChatsForOwner(
   }
 
   const threadsMap = new Map<string, SecretDirectChatThread>();
+  let disposed = false;
+
   const emit = () => {
-    const list = Array.from(threadsMap.values()).sort(
-      (a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0)
-    );
+    if (disposed) return;
+    const pendingDecrypts: Promise<void>[] = [];
+    const list = Array.from(threadsMap.values())
+      .map((t) => {
+        if (!isEncryptedPayload(t.lastMessage)) return t;
+        const scopeId = `dm:${t.chatId}`;
+        const cached = tryDecryptChatTextSync(t.lastMessage, scopeId);
+        if (cached) return { ...t, lastMessage: cached };
+        const rawEnc = t.lastMessage;
+        pendingDecrypts.push(
+          decryptChatText(rawEnc, scopeId).then((plain) => {
+            if (plain !== rawEnc && !disposed) emit();
+          })
+        );
+        return { ...t, lastMessage: '🔒 رسالة مشفرة' };
+      })
+      .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
     onUpdate(list);
+    if (pendingDecrypts.length > 0) {
+      Promise.all(pendingDecrypts).catch(() => {});
+    }
   };
 
   if (typeof fetch === 'function') {
@@ -10074,6 +10491,7 @@ export function subscribeAllDirectChatsForOwner(
   }
 
   return () => {
+    disposed = true;
     unsubSocket();
     if (unsubFirestore) unsubFirestore();
   };
@@ -10125,9 +10543,11 @@ export async function fetchFullDirectConversationForOwner(
     }
   }
 
-  return Array.from(merged.values()).sort(
+  const sorted = Array.from(merged.values()).sort(
     (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
   );
+  const { messages: decrypted } = await decryptMessageList(sorted, `dm:${chatId}`);
+  return decrypted;
 }
 
 export function subscribeDirectMessagesSilentForOwner(
@@ -10141,11 +10561,31 @@ export function subscribeDirectMessagesSilentForOwner(
   }
 
   const msgsMap = new Map<string, Message>();
+  const scopeId = `dm:${chatId}`;
+  let disposed = false;
+
   const emit = () => {
-    const list = Array.from(msgsMap.values()).sort(
+    if (disposed) return;
+    const rawList = Array.from(msgsMap.values()).sort(
       (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
     );
-    onMessages(list);
+    const displayList = rawList.map((m) => applyCachedMessageDecryption(m, scopeId));
+    onMessages(displayList);
+
+    const needsAsyncDecrypt = rawList.some(
+      (m) =>
+        isEncryptedPayload(m.content) ||
+        isEncryptedPayload(m.text) ||
+        isEncryptedPayload(m.replyTo?.content) ||
+        isEncryptedPayload(m.replyTo?.text)
+    );
+    if (needsAsyncDecrypt) {
+      decryptMessageList(rawList, scopeId)
+        .then(({ resolvedAny }) => {
+          if (resolvedAny && !disposed) emit();
+        })
+        .catch(() => {});
+    }
   };
 
   if (typeof fetch === 'function') {
@@ -10198,6 +10638,7 @@ export function subscribeDirectMessagesSilentForOwner(
   }
 
   return () => {
+    disposed = true;
     if (unsub) unsub();
   };
 }
@@ -10626,9 +11067,38 @@ export function subscribeToAllRoomLastMessages(
   onUpdate: (lastMessages: RoomLastMessageMap) => void
 ): () => void {
   const merged: RoomLastMessageMap = {};
+  let disposed = false;
 
   const emit = () => {
-    onUpdate({ ...merged });
+    if (disposed) return;
+    const out: RoomLastMessageMap = {};
+    const pendingDecrypts: Promise<void>[] = [];
+    Object.entries(merged).forEach(([rId, entry]) => {
+      if (!entry) return;
+      if (isEncryptedPayload(entry.content)) {
+        const scopeId = `room:${rId}`;
+        const cached = tryDecryptChatTextSync(entry.content, scopeId);
+        if (cached) {
+          out[rId] = { ...entry, content: cached };
+        } else {
+          const rawEnc = entry.content;
+          pendingDecrypts.push(
+            decryptChatText(rawEnc, scopeId).then((plain) => {
+              if (plain !== rawEnc && !disposed) {
+                emit();
+              }
+            })
+          );
+          out[rId] = { ...entry, content: '🔒 رسالة مشفرة' };
+        }
+      } else {
+        out[rId] = entry;
+      }
+    });
+    onUpdate(out);
+    if (pendingDecrypts.length > 0) {
+      Promise.all(pendingDecrypts).catch(() => {});
+    }
   };
 
   const mergeEntry = (
@@ -10647,6 +11117,32 @@ export function subscribeToAllRoomLastMessages(
     emit();
   });
 
+  let unsubRtdbLast: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbLast = onValue(
+        ref(rtdb, 'room_last_messages'),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([rId, entry]: [string, any]) => {
+              if (entry && typeof entry === 'object' && entry.content) {
+                mergeEntry(rId, {
+                  senderName: String(entry.senderName || 'عضو شات مصر'),
+                  content: String(entry.content),
+                  type: entry.type,
+                  timestamp: Number(entry.timestamp) || Date.now(),
+                });
+              }
+            });
+            emit();
+          }
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   const unsubFirestore = subscribeSharedFirestoreRooms((docsById) => {
     docsById.forEach((data, roomId) => {
       if (data?.lastMessage) mergeEntry(roomId, data.lastMessage);
@@ -10663,7 +11159,9 @@ export function subscribeToAllRoomLastMessages(
   liveChatBus?.addEventListener('message', handleBroadcast);
 
   return () => {
+    disposed = true;
     unsubSocket();
+    if (unsubRtdbLast) unsubRtdbLast();
     if (unsubFirestore) unsubFirestore();
     liveChatBus?.removeEventListener('message', handleBroadcast);
   };
