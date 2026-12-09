@@ -1853,6 +1853,24 @@ export default function App() {
           isInsidePrivateChatRef.current &&
           activePeerId === rawMsg.senderId;
 
+        const rawPreviewCandidate =
+          rawMsg.type === 'gift' && rawMsg.gift
+            ? `🎁 هدية: ${rawMsg.gift.name}`
+            : rawMsg.type === 'voice'
+            ? '🎙️ رسالة صوتية'
+            : rawMsg.type === 'image'
+            ? '🖼️ صورة مرفقة'
+            : rawMsg.type === 'video'
+            ? '🎥 مقطع فيديو'
+            : String(rawMsg.content || rawMsg.text || '').trim();
+        const msgPreview =
+          !rawPreviewCandidate ||
+          rawPreviewCandidate.startsWith('ENC:') ||
+          rawPreviewCandidate.startsWith('enc:') ||
+          rawPreviewCandidate.startsWith('{')
+            ? 'رسالة جديدة'
+            : rawPreviewCandidate;
+
         // Track per-sender unread incoming message count (deduplicated across WebSocket + BroadcastChannel)
         const dmDedupKey = rawMsg.id || `${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}_${rawMsg.content || ''}`;
         if (!isViewingThisSender && !processedUnreadDmIdsRef.current.has(dmDedupKey)) {
@@ -1861,13 +1879,6 @@ export default function App() {
             const firstKey = processedUnreadDmIdsRef.current.values().next().value;
             if (firstKey) processedUnreadDmIdsRef.current.delete(firstKey);
           }
-
-          const msgPreview =
-            rawMsg.type === 'gift' && rawMsg.gift
-              ? `🎁 هدية: ${rawMsg.gift.name}`
-              : rawMsg.type === 'voice'
-              ? '🎙️ رسالة صوتية'
-              : rawMsg.content || rawMsg.text || 'رسالة جديدة';
 
           setUnreadSendersMap((prev) => {
             const existing = prev[rawMsg.senderId];
@@ -1969,18 +1980,18 @@ export default function App() {
               if (firstKey) processedBannerDmIdsRef.current.delete(firstKey);
             }
             sounds.playNotificationChime();
-            const maskedDmPreview = 'رسالة جديدة';
+            const safeDmPreview = (msgPreview || 'رسالة جديدة').trim().slice(0, 90);
             pushDmBanner({
               id: bannerId,
               senderId: toastPayload.senderId,
               senderName: toastPayload.senderName,
               senderAvatar: toastPayload.senderAvatar,
-              preview: maskedDmPreview,
+              preview: safeDmPreview,
             });
             if (typeof document !== 'undefined' && document.hidden) {
               triggerExternalBrowserNotification(
                 `أرسل إليك ${toastPayload.senderName} رسالة خاصة`,
-                maskedDmPreview,
+                safeDmPreview,
                 { senderId: rawMsg.senderId },
                 () => handleOpenIncomingChat(toastPayload)
               );
@@ -1994,9 +2005,11 @@ export default function App() {
     const unsubDm = realtimeSocket.subscribeToGlobalDirectMessages(handleIncomingDm);
 
     // 2. Real-time Firestore + RTDB Unread Counter listener (users/{uid}/recent_chats)
+    let unreadDbBaselineLoaded = false;
     const unsubDbUnread = isProfileReady && currentUser.id
       ? subscribeToUnreadMessagesCount(currentUser.id, (records) => {
           const now = Date.now();
+          const serverNow = getServerNowMs();
           if (now - recentlyClearedAllAtRef.current < 2500) return;
 
           setUnreadSendersMap((prev) => {
@@ -2026,32 +2039,41 @@ export default function App() {
                 lastTimestamp: Math.max(rec.lastTimestamp || 0, prevEntry?.lastTimestamp || 0)
               };
 
-              // Sound cue + top banner when a brand-new message arrives via Firestore sync
+              // Sound cue + top banner when a brand-new message arrives via RTDB/Firestore sync
+              const msgIdKey = rec.lastMessageId || `dm_db_${rec.senderId}_${rec.lastTimestamp || 0}`;
+              const ageMs = Math.abs(serverNow - (rec.lastTimestamp || 0));
+              const isFreshMsg = !rec.lastTimestamp || ageMs < 120000;
+              const allowOnFirstHydrate = !unreadDbBaselineLoaded ? ageMs < 18000 : true;
               if (
-                rec.lastMessageId &&
-                !processedUnreadDmIdsRef.current.has(rec.lastMessageId) &&
-                !processedBannerDmIdsRef.current.has(rec.lastMessageId) &&
-                now - (rec.lastTimestamp || 0) < 30000
+                msgIdKey &&
+                allowOnFirstHydrate &&
+                isFreshMsg &&
+                !processedUnreadDmIdsRef.current.has(msgIdKey) &&
+                !processedBannerDmIdsRef.current.has(msgIdKey)
               ) {
-                processedUnreadDmIdsRef.current.add(rec.lastMessageId);
-                processedBannerDmIdsRef.current.add(rec.lastMessageId);
+                processedUnreadDmIdsRef.current.add(msgIdKey);
+                processedBannerDmIdsRef.current.add(msgIdKey);
                 const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
                 if (dmNotifsEnabled) {
                   sounds.playNotificationChime();
                   pushDmBanner({
-                    id: rec.lastMessageId,
+                    id: msgIdKey,
                     senderId: rec.senderId,
                     senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
                     senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
-                    preview: 'رسالة جديدة',
+                    preview: (rec.lastMessage || prevEntry?.lastMessage || 'رسالة جديدة').trim().slice(0, 90),
                   });
                 }
+              } else if (!unreadDbBaselineLoaded && msgIdKey) {
+                processedUnreadDmIdsRef.current.add(msgIdKey);
               }
             });
 
-            // Keep any live WS-only unread entries briefly while Firestore sync catches up
+            unreadDbBaselineLoaded = true;
+
+            // Keep any live WS-only unread entries briefly while Firestore/RTDB sync catches up
             Object.entries(prev).forEach(([peerId, entry]) => {
-              if (!dbIds.has(peerId) && now - (entry.lastTimestamp || 0) < 8000) {
+              if (!dbIds.has(peerId) && now - (entry.lastTimestamp || 0) < 25000) {
                 const clearedAt = recentlyClearedPeerRef.current.get(peerId) || 0;
                 if (now - clearedAt >= 2500) {
                   next[peerId] = entry;
@@ -2169,21 +2191,30 @@ export default function App() {
         .filter(r => r.status === 'pending')
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setPendingFriendRequests(pending);
+      const pendingIds = new Set(pending.map((r) => r.id));
+      Array.from(seenFriendBannerIdsRef.current).forEach((seenId) => {
+        if (!pendingIds.has(seenId)) seenFriendBannerIdsRef.current.delete(seenId);
+      });
       if (pending.length > 0) {
-        const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(`${r.id}:${r.createdAt || 0}`));
+        const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(r.id));
         if (unseen.length > 0) {
-          unseen.forEach(r => seenFriendBannerIdsRef.current.add(`${r.id}:${r.createdAt || 0}`));
           const newest = unseen[0];
-          setFriendReqBanner(newest);
-          sounds.playMessageReceived();
+          seenFriendBannerIdsRef.current.add(newest.id);
+          setFriendReqBanner((prev) => {
+            if (prev && prev.id === newest.id) return prev;
+            return newest;
+          });
+          sounds.playNotificationChime();
           if (typeof document !== 'undefined' && document.hidden) {
             triggerExternalBrowserNotification(
-              `طلب صداقة جديد من ${newest.senderName}`,
+              `طلب صداقة جديد من ${newest.senderName || newest.fromName || 'عضو شات مصر'}`,
               'اضغط لقبول أو رفض طلب الصداقة',
-              { senderId: newest.senderId }
+              { senderId: newest.senderId || newest.fromId }
             );
           }
         }
+      } else {
+        setFriendReqBanner(null);
       }
     });
     return () => {
@@ -4433,6 +4464,7 @@ export default function App() {
                 primaryLabel: 'فتح',
                 quickReplyEnabled: true,
                 onQuickReply: async (replyText) => {
+                  const targetOnlineSession = globalOnlineUsersRef.current.find((u) => u.id === dm.senderId)?.sessionId;
                   await sendDirectMessage(currentUserRef.current.id, dm.senderId, {
                     senderId: currentUserRef.current.id,
                     senderName: currentUserRef.current.name,
@@ -4441,6 +4473,7 @@ export default function App() {
                     senderVipBadge: currentUserRef.current.vipBadge,
                     recipientName: dm.senderName,
                     recipientAvatar: dm.senderAvatar,
+                    recipientSessionId: targetOnlineSession,
                     content: replyText,
                     text: replyText,
                     type: 'private',
@@ -4477,7 +4510,7 @@ export default function App() {
 
             if (friendReqBanner) {
               stackItems.push({
-                key: `freq-${friendReqBanner.id}-${friendReqBanner.createdAt || 0}`,
+                key: `freq-${friendReqBanner.id}`,
                 senderId: friendReqBanner.senderId || friendReqBanner.fromId || '',
                 senderName: friendReqBanner.senderName || friendReqBanner.fromName || 'عضو شات مصر',
                 senderAvatar: friendReqBanner.senderAvatar || friendReqBanner.fromAvatar || '',
@@ -4491,7 +4524,17 @@ export default function App() {
                     friendReqBanner.id,
                     friendReqBanner.senderId || friendReqBanner.fromId
                   ),
-                onDismiss: () => setFriendReqBanner(null),
+                onDismiss: () => {
+                  const nextUnseen = pendingFriendRequests.find(
+                    (r) => r.id !== friendReqBanner.id && !seenFriendBannerIdsRef.current.has(r.id)
+                  );
+                  if (nextUnseen) {
+                    seenFriendBannerIdsRef.current.add(nextUnseen.id);
+                    setFriendReqBanner(nextUnseen);
+                  } else {
+                    setFriendReqBanner(null);
+                  }
+                },
               });
             }
 
@@ -5227,8 +5270,13 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            onClick={() => setIsPrivateChatDrawerOpen(false)}
-            className="fixed inset-0 z-[100] flex justify-end bg-slate-900/45 backdrop-blur-sm"
+            onClick={() => {
+              activePrivatePeerIdRef.current = null;
+              setIsInsidePrivateChat(false);
+              setTargetChatUser(null);
+              setIsPrivateChatDrawerOpen(false);
+            }}
+            className="fixed inset-0 z-[195] flex justify-end bg-slate-900/45 backdrop-blur-sm"
           >
             <motion.div
               initial={{ x: '-100%', opacity: 0.8 }}
@@ -5243,6 +5291,8 @@ export default function App() {
                   isDrawer
                   onCloseDrawer={() => {
                     activePrivatePeerIdRef.current = null;
+                    setIsInsidePrivateChat(false);
+                    setTargetChatUser(null);
                     setIsPrivateChatDrawerOpen(false);
                   }}
                   currentUser={currentUser}

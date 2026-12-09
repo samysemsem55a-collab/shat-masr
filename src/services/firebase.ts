@@ -2236,7 +2236,7 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
             const resolvedRole = !googleAuthed
               ? 'guest'
               : isVipExpired
-              ? 'guest'
+              ? 'member'
               : rawRole && rawRole !== 'guest'
               ? rawRole
               : 'member';
@@ -3105,6 +3105,13 @@ export async function sendFriendRequest(
       if (existingReqSnap.exists()) {
         const reqData = existingReqSnap.data();
         if (reqData?.status === 'pending') {
+          if (rtdb) {
+            set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), {
+              ...req,
+              createdAt: resolveTimestampMs(reqData.createdAtMs ?? reqData.createdAt) || now,
+            }).catch(() => {});
+          }
+          realtimeSocket.sendFriendRequest(req);
           return true;
         }
         if (reqData?.status === 'declined' || reqData?.status === 'rejected') {
@@ -3149,17 +3156,45 @@ export async function sendFriendRequest(
         updatedAt: serverTimestamp()
       });
     } catch (e) {
-      try {
-        if (prevStoredRaw === null) {
-          localStorage.removeItem(localKey);
-        } else {
-          localStorage.setItem(localKey, prevStoredRaw);
-        }
-      } catch {}
+      if (!rtdb) {
+        try {
+          if (prevStoredRaw === null) {
+            localStorage.removeItem(localKey);
+          } else {
+            localStorage.setItem(localKey, prevStoredRaw);
+          }
+        } catch {}
+        handleFirestoreError(e, OperationType.WRITE, `friendRequests/${reqId}`);
+        return false;
+      }
       handleFirestoreError(e, OperationType.WRITE, `friendRequests/${reqId}`);
-      return false;
     }
   }
+
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), {
+        id: reqId,
+        fromId: sender.id,
+        fromName: sender.name || 'عضو شات مصر',
+        fromAvatar: sender.avatar || '',
+        toId: receiverId,
+        senderId: sender.id,
+        senderName: sender.name || 'عضو شات مصر',
+        senderAvatar: sender.avatar || '',
+        receiverId,
+        status: 'pending',
+        createdAt: now,
+        timestamp: now,
+      });
+    } catch {}
+  }
+
+  fetch('/api/friend-requests/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request: req }),
+  }).catch(() => {});
 
   realtimeSocket.sendFriendRequest(req);
   liveChatBus?.postMessage({
@@ -3192,9 +3227,11 @@ export function subscribeToFriendRequests(
   const resolvedLocalKey = `resolved_friend_reqs_${userId}`;
   const toIdMap = new Map<string, FriendRequest>();
   const receiverIdMap = new Map<string, FriendRequest>();
+  const rtdbReqMap = new Map<string, FriendRequest>();
   const socketMap = new Map<string, FriendRequest>();
   const localSeedMap = new Map<string, FriendRequest>();
   const firestoreFriendsSet = new Set<string>();
+  const rtdbFriendsSet = new Set<string>();
   const resolvedAtById = new Map<string, number>();
   const resolvedAtBySender = new Map<string, number>();
   const resolvedRecordedAt = new Map<string, number>();
@@ -3282,8 +3319,8 @@ export function subscribeToFriendRequests(
   const emit = () => {
     const combinedById = new Map<string, FriendRequest>();
     const sources = hasServerSnapshot
-      ? [socketMap, receiverIdMap, toIdMap]
-      : [localSeedMap, socketMap, receiverIdMap, toIdMap];
+      ? [socketMap, rtdbReqMap, receiverIdMap, toIdMap]
+      : [localSeedMap, socketMap, rtdbReqMap, receiverIdMap, toIdMap];
     sources.forEach((source) => {
       source.forEach((req, id) => {
         const sId = req?.fromId || req?.senderId;
@@ -3291,8 +3328,8 @@ export function subscribeToFriendRequests(
         const createdMs = req.createdAt || 0;
         if (isSuppressedByResolution(id, sId, createdMs)) return;
         const alreadyFriend = hasFriendsServerSnapshot
-          ? firestoreFriendsSet.has(sId)
-          : firestoreFriendsSet.has(sId) || localFriendsSet.has(sId);
+          ? firestoreFriendsSet.has(sId) || rtdbFriendsSet.has(sId)
+          : firestoreFriendsSet.has(sId) || rtdbFriendsSet.has(sId) || localFriendsSet.has(sId);
         if (!alreadyFriend) {
           combinedById.set(id, req);
         }
@@ -3459,6 +3496,68 @@ export function subscribeToFriendRequests(
     } catch {}
   }
 
+  // Firebase RTDB real-time listener on `friend_requests/{userId}` + `users/{userId}/friends`
+  let unsubRtdbReqs: (() => void) | null = null;
+  let unsubRtdbFriends: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdbReqs = onValue(
+        ref(rtdb, `friend_requests/${userId}`),
+        (snap) => {
+          rtdbReqMap.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([reqId, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const sId = String(raw.fromId || raw.senderId || '');
+              const rId = String(raw.toId || raw.receiverId || userId);
+              if (!sId || sId === userId) return;
+              const createdMs =
+                resolveTimestampMs(raw.createdAt ?? raw.timestamp) ?? getServerNowMs();
+              if (raw.status === 'pending') {
+                if (isSuppressedByResolution(reqId, sId, createdMs)) return;
+                trackPendingRequestId(sId, rId, reqId);
+                const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
+                const sAvatar = raw.fromAvatar || raw.senderAvatar || '';
+                rtdbReqMap.set(reqId, {
+                  id: reqId,
+                  fromId: sId,
+                  fromName: sName,
+                  fromAvatar: sAvatar,
+                  toId: rId,
+                  senderId: sId,
+                  senderName: sName,
+                  senderAvatar: sAvatar,
+                  receiverId: rId,
+                  status: 'pending',
+                  createdAt: createdMs,
+                });
+              }
+            });
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubRtdbFriends = onValue(
+        ref(rtdb, `users/${userId}/friends`),
+        (snap) => {
+          rtdbFriendsSet.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.keys(val).forEach((fid) => {
+              if (fid) rtdbFriendsSet.add(fid);
+            });
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   // Real-time Socket listener (instant UI feedback)
   const unsubSocket = realtimeSocket.subscribeToFriendRequests((req) => {
     const targetId = req?.toId || req?.receiverId;
@@ -3499,13 +3598,14 @@ export function subscribeToFriendRequests(
         resolvedRecordedAt.set(reqId, recordedLocalNow);
         toIdMap.delete(reqId);
         receiverIdMap.delete(reqId);
+        rtdbReqMap.delete(reqId);
         socketMap.delete(reqId);
         localSeedMap.delete(reqId);
       }
       if (resolvedSenderId) {
         resolvedAtBySender.set(resolvedSenderId, resolvedAt);
         resolvedRecordedAt.set(resolvedSenderId, recordedLocalNow);
-        [toIdMap, receiverIdMap, socketMap, localSeedMap].forEach((m) => {
+        [toIdMap, receiverIdMap, rtdbReqMap, socketMap, localSeedMap].forEach((m) => {
           Array.from(m.entries()).forEach(([key, val]) => {
             if (val.fromId === resolvedSenderId || val.senderId === resolvedSenderId) {
               resolvedAtById.set(key, resolvedAt);
@@ -3521,6 +3621,7 @@ export function subscribeToFriendRequests(
       const fid = String(e.data.friendId);
       localFriendsSet.delete(fid);
       firestoreFriendsSet.delete(fid);
+      rtdbFriendsSet.delete(fid);
       resolvedAtBySender.delete(fid);
       resolvedAtById.delete(`freq_${fid}_${userId}`);
       persistResolvedCache();
@@ -3545,6 +3646,8 @@ export function subscribeToFriendRequests(
     if (unsubToId) unsubToId();
     if (unsubReceiverId) unsubReceiverId();
     if (unsubFriendsCheck) unsubFriendsCheck();
+    if (unsubRtdbReqs) unsubRtdbReqs();
+    if (unsubRtdbFriends) unsubRtdbFriends();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleMsg);
     if (typeof window !== 'undefined') {
@@ -3874,10 +3977,15 @@ export async function acceptFriendRequestInDB(
     } catch {}
   }
 
-  // Dual-mirror accepted friend entries to RTDB `users/{uid}/friends/{fid}` for instant two-sided UI sync
+  // Dual-mirror accepted friend entries to RTDB `users/{uid}/friends/{fid}` & remove RTDB pending request
   if (rtdb) {
     set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), currentFriendRecord).catch(() => {});
     set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), peerFriendRecord).catch(() => {});
+    set(ref(rtdb, `friend_requests/${currentUserId}/freq_${friendId}_${currentUserId}`), null).catch(() => {});
+    if (requestId) {
+      set(ref(rtdb, `friend_requests/${currentUserId}/${requestId}`), null).catch(() => {});
+    }
+    set(ref(rtdb, `friend_requests/${friendId}/freq_${currentUserId}_${friendId}`), null).catch(() => {});
   }
 
   // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
@@ -4017,6 +4125,15 @@ export async function declineFriendRequestInDB(
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `friendRequests/decline/${requestId}`);
       throw e;
+    }
+  }
+
+  if (rtdb) {
+    if (requestId) {
+      set(ref(rtdb, `friend_requests/${currentUserId}/${requestId}`), null).catch(() => {});
+    }
+    if (senderId) {
+      set(ref(rtdb, `friend_requests/${currentUserId}/freq_${senderId}_${currentUserId}`), null).catch(() => {});
     }
   }
 
@@ -5777,19 +5894,37 @@ export async function sendDirectMessage(
     })
   );
 
+  // Best-effort REST cache mirror for cold-start continuity
+  fetch('/api/direct-chats/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      convId,
+      message: {
+        ...cleanEncryptedDbPayload,
+        recipientName: safeRecipientName,
+        recipientAvatar: safeRecipientAvatar,
+      },
+    }),
+  }).catch(() => {});
+
   // 2. Dual-write encrypted payload to Firebase RTDB (`direct_messages/{convId}` + `user_direct_chats/{uid}`) for 0ms cross-phone live delivery
+  let rtdbSucceeded = false;
   if (rtdb) {
-    set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), {
-      ...cleanEncryptedDbPayload,
-      id: newMsg.id,
-      senderId: String(newMsg.senderId),
-      recipientId: String(userId2),
-      text: encContent.slice(0, 4000),
-      content: encContent.slice(0, 4000),
-      timestamp: now,
-      createdAt: now,
-      status: 'sent',
-    }).catch(() => {});
+    try {
+      await set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), {
+        ...cleanEncryptedDbPayload,
+        id: newMsg.id,
+        senderId: String(newMsg.senderId),
+        recipientId: String(userId2),
+        text: encContent.slice(0, 4000),
+        content: encContent.slice(0, 4000),
+        timestamp: now,
+        createdAt: now,
+        status: 'sent',
+      });
+      rtdbSucceeded = true;
+    } catch {}
 
     rtdbRunTransaction(ref(rtdb, `user_direct_chats/${userId2}/${convId}/unreadCount`), (cur) => (Number(cur) || 0) + 1)
       .catch(() => {});
@@ -5879,30 +6014,32 @@ export async function sendDirectMessage(
 
       await batch.commit();
     } catch (err) {
-      const failedMsg: Message = { ...newMsg, status: 'failed' };
-      try {
-        const saved = localStorage.getItem(localKey);
-        const list: Message[] = saved ? JSON.parse(saved) : [];
-        const idx = list.findIndex((m) => m.id === newMsg.id || (m.tempId && m.tempId === tempId));
-        if (idx >= 0) {
-          list[idx] = { ...list[idx], status: 'failed' };
-        } else {
-          list.push(failedMsg);
-        }
-        localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
-      } catch {}
-      liveChatBus?.postMessage({
-        type: 'DIRECT_MESSAGE_UPDATE',
-        convId,
-        message: failedMsg
-      });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
-          detail: { type: 'DIRECT_MESSAGE_UPDATE', convId, message: failedMsg }
-        }));
-      }
       handleFirestoreError(err, OperationType.WRITE, `privateChats/${convId}/messages/${newMsg.id}`);
-      throw err;
+      if (!rtdbSucceeded) {
+        const failedMsg: Message = { ...newMsg, status: 'failed' };
+        try {
+          const saved = localStorage.getItem(localKey);
+          const list: Message[] = saved ? JSON.parse(saved) : [];
+          const idx = list.findIndex((m) => m.id === newMsg.id || (m.tempId && m.tempId === tempId));
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], status: 'failed' };
+          } else {
+            list.push(failedMsg);
+          }
+          localStorage.setItem(localKey, JSON.stringify(list.slice(-60)));
+        } catch {}
+        liveChatBus?.postMessage({
+          type: 'DIRECT_MESSAGE_UPDATE',
+          convId,
+          message: failedMsg
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
+            detail: { type: 'DIRECT_MESSAGE_UPDATE', convId, message: failedMsg }
+          }));
+        }
+        throw err;
+      }
     }
   }
 
@@ -6014,7 +6151,8 @@ export function subscribeToUnreadMessagesCount(
         }
       } else if (
         !fsChat ||
-        (fsChat.unreadCount === 0 && rtdbRec.lastTimestamp > fsChat.lastTimestamp + 800)
+        (rtdbRec.lastMessageId && fsChat.lastMessageId !== rtdbRec.lastMessageId) ||
+        rtdbRec.lastTimestamp > fsChat.lastTimestamp - 2000
       ) {
         combined.set(senderId, rtdbRec);
       }
@@ -7288,6 +7426,14 @@ export function syncCumulativeVisitorsRealtime(
   }
 
   // 3. Firebase Firestore authoritative counter `stats/visitors` (`totalVisitors` + atomic `increment(1)`)
+  const syncRtdbVisitorCount = (val: number) => {
+    if (!rtdb || typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return;
+    rtdbRunTransaction(ref(rtdb, 'platform_stats/cumulative_visitors'), (cur) => {
+      const curNum = typeof cur === 'number' && Number.isFinite(cur) ? cur : 0;
+      return Math.max(curNum, Math.floor(val));
+    }).catch(() => {});
+  };
+
   let unsubFirestore: (() => void) | null = null;
   if (db) {
     try {
@@ -7300,6 +7446,7 @@ export function syncCumulativeVisitorsRealtime(
             if (!isNaN(val) && val > 0) {
               emitValue(val, !snap.metadata?.fromCache);
               realtimeSocket.syncCumulativeVisitorsCount(val);
+              syncRtdbVisitorCount(val);
             }
           }
         },
@@ -7328,8 +7475,12 @@ export function syncCumulativeVisitorsRealtime(
             { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
             { merge: true }
           );
+          return seedVal + 1;
         })
-          .then(() => {
+          .then((nextVal) => {
+            if (typeof nextVal === 'number') {
+              syncRtdbVisitorCount(nextVal);
+            }
             try {
               localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
               if (typeof document !== 'undefined') {
@@ -7344,16 +7495,35 @@ export function syncCumulativeVisitorsRealtime(
     } catch {}
   }
 
-  // 4. Firebase RTDB real-time read listener (authoritative increment happens via Firestore + REST/WS)
+  // 4. Firebase RTDB real-time sync & fallback increment so visitor counter stays live for everyone even if Firestore is offline/slow
   let unsubRtdb: (() => void) | null = null;
   if (rtdb) {
     try {
+      if (shouldIncrementThisSession && visitToken) {
+        const safeToken = visitToken.replace(/[.#$\[\]/]/g, '_').slice(0, 120);
+        if (safeToken) {
+          const tokenRef = ref(rtdb, `platform_stats/visitor_tokens/${safeToken}`);
+          rtdbRunTransaction(tokenRef, (existing) => {
+            if (existing) return undefined;
+            return { firstVisitAt: Date.now() };
+          })
+            .then((txRes) => {
+              if (txRes.committed) {
+                rtdbRunTransaction(ref(rtdb!, 'platform_stats/cumulative_visitors'), (cur) => {
+                  const curNum = typeof cur === 'number' && Number.isFinite(cur) ? cur : 0;
+                  return Math.max(curNum, currentMax, BASE) + 1;
+                }).catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+      }
       const visitorsRef = ref(rtdb, 'platform_stats/cumulative_visitors');
       unsubRtdb = onValue(
         visitorsRef,
         (snapshot) => {
           const remoteVal = snapshot.val();
-          if (typeof remoteVal === 'number' && !isNaN(remoteVal)) {
+          if (typeof remoteVal === 'number' && !isNaN(remoteVal) && remoteVal > 0) {
             emitValue(remoteVal, false);
             realtimeSocket.syncCumulativeVisitorsCount(Math.max(currentMax, remoteVal));
           }
@@ -7554,7 +7724,7 @@ export function subscribeToAllRoomsOnlineCounts(
 }
 
 export function subscribeToRegisteredUsersCount(
-  onUpdate: (paidCount: number, paidUsers: User[], allUsers?: User[]) => void
+  onUpdate: (registeredCount: number, registeredUsers: User[], allUsers?: User[]) => void
 ): () => void {
   const cacheKey = 'shat_masr_registered_users_count';
   let lastCount = 0;
@@ -7566,31 +7736,96 @@ export function subscribeToRegisteredUsersCount(
     }
   } catch {}
 
-  return subscribeSharedFirestoreUsers((usersMap, meta) => {
+  let fsUsersMap = new Map<string, User>();
+  let rtdbUsersMap = new Map<string, User>();
+  let fsHasServer = false;
+
+  const emitMembers = () => {
     const nowMs = getServerNowMs();
-    const allUsers = Array.from(usersMap.values());
-    // Count strictly active upgraded/paid memberships ONLY:
-    // excludes 'guest' ('زائر'), standard 'member' ('عضو (جوجل)'), and expired VIP memberships.
-    const paidUsers = allUsers.filter((u) => {
-      if (!u || u.role === 'guest' || u.isGuest || u.authProvider === 'guest') return false;
-      if (!isPaidMembershipRole(u.role)) return false;
+    const combined = new Map<string, User>();
+    rtdbUsersMap.forEach((u, id) => combined.set(id, u));
+    fsUsersMap.forEach((u, id) => combined.set(id, { ...(combined.get(id) || {}), ...u }));
+
+    const allUsers = Array.from(combined.values());
+    const registeredUsers = allUsers.filter((u) => {
+      if (!u || !u.id) return false;
+      const isGuestRec =
+        u.role === 'guest' ||
+        Boolean(u.isGuest) ||
+        u.authProvider === 'guest' ||
+        String(u.id).startsWith('guest_');
+      if (isGuestRec) return false;
       const exp = Number((u as any).vipExpiresAt || (u as any).vipActiveUntil || 0);
-      if (String(u.role || '').startsWith('vip_') && exp > 0 && exp <= nowMs) return false;
+      if (String(u.role || '').startsWith('vip_') && exp > 0 && exp <= nowMs) {
+        u.role = 'member';
+      }
       return true;
     });
+
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (meta?.fromCache || !isBrowserOnline) {
-      if (paidUsers.length === 0 && lastCount > 0) return;
+    if (!fsHasServer && registeredUsers.length === 0 && lastCount > 0) {
+      return;
     }
-    const nextCount = (!meta?.fromCache && isBrowserOnline)
-      ? paidUsers.length
-      : Math.max(lastCount, paidUsers.length);
+    const nextCount =
+      fsHasServer && isBrowserOnline
+        ? registeredUsers.length
+        : Math.max(lastCount, registeredUsers.length);
     lastCount = nextCount;
     try {
       localStorage.setItem(cacheKey, String(nextCount));
     } catch {}
-    onUpdate(nextCount, paidUsers, allUsers);
+    onUpdate(nextCount, registeredUsers, allUsers);
+  };
+
+  const unsubFs = subscribeSharedFirestoreUsers((usersMap, meta) => {
+    fsUsersMap = usersMap;
+    if (meta && !meta.fromCache) {
+      fsHasServer = true;
+    }
+    emitMembers();
   });
+
+  let unsubRtdb: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdb = onValue(
+        ref(rtdb, 'users'),
+        (snap) => {
+          const val = snap.val();
+          rtdbUsersMap = new Map<string, User>();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([uid, entry]: [string, any]) => {
+              const p = entry?.live_profile || entry;
+              if (!p || typeof p !== 'object') return;
+              const resolvedId = String(p.id || uid);
+              const isGuestRec =
+                resolvedId.startsWith('guest_') ||
+                p.role === 'guest' ||
+                p.isGuest === true ||
+                p.authProvider === 'guest';
+              rtdbUsersMap.set(resolvedId, {
+                ...p,
+                id: resolvedId,
+                name: p.name || (isGuestRec ? 'زائر شات مصر' : 'عضو شات مصر'),
+                username: p.username || 'user',
+                avatar: p.avatar || '',
+                role: p.role || (isGuestRec ? 'guest' : 'member'),
+                isGuest: isGuestRec,
+                authProvider: isGuestRec ? 'guest' : 'google',
+              } as User);
+            });
+          }
+          emitMembers();
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
+  return () => {
+    unsubFs();
+    if (unsubRtdb) unsubRtdb();
+  };
 }
 
 export interface UserThemeSettings {
@@ -7694,6 +7929,12 @@ const DELETED_STORIES_KEY = 'shat_masr_deleted_stories_v1';
 
 export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => void): () => void {
   let rtdbStoryStats: Record<string, any> = {};
+  const localStoriesMap = new Map<string, StoryItem>();
+  const apiStoriesMap = new Map<string, StoryItem>();
+  const wsStoriesMap = new Map<string, StoryItem>();
+  const rtdbFeedMap = new Map<string, StoryItem>();
+  const fsStoriesMap = new Map<string, StoryItem>();
+  let disposed = false;
 
   const mergeStoryWithStats = (s: StoryItem): StoryItem => {
     const st = rtdbStoryStats[s.id];
@@ -7711,54 +7952,98 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     };
   };
 
-  const filterValid = (list: StoryItem[]) => {
+  const emitMerged = () => {
+    if (disposed) return;
     const now = getServerNowMs();
     const deleted = readDeletedIdsStorage(DELETED_STORIES_KEY);
-    return list
-      .filter((s) => s?.id && !deleted.has(s.id) && typeof s.expiresAt === 'number' && s.expiresAt > now)
+    const merged = new Map<string, StoryItem>();
+    [localStoriesMap, apiStoriesMap, wsStoriesMap, rtdbFeedMap, fsStoriesMap].forEach((src) => {
+      src.forEach((s, id) => {
+        if (!s || !id || deleted.has(id)) return;
+        const expiresAt = typeof s.expiresAt === 'number' ? s.expiresAt : ((s.createdAt || now) + STORY_TTL_MS);
+        if (expiresAt <= now) return;
+        const prev = merged.get(id);
+        merged.set(id, {
+          ...(prev || {}),
+          ...s,
+          expiresAt,
+          commentsCount: Math.max(Number(prev?.commentsCount) || 0, Number(s.commentsCount) || 0),
+          viewsCount: Math.max(Number(prev?.viewsCount) || 0, Number(s.viewsCount) || 0),
+        });
+      });
+    });
+
+    const valid = Array.from(merged.values())
       .map(mergeStoryWithStats)
-      .sort((a, b) => b.createdAt - a.createdAt);
-  };
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-  const readLocal = (): StoryItem[] => {
     try {
-      const raw = localStorage.getItem(LOCAL_STORIES_KEY);
-      return raw ? filterValid(JSON.parse(raw)) : [];
-    } catch {
-      return [];
-    }
+      localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid.slice(0, 50)));
+    } catch {}
+    onUpdate(valid);
   };
 
-  onUpdate(readLocal());
+  try {
+    const raw = localStorage.getItem(LOCAL_STORIES_KEY);
+    const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
+    parsed.forEach((s) => {
+      if (s?.id) localStoriesMap.set(s.id, s);
+    });
+  } catch {}
+  emitMerged();
 
   fetch('/api/stories')
-    .then(r => r.json())
-    .then(res => {
-      if (res.ok && Array.isArray(res.stories)) {
-        const valid = filterValid(res.stories);
-        try {
-          localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid));
-        } catch {}
-        onUpdate(valid);
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res?.ok && Array.isArray(res.stories)) {
+        apiStoriesMap.clear();
+        res.stories.forEach((s: StoryItem) => {
+          if (s?.id) apiStoriesMap.set(s.id, s);
+        });
+        emitMerged();
       }
     })
     .catch(() => {});
 
   const unsubSocket = realtimeSocket.subscribeToStoriesUpdates((story) => {
     if (story?.id) {
-      const current = readLocal();
-      const filtered = current.filter(s => s.id !== story.id);
-      filtered.unshift(story);
-      const valid = filterValid(filtered);
-      try {
-        localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid));
-      } catch {}
-      onUpdate(valid);
+      wsStoriesMap.set(story.id, story);
+      emitMerged();
     }
   });
 
+  let unsubRtdbFeed: (() => void) | null = null;
   let unsubRtdbStats: (() => void) | null = null;
   if (rtdb) {
+    try {
+      unsubRtdbFeed = onValue(
+        ref(rtdb, 'app_config/stories_feed'),
+        (snap) => {
+          rtdbFeedMap.clear();
+          const val = snap.val();
+          const now = getServerNowMs();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([id, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const createdAt = resolveTimestampMs(raw.createdAt) ?? now;
+              const expiresAt = resolveTimestampMs(raw.expiresAt) ?? (createdAt + STORY_TTL_MS);
+              if (expiresAt <= now) {
+                set(ref(rtdb!, `app_config/stories_feed/${id}`), null).catch(() => {});
+                return;
+              }
+              rtdbFeedMap.set(id, {
+                id,
+                ...raw,
+                createdAt,
+                expiresAt,
+              } as StoryItem);
+            });
+          }
+          emitMerged();
+        },
+        () => {}
+      );
+    } catch {}
     try {
       unsubRtdbStats = onValue(
         ref(rtdb, 'app_config/story_stats'),
@@ -7766,7 +8051,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
           const val = snap.val();
           if (val && typeof val === 'object') {
             rtdbStoryStats = val;
-            onUpdate(readLocal());
+            emitMerged();
           }
         },
         () => {}
@@ -7775,37 +8060,32 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
   }
 
   let unsubFs: (() => void) | null = null;
-
   if (db) {
     try {
       const q = query(collection(db, 'stories'), orderBy('createdAt', 'desc'), limit(40));
       unsubFs = onSnapshot(
         q,
         (snap) => {
-          if (snap.metadata?.fromCache && snap.empty && readLocal().length > 0) {
+          if (snap.metadata?.fromCache && snap.empty && (fsStoriesMap.size > 0 || rtdbFeedMap.size > 0)) {
             return;
           }
-          const items: StoryItem[] = snap.docs.map((d) => {
+          fsStoriesMap.clear();
+          snap.docs.forEach((d) => {
             const data = d.data() as any;
             const createdAt = resolveTimestampMs(data.createdAt) ?? getServerNowMs();
-            const expiresAt = resolveTimestampMs(data.expiresAt) ?? (createdAt + 86400000);
-            return {
+            const expiresAt = resolveTimestampMs(data.expiresAt) ?? (createdAt + STORY_TTL_MS);
+            fsStoriesMap.set(d.id, {
               id: d.id,
               ...data,
               createdAt,
               expiresAt,
-            };
+            } as StoryItem);
           });
-          const valid = filterValid(items);
-          try {
-            localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(valid));
-          } catch {}
-          onUpdate(valid);
+          emitMerged();
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'stories');
-          const cached = readLocal();
-          if (cached.length > 0) onUpdate(cached);
+          emitMerged();
         }
       );
     } catch {}
@@ -7813,12 +8093,20 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'STORIES_CHANGED') {
-      onUpdate(readLocal());
+      try {
+        const raw = localStorage.getItem(LOCAL_STORIES_KEY);
+        const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
+        localStoriesMap.clear();
+        parsed.forEach((s) => {
+          if (s?.id) localStoriesMap.set(s.id, s);
+        });
+      } catch {}
+      emitMerged();
     }
   };
   const handleLocalSync = (e: Event) => {
     if ((e as CustomEvent)?.detail?.type === 'STORIES_CHANGED') {
-      onUpdate(readLocal());
+      handleBus({ data: { type: 'STORIES_CHANGED' } } as MessageEvent);
     }
   };
   liveChatBus?.addEventListener('message', handleBus);
@@ -7827,7 +8115,9 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
   }
 
   return () => {
+    disposed = true;
     if (unsubFs) unsubFs();
+    if (unsubRtdbFeed) unsubRtdbFeed();
     if (unsubRtdbStats) unsubRtdbStats();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
@@ -7880,17 +8170,25 @@ export async function createStory(
     const raw = localStorage.getItem(LOCAL_STORIES_KEY);
     const list: StoryItem[] = raw ? JSON.parse(raw) : [];
     list.unshift(story);
-    localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(list.slice(0, 40)));
+    localStorage.setItem(LOCAL_STORIES_KEY, JSON.stringify(list.slice(0, 50)));
   } catch {}
   liveChatBus?.postMessage({ type: 'STORIES_CHANGED' });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORIES_CHANGED' } }));
+  }
 
-  try {
-    await fetch('/api/stories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ story })
-    });
-  } catch {}
+  // Write to Firebase RTDB `app_config/stories_feed` for universal real-time sync to all users
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `app_config/stories_feed/${id}`), story);
+    } catch {}
+  }
+
+  fetch('/api/stories', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ story })
+  }).catch(() => {});
 
   if (db) {
     try {
@@ -8314,6 +8612,11 @@ export async function deleteStory(storyId: string): Promise<void> {
     window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'STORIES_CHANGED' } }));
   }
 
+  if (rtdb) {
+    set(ref(rtdb, `app_config/stories_feed/${storyId}`), null).catch(() => {});
+    set(ref(rtdb, `app_config/story_stats/${storyId}`), null).catch(() => {});
+  }
+  fetch(`/api/stories/${encodeURIComponent(storyId)}`, { method: 'DELETE' }).catch(() => {});
   if (db) {
     try {
       const viewersSnap = await getDocs(collection(db, 'stories', storyId, 'viewers')).catch(() => null);

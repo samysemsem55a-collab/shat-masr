@@ -1353,7 +1353,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-transparent pointer-events-none"
                 />
 
-                <div className="relative z-10 flex flex-col gap-1.5">
+                <div className="relative z-10 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isRoomPulsing && (
@@ -1381,9 +1381,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     </span>
                   </div>
 
-                  {/* Centered Enlarged Room Title & Live Typing */}
-                  <div className="text-center px-1 py-1 space-y-0.5">
-                    <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] truncate">
+                  {/* Centered Enlarged & Raised Room Title + Live Typing */}
+                  <div className="text-center px-1 pt-0 pb-1 -mt-1 sm:-mt-1.5 space-y-0.5">
+                    <h3 className="text-2xl sm:text-[28px] md:text-[32px] font-black leading-snug tracking-tight text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.65)] truncate">
                       {room.id === 'room_egypt' ? 'روم مصر 1' : 'روم مصر 2'}
                     </h3>
                     <AnimatePresence mode="wait" initial={false}>
@@ -1519,8 +1519,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                       </span>
                     </div>
 
-                    <div className="text-center px-1">
-                      <h4 className="text-base sm:text-lg font-black text-white drop-shadow-[0_2px_8px_rgba(255,255,255,0.38)] truncate">{room.title}</h4>
+                    <div className="text-center px-1 -mt-1 pb-0.5">
+                      <h4 className="text-lg sm:text-xl font-black leading-snug text-white drop-shadow-[0_3px_10px_rgba(0,0,0,0.55)] truncate">{room.title}</h4>
                       <p className="text-[10.5px] text-white/85 truncate">{room.description}</p>
                     </div>
 

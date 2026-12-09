@@ -2390,6 +2390,7 @@ app.post('/api/messages/:roomId', (req: Request, res: Response) => {
 app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
   const userId = req.params.userId;
   const recentMap: Record<string, any> = {};
+  const chats: any[] = [];
   directMessagesByConv.forEach((msgs, convId) => {
     const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
     if (active.length !== msgs.length) directMessagesByConv.set(convId, active);
@@ -2397,9 +2398,29 @@ app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
       convId.split('_').includes(userId) ||
       active.some((m) => m.senderId === userId || m.recipientId === userId);
     if (!belongs || active.length === 0) return;
-    recentMap[convId] = active[active.length - 1];
+    const latest = active[active.length - 1];
+    recentMap[convId] = latest;
+    const isPeerSender = latest.senderId !== userId;
+    const peerId = isPeerSender
+      ? latest.senderId
+      : latest.recipientId || convId.split('_').find((p) => p && p !== userId) || '';
+    if (peerId && peerId !== 'null') {
+      chats.push({
+        chatId: convId,
+        peerId,
+        peerName: isPeerSender ? latest.senderName || 'عضو شات مصر' : latest.recipientName || 'عضو شات مصر',
+        peerAvatar: isPeerSender ? latest.senderAvatar || '' : latest.recipientAvatar || '',
+        lastMessage: latest.content || latest.text || 'رسالة خاصة',
+        lastMessageId: latest.id,
+        lastSenderId: latest.senderId,
+        lastSenderName: latest.senderName,
+        lastTimestamp: latest.timestamp || latest.createdAt || Date.now(),
+        unreadCount: 0,
+      });
+    }
   });
-  res.json({ ok: true, recentChats: recentMap });
+  chats.sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
+  res.json({ ok: true, recentChats: recentMap, chats });
 });
 
 app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {

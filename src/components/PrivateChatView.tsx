@@ -272,9 +272,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [isActionsMenuOpen]);
 
-  // Memory safety on component unmount
+  // Memory safety & active state reset on component unmount
   useEffect(() => {
     return () => {
+      onChatActiveChange?.(false);
+      onActiveContactIdChange?.(null);
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
@@ -862,14 +864,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       });
       return;
     }
+    const hasNewLastMsg = Boolean(lastId && lastId !== prevLastDmIdRef.current);
     if (isNearBottomRef.current || isOwnLastMsg) {
       prevLastDmIdRef.current = lastId;
       scrollBaselineMsgIdRef.current = lastId;
       setUnreadBelowCount(0);
-      if (lastId && lastId !== prevLastDmIdRef.current) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      } else if (isOwnLastMsg) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      if (hasNewLastMsg || isOwnLastMsg) {
+        requestAnimationFrame(() => {
+          messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        });
       }
     } else {
       const baseId = scrollBaselineMsgIdRef.current;
@@ -1630,10 +1633,42 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             </button>
           </div>
 
-          {/* Tab 1: Recent Active Direct Chats */}
-          {activeTab === 'chats' && (
+          {/* Tab 1: Recent Active Direct Chats (DB + live unread WS/RTDB fallback) */}
+          {activeTab === 'chats' && (() => {
+            const mergedChatsMap = new Map<string, any>();
+            recentChats.forEach((c) => {
+              if (c?.peerId) mergedChatsMap.set(c.peerId, c);
+            });
+            unreadMessagesBySender.forEach((u) => {
+              if (!u?.senderId) return;
+              const existing = mergedChatsMap.get(u.senderId);
+              const existingTs = existing?.lastTimestamp || 0;
+              if (!existing) {
+                mergedChatsMap.set(u.senderId, {
+                  chatId: getConversationId(currentUser.id, u.senderId),
+                  peerId: u.senderId,
+                  peerName: u.senderName,
+                  peerAvatar: u.senderAvatar,
+                  lastMessage: u.lastMessage,
+                  lastTimestamp: u.lastTimestamp,
+                  lastSenderId: u.senderId,
+                  unreadCount: u.count,
+                });
+              } else if ((u.lastTimestamp || 0) >= existingTs) {
+                mergedChatsMap.set(u.senderId, {
+                  ...existing,
+                  lastMessage: u.lastMessage || existing.lastMessage,
+                  lastTimestamp: Math.max(u.lastTimestamp || 0, existingTs),
+                  unreadCount: Math.max(Number(existing.unreadCount) || 0, u.count || 0),
+                });
+              }
+            });
+            const mergedChatsList = Array.from(mergedChatsMap.values()).sort(
+              (a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0)
+            );
+            return (
             <div className={`space-y-2 flex-1 overflow-y-auto overscroll-contain ${isDrawer ? 'pb-4' : 'pb-[calc(64px+env(safe-area-inset-bottom,0px))]'}`}>
-              {recentChats.length === 0 ? (
+              {mergedChatsList.length === 0 ? (
                 <div className="p-8 text-center rounded-3xl bg-white border border-slate-200/90 space-y-3 mt-4 shadow-sm">
                   <div className="w-14 h-14 rounded-full bg-sky-50 border border-sky-200 text-[#1E96E8] flex items-center justify-center mx-auto text-2xl shadow-inner">
                     💬
@@ -1660,9 +1695,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                   </div>
                 </div>
               ) : (
-                [...recentChats]
-                  .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0))
-                  .map((chat) => {
+                mergedChatsList.map((chat) => {
                   const livePeer = globalOnlineUsers.find(u => u.id === chat.peerId);
                   const regPeer = allRegisteredUsers.find(u => u.id === chat.peerId);
                   const peerOnline = Boolean(livePeer && isUserTrulyOnline(livePeer));
@@ -1769,7 +1802,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 })
               )}
             </div>
-          )}
+            );
+          })()}
 
           {/* Tab 2: Friends List (Connected to Firestore /users/{uid}/friends with onSnapshot) */}
           {activeTab === 'friends' && (
