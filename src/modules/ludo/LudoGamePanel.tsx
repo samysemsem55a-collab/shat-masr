@@ -97,6 +97,7 @@ interface LudoGamePanelProps {
   onOpenPrivateMessages?: () => void;
   unreadPrivateCount?: number;
   onOpenUserProfile?: (user: User) => void;
+  reconcileEpoch?: number;
 }
 
 const LudoTeardropPin: React.FC<{
@@ -584,6 +585,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   fullWindow = false,
   onCloseWindow,
   onOpenUserProfile,
+  reconcileEpoch = 0,
 }) => {
   const adaptiveTiming = useAdaptiveRefreshRate();
   const adaptiveStepMsRef = useRef(adaptiveTiming.stepMs);
@@ -604,7 +606,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const [inviteSearchQuery, setInviteSearchQuery] = useState('');
   const [isLudoSoundMuted, setIsLudoSoundMuted] = useState(false);
   const [isLudoMicOn, setIsLudoMicOn] = useState(false);
-  const LUDO_TURN_SECONDS = 60;
+  const LUDO_TURN_SECONDS = 30;
   const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(LUDO_TURN_SECONDS);
   const autoMovedTurnKeyRef = useRef<string>('');
   const timedOutTurnKeyRef = useRef<string>('');
@@ -924,7 +926,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
         remoteRollTimeoutRef.current = null;
       }
     };
-  }, [matchMode, onlineHostRef?.hostId, onlineHostRef?.matchId, currentUser.id]);
+  }, [matchMode, onlineHostRef?.hostId, onlineHostRef?.matchId, currentUser.id, reconcileEpoch]);
 
   useLudoMatchSubscription(onlineHostRef?.hostId, onlineHostRef?.matchId, (match) => {
     if (!match) return;
@@ -970,7 +972,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (match.latestReaction && Date.now() - (match.latestReaction.createdAt || 0) < 12000) {
       showFloatingReaction(match.latestReaction);
     }
-  });
+  }, reconcileEpoch);
 
   useEffect(() => {
     if (!externalLudoMatchRef) return;
@@ -2512,25 +2514,14 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => startLocalBotGame(playerCount)}
-              className="py-3 px-4 rounded-xl bg-gradient-to-l from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer"
-            >
-              <Cpu className="w-4 h-4" />
-              <span>
-                {`ابدأ فوراً (${playerCount} لاعبين مع بوتات ذكية)`}
-              </span>
-            </button>
-
+          <div className="grid grid-cols-1 gap-2.5">
             <button
               type="button"
               onClick={() => {
                 setInviteSearchQuery('');
                 setShowInvitePicker(true);
               }}
-              className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer"
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-l from-rose-600 via-pink-600 to-indigo-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               <span>دعوة صديق لطاولة أونلاين 🎲</span>
@@ -2996,16 +2987,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
               </div>
             </div>
 
-            {activeMatch.status === 'lobby' && activeMatch.hostId === currentUser.id && (
-              <button
-                type="button"
-                onClick={fillEmptySeatsWithBotsAndStart}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10.5px] font-black flex items-center gap-1 cursor-pointer shadow-xs shrink-0"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>بدء اللعب الآن</span>
-              </button>
-            )}
           </div>
         )}
       </div>

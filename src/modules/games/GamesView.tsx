@@ -895,31 +895,14 @@ export const GamesView: React.FC<GamesViewProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (onLaunchLudo) {
-                    onLaunchLudo({ type: 'bot', playerCount: ludoPlayersCount, wager: ludoWager });
-                  } else {
-                    onOpenLudoFullWindow?.();
-                  }
-                }}
-                className="py-3 px-4 rounded-xl bg-gradient-to-l from-emerald-500 to-teal-600 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
-              >
-                <Cpu className="w-4 h-4" />
-                <span>
-                  {`ابدأ فوراً (${ludoPlayersCount} لاعبين مع الكمبيوتر)`}
-                </span>
-              </button>
-
+            <div className="grid grid-cols-1 gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setLudoInviteSearch('');
                   setIsLudoInviteModalOpen(true);
                 }}
-                className="py-3 px-4 rounded-xl bg-gradient-to-l from-rose-500 via-pink-600 to-amber-500 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-l from-rose-500 via-pink-600 to-amber-500 hover:brightness-110 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
                 <span>دعوة صديق لطاولة أونلاين 🎲</span>

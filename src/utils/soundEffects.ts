@@ -425,7 +425,7 @@ class SoundController {
     return buffer;
   }
 
-  // Crisp wood & metallic dice clacks across decelerating board bounces
+  // Warm tumbling hardwood dice clacks across decelerating board bounces
   playDiceRoll() {
     this.playDiceRollSynth();
   }
@@ -437,13 +437,13 @@ class SoundController {
       const now = ctx.currentTime;
       const noiseBuf = this.getNoiseBuffer(ctx);
       const clacks = [
-        { t: 0.0, nFreq: 3150, woodFreq: 490, metalFreq: 2150, vol: 0.44, dur: 0.022 },
-        { t: 0.045, nFreq: 3750, woodFreq: 560, metalFreq: 2540, vol: 0.42, dur: 0.021 },
-        { t: 0.095, nFreq: 2950, woodFreq: 440, metalFreq: 1980, vol: 0.46, dur: 0.024 },
-        { t: 0.15, nFreq: 3550, woodFreq: 520, metalFreq: 2380, vol: 0.4, dur: 0.022 },
-        { t: 0.215, nFreq: 2700, woodFreq: 410, metalFreq: 1840, vol: 0.35, dur: 0.025 },
-        { t: 0.285, nFreq: 3300, woodFreq: 470, metalFreq: 2200, vol: 0.3, dur: 0.022 },
-        { t: 0.365, nFreq: 2450, woodFreq: 380, metalFreq: 1720, vol: 0.32, dur: 0.028 },
+        { t: 0.0, nFreq: 1850, woodFreq: 360, vol: 0.48, dur: 0.028 },
+        { t: 0.048, nFreq: 2150, woodFreq: 420, vol: 0.45, dur: 0.025 },
+        { t: 0.1, nFreq: 1680, woodFreq: 330, vol: 0.49, dur: 0.03 },
+        { t: 0.158, nFreq: 1980, woodFreq: 390, vol: 0.42, dur: 0.026 },
+        { t: 0.225, nFreq: 1540, woodFreq: 310, vol: 0.37, dur: 0.029 },
+        { t: 0.298, nFreq: 1820, woodFreq: 350, vol: 0.32, dur: 0.026 },
+        { t: 0.378, nFreq: 1420, woodFreq: 285, vol: 0.34, dur: 0.032 },
       ];
       clacks.forEach((hit) => {
         const start = now + hit.t;
@@ -452,7 +452,7 @@ class SoundController {
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(hit.nFreq, start);
-        filter.Q.setValueAtTime(3.6, start);
+        filter.Q.setValueAtTime(2.8, start);
         const nGain = ctx.createGain();
         nGain.gain.setValueAtTime(0.001, start);
         nGain.gain.linearRampToValueAtTime(hit.vol, start + 0.002);
@@ -463,33 +463,19 @@ class SoundController {
         src.start(start);
         src.stop(start + hit.dur + 0.006);
 
-        // Warm wooden body thump
+        // Warm hardwood body knock
         const woodOsc = ctx.createOscillator();
         const woodGain = ctx.createGain();
         woodOsc.type = 'triangle';
         woodOsc.frequency.setValueAtTime(hit.woodFreq, start);
-        woodOsc.frequency.exponentialRampToValueAtTime(hit.woodFreq * 0.56, start + hit.dur);
+        woodOsc.frequency.exponentialRampToValueAtTime(hit.woodFreq * 0.52, start + hit.dur);
         woodGain.gain.setValueAtTime(0.001, start);
-        woodGain.gain.linearRampToValueAtTime(hit.vol * 0.78, start + 0.002);
-        woodGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur + 0.005);
+        woodGain.gain.linearRampToValueAtTime(hit.vol * 0.9, start + 0.002);
+        woodGain.gain.exponentialRampToValueAtTime(0.001, start + hit.dur + 0.006);
         woodOsc.connect(woodGain);
         woodGain.connect(out);
         woodOsc.start(start);
-        woodOsc.stop(start + hit.dur + 0.008);
-
-        // Crisp metallic rim click overtone
-        const metalOsc = ctx.createOscillator();
-        const metalGain = ctx.createGain();
-        metalOsc.type = 'sine';
-        metalOsc.frequency.setValueAtTime(hit.metalFreq, start);
-        metalOsc.frequency.exponentialRampToValueAtTime(hit.metalFreq * 0.88, start + 0.016);
-        metalGain.gain.setValueAtTime(0.001, start);
-        metalGain.gain.linearRampToValueAtTime(hit.vol * 0.24, start + 0.0015);
-        metalGain.gain.exponentialRampToValueAtTime(0.001, start + 0.018);
-        metalOsc.connect(metalGain);
-        metalGain.connect(out);
-        metalOsc.start(start);
-        metalOsc.stop(start + 0.02);
+        woodOsc.stop(start + hit.dur + 0.009);
       });
     } catch {}
   }

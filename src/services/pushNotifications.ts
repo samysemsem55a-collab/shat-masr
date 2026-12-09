@@ -11,6 +11,7 @@ export type NotificationDeepLink = {
   roomId?: string;
   groupId?: string;
   openForum?: boolean;
+  storyId?: string;
   ludoMatchId?: string;
 };
 
@@ -89,6 +90,11 @@ export async function initExternalPushNotifications(
       if (activeSw) {
         activeSw.postMessage({ type: 'INIT_FCM_CONFIG', config: firebaseConfig });
       }
+      navigator.serviceWorker.ready
+        .then((readyReg) => {
+          readyReg.active?.postMessage({ type: 'INIT_FCM_CONFIG', config: firebaseConfig });
+        })
+        .catch(() => {});
     } catch (err) {
       console.warn('[Push] SW registration notice:', err);
     }
@@ -120,7 +126,14 @@ export async function initExternalPushNotifications(
           if (token) {
             localStorage.setItem('shat_masr_fcm_token', token);
             if (userId) {
-              await saveUserFcmToken(userId, token);
+              const syncKey = `${userId}::${token}`;
+              const lastSynced = sessionStorage.getItem('shat_masr_fcm_synced');
+              if (lastSynced !== syncKey) {
+                await saveUserFcmToken(userId, token);
+                try {
+                  sessionStorage.setItem('shat_masr_fcm_synced', syncKey);
+                } catch {}
+              }
             }
           }
           return { supported: true, permission: Notification.permission, token };
@@ -172,10 +185,14 @@ export function triggerExternalBrowserNotification(
         lang: 'ar',
         tag: data?.senderId
           ? `dm_${data.senderId}`
+          : data?.ludoMatchId
+          ? `ludo_${data.ludoMatchId}`
           : data?.groupId
           ? `group_${data.groupId}`
           : data?.roomId
           ? `room_${data.roomId}`
+          : data?.storyId
+          ? `story_${data.storyId}`
           : 'shat_masr_alert'
       });
       n.onclick = () => {
@@ -198,6 +215,17 @@ export function triggerExternalBrowserNotification(
             badge: '/pwa-192x192.png',
             dir: 'rtl',
             lang: 'ar',
+            tag: data?.senderId
+              ? `dm_${data.senderId}`
+              : data?.ludoMatchId
+              ? `ludo_${data.ludoMatchId}`
+              : data?.groupId
+              ? `group_${data.groupId}`
+              : data?.roomId
+              ? `room_${data.roomId}`
+              : data?.storyId
+              ? `story_${data.storyId}`
+              : undefined,
             data: data || {}
           }).catch(() => showViaNotification());
         } else {

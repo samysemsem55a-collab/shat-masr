@@ -11,11 +11,24 @@ self.addEventListener('message', (event) => {
         const messaging = firebase.messaging();
         messaging.onBackgroundMessage((payload) => {
           const title = payload?.notification?.title || 'شات مصر';
+          const data = payload?.data || {};
+          const tag = data.senderId
+            ? `dm_${data.senderId}`
+            : data.ludoMatchId
+            ? `ludo_${data.ludoMatchId}`
+            : data.groupId
+            ? `group_${data.groupId}`
+            : data.roomId
+            ? `room_${data.roomId}`
+            : data.storyId
+            ? `story_${data.storyId}`
+            : undefined;
           const options = {
             body: payload?.notification?.body || 'لديك رسالة أو إشعار جديد',
             icon: '/pwa-192x192.png',
             badge: '/pwa-192x192.png',
-            data: payload?.data || {},
+            data,
+            ...(tag ? { tag } : {}),
             dir: 'rtl',
             lang: 'ar'
           };
@@ -32,12 +45,25 @@ self.addEventListener('push', (event) => {
     const payload = event.data.json();
     const title = payload?.notification?.title || payload?.title || 'شات مصر';
     const body = payload?.notification?.body || payload?.body || 'لديك رسالة جديدة في شات مصر';
+    const data = payload?.data || {};
+    const tag = data.senderId
+      ? `dm_${data.senderId}`
+      : data.ludoMatchId
+      ? `ludo_${data.ludoMatchId}`
+      : data.groupId
+      ? `group_${data.groupId}`
+      : data.roomId
+      ? `room_${data.roomId}`
+      : data.storyId
+      ? `story_${data.storyId}`
+      : undefined;
     event.waitUntil(
       self.registration.showNotification(title, {
         body,
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
-        data: payload?.data || {},
+        data,
+        ...(tag ? { tag } : {}),
         dir: 'rtl',
         lang: 'ar'
       })
@@ -56,6 +82,10 @@ self.addEventListener('notificationclick', (event) => {
     ? `/?room=${encodeURIComponent(data.roomId)}`
     : data.ludoMatchId
     ? `/?ludo=${encodeURIComponent(data.ludoMatchId)}`
+    : data.storyId
+    ? `/?story=${encodeURIComponent(data.storyId)}`
+    : data.openForum
+    ? '/?forum=1'
     : '/';
 
   event.waitUntil(

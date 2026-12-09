@@ -42,6 +42,7 @@ interface StoriesBarProps {
   onOpenNotifications?: () => void;
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeStoryJump?: () => void;
+  reconcileEpoch?: number;
 }
 
 const STORY_GRADIENTS = [
@@ -72,6 +73,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   onOpenNotifications,
   pendingStoryJump = null,
   onConsumeStoryJump,
+  reconcileEpoch = 0,
 }) => {
   const [stories, setStories] = useState<StoryItem[]>([]);
   // Isolated single-user story viewer state (NEVER advances across different users)
@@ -109,7 +111,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       unsubConn();
       unsubStories();
     };
-  }, [currentUser.id]);
+  }, [currentUser.id, reconcileEpoch]);
 
   // Group stories strictly by userId so each person gets their own separate circle
   const storyGroups = useMemo<UserStoryGroup[]>(() => {

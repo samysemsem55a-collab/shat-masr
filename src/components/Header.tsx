@@ -380,7 +380,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               title="المتصلون الآن"
             >
               <Users strokeWidth={2} className="w-3 h-3 text-emerald-600 shrink-0 opacity-100 saturate-110 brightness-105" />
-              <span>{Math.max(1, onlineUsersCount)}</span>
+              <span>{Math.max(0, onlineUsersCount)}</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
             </button>
 

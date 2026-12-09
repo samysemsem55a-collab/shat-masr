@@ -425,7 +425,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
           {/* Main Profile Card Content: Centered Avatar slightly lower over cover edge */}
           <div className="px-4 pt-2 space-y-3.5 text-center flex flex-col items-center">
-            <div className="flex justify-center -mt-10 relative z-10 w-full">
+            <div className="flex flex-col items-center justify-center -mt-10 relative z-10 w-full gap-1.5">
               <div className="relative inline-flex items-center justify-center mx-auto">
                 <div className="rounded-full shadow-lg">
                   <AvatarWithFrame
@@ -434,17 +434,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     showOnlineDot={isAvailable}
                   />
                 </div>
-                {isMe && onAvatarChanged && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    title="تغيير الصورة الشخصية"
-                    className="absolute top-0 right-0 p-1.5 rounded-full bg-[#1E96E8] hover:bg-[#1982CC] text-white shadow border-2 border-white active:scale-90 transition cursor-pointer z-20"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                )}
               </div>
+              {isMe && onAvatarChanged && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="تغيير الصورة الشخصية"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E96E8] hover:bg-[#1982CC] text-white text-[10.5px] font-black shadow border border-white/80 active:scale-95 transition cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>تعديل الصورة</span>
+                </button>
+              )}
             </div>
 
             {/* Centered Name + Ornaments + Rank Badge + Status + Bio */}

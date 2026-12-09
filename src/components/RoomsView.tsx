@@ -101,6 +101,7 @@ interface RoomsViewProps {
   onConsumeStoryJump?: () => void;
   allUsers?: User[];
   friendsList?: Friend[];
+  reconcileEpoch?: number;
 }
 
 
@@ -725,6 +726,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onConsumeStoryJump,
   allUsers = [],
   friendsList: propFriendsList,
+  reconcileEpoch = 0,
 }) => {
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
   const [forumLimit, setForumLimit] = useState<number>(80);
@@ -837,19 +839,19 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       setForumPosts(prev => (areForumPostsEqual(prev, nextPosts) ? prev : nextPosts));
     }, forumLimit);
     return () => unsubForum();
-  }, [forumLimit]);
+  }, [forumLimit, reconcileEpoch]);
 
   useEffect(() => {
     const unsubMissions = subscribeToSharedRoomMissions((nextMissions) => {
       setSharedMissions(prev => (areSharedMissionsEqual(prev, nextMissions) ? prev : nextMissions));
     });
     return () => unsubMissions();
-  }, []);
+  }, [reconcileEpoch]);
 
   useEffect(() => {
     if (!currentUser?.id) return;
     return subscribeToFriendsList(currentUser.id, setFriendsList);
-  }, [currentUser?.id]);
+  }, [currentUser?.id, reconcileEpoch]);
 
   useEffect(() => {
     return realtimeSocket.subscribeToConnectionState(setSocketState);
@@ -1267,6 +1269,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         onOpenNotifications={onOpenNotifications}
         pendingStoryJump={pendingStoryJump}
         onConsumeStoryJump={onConsumeStoryJump}
+        reconcileEpoch={reconcileEpoch}
       />
 
       {/* 2. Top Compact Rooms Strip: Dual Create Buttons + Egypt 1 & 2 + Newly Created Member/Voice Rooms */}
@@ -1380,7 +1383,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
                   {/* Centered Enlarged Room Title & Live Typing */}
                   <div className="text-center px-1 py-1 space-y-0.5">
-                    <h3 className="text-lg sm:text-xl font-black tracking-tight text-white drop-shadow-sm truncate">
+                    <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] truncate">
                       {room.id === 'room_egypt' ? 'روم مصر 1' : 'روم مصر 2'}
                     </h3>
                     <AnimatePresence mode="wait" initial={false}>
@@ -1517,7 +1520,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                     </div>
 
                     <div className="text-center px-1">
-                      <h4 className="text-sm sm:text-base font-black text-white truncate">{room.title}</h4>
+                      <h4 className="text-base sm:text-lg font-black text-white drop-shadow-[0_2px_8px_rgba(255,255,255,0.38)] truncate">{room.title}</h4>
                       <p className="text-[10.5px] text-white/85 truncate">{room.description}</p>
                     </div>
 

@@ -68,7 +68,10 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
         };
         localStorage.setItem('shat_masr_has_entered', 'true');
         localStorage.setItem('arab_chat_user', JSON.stringify(finalUser));
-        await syncUserProfileToFirebase(finalUser);
+        await Promise.race([
+          syncUserProfileToFirebase(finalUser).catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+        ]);
         onUserAuthenticated(finalUser);
         onClose();
       } else {

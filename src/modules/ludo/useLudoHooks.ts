@@ -15,7 +15,8 @@ import {
 export function useLudoMatchSubscription(
   hostId: string | undefined,
   matchId: string | undefined,
-  onMatch: (match: LudoMatchState | null) => void
+  onMatch: (match: LudoMatchState | null) => void,
+  reconcileEpoch: number = 0
 ): void {
   const onMatchRef = useRef(onMatch);
   onMatchRef.current = onMatch;
@@ -28,13 +29,14 @@ export function useLudoMatchSubscription(
     return () => {
       unsubscribe();
     };
-  }, [hostId, matchId]);
+  }, [hostId, matchId, reconcileEpoch]);
 }
 
 export function useIncomingLudoInvites(
   userId: string | undefined,
   enabled: boolean,
-  onInvites: (invites: LudoInvite[]) => void
+  onInvites: (invites: LudoInvite[]) => void,
+  reconcileEpoch: number = 0
 ): void {
   const onInvitesRef = useRef(onInvites);
   onInvitesRef.current = onInvites;
@@ -47,13 +49,14 @@ export function useIncomingLudoInvites(
     return () => {
       unsubscribe();
     };
-  }, [userId, enabled]);
+  }, [userId, enabled, reconcileEpoch]);
 }
 
 export function useLudoAccepts(
   hostId: string | undefined,
   enabled: boolean,
-  onAccepts: (accepts: LudoAcceptNotice[]) => void
+  onAccepts: (accepts: LudoAcceptNotice[]) => void,
+  reconcileEpoch: number = 0
 ): void {
   const onAcceptsRef = useRef(onAccepts);
   onAcceptsRef.current = onAccepts;
@@ -66,12 +69,13 @@ export function useLudoAccepts(
     return () => {
       unsubscribe();
     };
-  }, [hostId, enabled]);
+  }, [hostId, enabled, reconcileEpoch]);
 }
 
 export function useLudoMatchmakingQueue(
   enabled: boolean,
-  onQueueUpdate: (waitingList: LudoMatchmakingQueueEntry[], allEntries: LudoMatchmakingQueueEntry[]) => void
+  onQueueUpdate: (waitingList: LudoMatchmakingQueueEntry[], allEntries: LudoMatchmakingQueueEntry[]) => void,
+  reconcileEpoch: number = 0
 ): void {
   const cbRef = useRef(onQueueUpdate);
   cbRef.current = onQueueUpdate;
@@ -84,5 +88,5 @@ export function useLudoMatchmakingQueue(
     return () => {
       unsubscribe();
     };
-  }, [enabled]);
+  }, [enabled, reconcileEpoch]);
 }

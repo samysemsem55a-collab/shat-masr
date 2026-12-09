@@ -568,15 +568,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="grid grid-cols-3 gap-2">
-              <a
-                href="https://wa.me/201000000000"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="py-2 px-2 rounded-xl bg-[#E6F4EA] dark:bg-emerald-950/50 hover:bg-[#d5ebd9] border border-[#C8E6D2] dark:border-emerald-800 text-[#1A6B3C] dark:text-emerald-300 text-[11px] font-black flex items-center justify-center gap-1 transition"
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('settings-support-textarea');
+                  el?.focus();
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+                className="py-2 px-2 rounded-xl bg-[#E6F4EA] dark:bg-emerald-950/50 hover:bg-[#d5ebd9] border border-[#C8E6D2] dark:border-emerald-800 text-[#1A6B3C] dark:text-emerald-300 text-[11px] font-black flex items-center justify-center gap-1 transition cursor-pointer"
               >
-                <span>واتساب</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
+                <span>دعم مباشر</span>
+                <LifeBuoy className="w-3 h-3" />
+              </button>
               <a
                 href="https://t.me/shatmasr_support"
                 target="_blank"
@@ -607,6 +610,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <option value="بلاغ أو شكوى عامة">بلاغ أو شكوى عامة</option>
               </select>
               <textarea
+                id="settings-support-textarea"
                 value={supportMessage}
                 onChange={(e) => setSupportMessage(e.target.value)}
                 rows={2}

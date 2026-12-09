@@ -6,6 +6,17 @@ import { getRankDisplayMeta, hasPrivilegedRank } from '../utils/userRanks';
 import { formatLastSeenArabic, isUserTrulyOnline } from '../utils/presenceStatus';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 
+const RANK_SORT_ORDER: Record<string, number> = {
+  owner: 0,
+  admin: 1,
+  vip_diamond: 2,
+  vip_gold: 3,
+  vip_silver: 4,
+  vip_bronze: 5,
+  member: 6,
+  guest: 7,
+};
+
 interface AllMembersModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -60,11 +71,23 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
     }
 
     return Array.from(combinedMap.values()).sort((a, b) => {
+      const tierA =
+        (a.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com'
+          ? 'owner'
+          : getRankDisplayMeta(a.role, a.vipBadge).tierKey;
+      const tierB =
+        (b.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com'
+          ? 'owner'
+          : getRankDisplayMeta(b.role, b.vipBadge).tierKey;
+      const rankA = RANK_SORT_ORDER[tierA] ?? 6;
+      const rankB = RANK_SORT_ORDER[tierB] ?? 6;
+      if (rankA !== rankB) return rankA - rankB;
       const aOnline = a.isOnline ? 1 : 0;
       const bOnline = b.isOnline ? 1 : 0;
       if (bOnline !== aOnline) return bOnline - aOnline;
       if (!aOnline && !bOnline) {
-        return (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0);
+        const diff = (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0);
+        if (diff !== 0) return diff;
       }
       return (a.name || '').localeCompare(b.name || '', 'ar');
     });

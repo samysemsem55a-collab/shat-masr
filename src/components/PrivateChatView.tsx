@@ -445,6 +445,11 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
     const subscribedPeerId = activeContact.id;
     const activeLimit = dmLimit;
+    const lastReadStorageKey = `shat_masr_dm_last_read_${currentUser.id}_${subscribedPeerId}`;
+    let savedLastReadMs = 0;
+    try {
+      savedLastReadMs = Number(localStorage.getItem(lastReadStorageKey) || '0') || 0;
+    } catch {}
     const unsub = subscribeToDirectMessages(
       currentUser.id,
       subscribedPeerId,
@@ -453,13 +458,21 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         const next = loadedMsgs || [];
         if (unreadDividerCapturedConvRef.current !== convId && next.length > 0) {
           unreadDividerCapturedConvRef.current = convId;
-          const firstUnreadIncoming = next.find(
-            (m) => m.senderId !== currentUser.id && m.status !== 'seen' && m.status !== 'read'
-          );
+          const firstUnreadIncoming = next.find((m) => {
+            if (m.senderId === currentUser.id) return false;
+            if (m.status === 'seen' || m.status === 'read') return false;
+            const msgMs = Number(m.createdAt || m.timestamp || 0) || 0;
+            if (savedLastReadMs > 0 && msgMs > 0 && msgMs <= savedLastReadMs) return false;
+            return true;
+          });
           if (firstUnreadIncoming?.id) {
             setUnreadDividerBeforeMsgId(firstUnreadIncoming.id);
           } else if (initialUnreadCountOnOpenRef.current > 0) {
-            const incomingOnly = next.filter((m) => m.senderId !== currentUser.id);
+            const incomingOnly = next.filter((m) => {
+              if (m.senderId === currentUser.id) return false;
+              const msgMs = Number(m.createdAt || m.timestamp || 0) || 0;
+              return !(savedLastReadMs > 0 && msgMs > 0 && msgMs <= savedLastReadMs);
+            });
             const startIdx = Math.max(0, incomingOnly.length - initialUnreadCountOnOpenRef.current);
             if (incomingOnly[startIdx]?.id) {
               setUnreadDividerBeforeMsgId(incomingOnly[startIdx].id);
@@ -520,6 +533,19 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       onMarkSenderReadRef.current?.(activeContact.id);
     }
     if (messages.length === 0) return;
+    try {
+      const latestMsgMs = messages.reduce((max, m) => {
+        const ts = Number(m.createdAt || m.timestamp || 0) || 0;
+        return ts > max ? ts : max;
+      }, 0);
+      if (latestMsgMs > 0) {
+        const key = `shat_masr_dm_last_read_${currentUser.id}_${activeContact.id}`;
+        const prevSaved = Number(localStorage.getItem(key) || '0') || 0;
+        if (latestMsgMs > prevSaved) {
+          localStorage.setItem(key, String(latestMsgMs));
+        }
+      }
+    } catch {}
     const unreadIds = messages
       .filter((m) => m.senderId !== currentUser.id && m.status !== 'seen' && m.status !== 'read')
       .map((m) => m.id);
@@ -2665,7 +2691,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                     <Smile className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>إيموجي واتساب 😊</span>
+                    <span>إيموجي الدردشة 😊</span>
                   </span>
                 </div>
                 <div className="max-h-52 overflow-y-auto space-y-2 pr-0.5">

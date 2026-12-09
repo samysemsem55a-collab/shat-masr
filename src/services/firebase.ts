@@ -4657,7 +4657,12 @@ export async function signInWithGoogle(
   try {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    const userCredential = await signInWithPopup(auth, provider);
+    const userCredential = await Promise.race([
+      signInWithPopup(auth, provider),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject({ code: 'auth/popup-timeout', message: 'انتهت مهلة نافذة تسجيل الدخول. يرجى المحاولة مرة أخرى.' }), 60000)
+      ),
+    ]);
     const firebaseUser = userCredential.user;
     const email = (firebaseUser.email || '').toLowerCase().trim();
     const newUid = firebaseUser.uid;
@@ -4670,7 +4675,10 @@ export async function signInWithGoogle(
     if (db && newUid) {
       try {
         const userRef = doc(db, 'users', newUid);
-        const serverSnap = await getDocFromServer(userRef).catch(() => getDoc(userRef).catch(() => null));
+        const serverSnap = await Promise.race([
+          getDocFromServer(userRef).catch(() => getDoc(userRef).catch(() => null)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
         if (serverSnap && serverSnap.exists()) {
           remoteSavedProfile = serverSnap.data({ serverTimestamps: 'estimate' }) as Partial<User>;
         }
@@ -4750,7 +4758,10 @@ export async function signInWithGoogle(
     localStorage.setItem('arab_chat_user', JSON.stringify(updatedUser));
     saveCustomProfileOverrides(updatedUser);
 
-    await syncUserProfileToFirebase(updatedUser);
+    await Promise.race([
+      syncUserProfileToFirebase(updatedUser).catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+    ]);
 
     return { success: true, user: updatedUser };
   } catch (error: any) {

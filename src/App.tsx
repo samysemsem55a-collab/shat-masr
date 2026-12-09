@@ -1032,7 +1032,7 @@ export default function App() {
       });
     });
     return () => unsub();
-  }, [currentUser.id, isProfileReady]);
+  }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
   // Hydrate persisted Theme & Wallpaper settings + preload static assets + remote version check + offline queue handler
   useEffect(() => {
@@ -2106,11 +2106,20 @@ export default function App() {
           setPendingForumJump({ postId: '', openSection: 'comments', seq: Date.now() });
           setActiveRoom(null);
           setCurrentTab('home');
+        } else if (data?.storyId) {
+          setPendingStoryJump({ storyId: data.storyId, openSection: 'comments', seq: Date.now() });
+          setActiveRoom(null);
+          setCurrentTab('home');
+        } else if (data?.ludoMatchId) {
+          closeAllModals();
+          setActiveRoom(null);
+          setCurrentTab('games');
+          setIsLudoFullWindowOpen(true);
         }
       },
       isProfileReady && currentUser?.id ? currentUser.id : undefined
     );
-  }, [isProfileReady, currentUser?.id]);
+  }, [isProfileReady, currentUser?.id, reconcileEpoch]);
 
   const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
     dismissDmBanner(undefined, toastItem.senderId);
@@ -2181,7 +2190,7 @@ export default function App() {
       unsub();
       if (friendReqBannerTimerRef.current) clearTimeout(friendReqBannerTimerRef.current);
     };
-  }, [currentUser.id, isProfileReady]);
+  }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
   // Dedicated onSnapshot listener: Real-time Room Invitations (works inside active room & anywhere)
   useEffect(() => {
@@ -2202,7 +2211,7 @@ export default function App() {
         }
       });
       return () => unsub();
-    }, [currentUser.id, isProfileReady]);
+    }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
     // Dedicated onSnapshot listener: Owner Room Join Requests (from room cards / private rooms)
     useEffect(() => {
@@ -2223,7 +2232,7 @@ export default function App() {
         }
       });
       return () => unsub();
-    }, [currentUser.id, isProfileReady]);
+    }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
     // Dedicated onSnapshot listener: Incoming XO Game Challenges across all tabs & inside rooms
     const handleIncomingGameChallenges = useCallback((challenges: GameChallengeInvite[]) => {
@@ -2259,7 +2268,7 @@ export default function App() {
         setIncomingLudoInvite(null);
       }
     }, []);
-    useIncomingLudoInvites(currentUser.id, isProfileReady, handleIncomingLudoInvites);
+    useIncomingLudoInvites(currentUser.id, isProfileReady, handleIncomingLudoInvites, reconcileEpoch);
 
     // Dedicated isolated onSnapshot listener: Instant Ludo Invite Acceptance -> Auto-open Full Screen for Host
     const handleLudoAccepts = useCallback(
@@ -2278,7 +2287,7 @@ export default function App() {
       },
       [currentUser.id]
     );
-    useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts);
+    useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts, reconcileEpoch);
 
     useEffect(() => {
       if (!isProfileReady || !currentUser.id) return;
@@ -2481,21 +2490,27 @@ export default function App() {
       unsubForum();
       unsubStory();
     };
-  }, [currentUser.id, isProfileReady, pushLiveAlertBanner]);
+  }, [currentUser.id, isProfileReady, pushLiveAlertBanner, reconcileEpoch]);
 
   // Live in-app notifications for newly published Forum posts & Stories anywhere while online
   const seenLiveForumPostIdsRef = useRef<Set<string>>(new Set());
   const forumPostsFeedInitializedRef = useRef(false);
   const seenLiveStoryIdsRef = useRef<Set<string>>(new Set());
   const storiesFeedInitializedRef = useRef(false);
+  const prevForumStoriesUserIdRef = useRef<string>('');
+  const forumStoriesSessionSinceMsRef = useRef<number>(0);
 
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
-    seenLiveForumPostIdsRef.current.clear();
-    forumPostsFeedInitializedRef.current = false;
-    seenLiveStoryIdsRef.current.clear();
-    storiesFeedInitializedRef.current = false;
-    const onlineSinceMs = getServerNowMs() - 6000;
+    if (prevForumStoriesUserIdRef.current !== currentUser.id) {
+      prevForumStoriesUserIdRef.current = currentUser.id;
+      seenLiveForumPostIdsRef.current.clear();
+      forumPostsFeedInitializedRef.current = false;
+      seenLiveStoryIdsRef.current.clear();
+      storiesFeedInitializedRef.current = false;
+      forumStoriesSessionSinceMsRef.current = getServerNowMs() - 6000;
+    }
+    const onlineSinceMs = forumStoriesSessionSinceMsRef.current || (getServerNowMs() - 6000);
 
     const unsubLivePosts = subscribeToForumPosts((posts: ForumPost[]) => {
       if (!forumPostsFeedInitializedRef.current) {
@@ -2580,7 +2595,7 @@ export default function App() {
       unsubLivePosts();
       unsubLiveStories();
     };
-  }, [currentUser.id, isProfileReady, pushLiveAlertBanner]);
+  }, [currentUser.id, isProfileReady, pushLiveAlertBanner, reconcileEpoch]);
 
   // Friend Online / Available live in-app notification ("انضم صديقك" / "متاح الآن")
   const [liveFriendsList, setLiveFriendsList] = useState<Friend[]>([]);
@@ -2604,7 +2619,7 @@ export default function App() {
     return () => {
       unsubFriends();
     };
-  }, [currentUser.id, isProfileReady]);
+  }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
   useEffect(() => {
     if (!isProfileReady || !currentUser.id || !friendsListLoadedRef.current) return;
@@ -2809,7 +2824,7 @@ export default function App() {
     return () => {
       unsubFirebase();
     };
-  }, [activeRoom?.id, roomMsgLimit]);
+  }, [activeRoom?.id, roomMsgLimit, reconcileEpoch]);
 
   // Real-time Firestore unread counters per public room using persisted read cursors
   const publicRoomIdsKey = useMemo(
@@ -3995,6 +4010,19 @@ export default function App() {
     dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
     dmBannerTimersRef.current.clear();
     setUnreadSendersMap({});
+    processedUnreadDmIdsRef.current.clear();
+    processedBannerDmIdsRef.current.clear();
+    recentlyClearedPeerRef.current.clear();
+    seenNotifIdsRef.current.clear();
+    seenLudoAcceptIdsRef.current.clear();
+    setGeneralNotifications([]);
+    setForumNotifications([]);
+    setStoryNotifications([]);
+    setLiveFriendsList([]);
+    setActiveRoomMessages([]);
+    try {
+      sessionStorage.removeItem('shat_masr_fcm_synced');
+    } catch {}
     setCurrentTab('home');
 
     try {
@@ -4170,8 +4198,37 @@ export default function App() {
     }
   };
 
-  // Switch active user account (for multi-device / multi-tab testing)
+  // Switch active user account (strictly isolated per UID)
   const handleSwitchUser = (newUser: User) => {
+    const prevUid = currentUserRef.current?.id;
+    if (prevUid && prevUid !== newUser.id) {
+      setActiveRoom(null);
+      setTargetChatUser(null);
+      activePrivatePeerIdRef.current = null;
+      setIsInsidePrivateChat(false);
+      setIsPrivateChatDrawerOpen(false);
+      setPendingFriendRequests([]);
+      setSeenFriendRequestIds(new Set());
+      seenFriendBannerIdsRef.current.clear();
+      setFriendReqBanner(null);
+      setDmBannerList([]);
+      dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
+      dmBannerTimersRef.current.clear();
+      setUnreadSendersMap({});
+      processedUnreadDmIdsRef.current.clear();
+      processedBannerDmIdsRef.current.clear();
+      recentlyClearedPeerRef.current.clear();
+      seenNotifIdsRef.current.clear();
+      seenLudoAcceptIdsRef.current.clear();
+      setGeneralNotifications([]);
+      setForumNotifications([]);
+      setStoryNotifications([]);
+      setLiveFriendsList([]);
+      setActiveRoomMessages([]);
+      try {
+        sessionStorage.removeItem('shat_masr_fcm_synced');
+      } catch {}
+    }
     let sid = newUser.sessionId || currentUser.sessionId;
     try {
       if (!sid) {
@@ -4180,6 +4237,10 @@ export default function App() {
       }
     } catch {}
     const enriched: User = { ...newUser, sessionId: sid };
+    try {
+      localStorage.setItem('arab_chat_userId', enriched.id);
+      localStorage.setItem('arab_chat_user', JSON.stringify(enriched));
+    } catch {}
     setCurrentUser(enriched);
     syncUserProfileToFirebase(enriched);
     realtimeSocket.connect(enriched);
@@ -4822,6 +4883,7 @@ export default function App() {
               roomUnreadCounts={publicRoomUnreadCounts}
               allUsers={allRegisteredUsers}
               friendsList={liveFriendsList}
+              reconcileEpoch={reconcileEpoch}
             />
           </SectionErrorBoundary>
         </div>
@@ -4832,7 +4894,7 @@ export default function App() {
                 room={{
                   ...activeRoom,
                   activeUsers: roomActiveCount,
-                  visitorsCount: (cumulativeVisitorsCount > 0 ? cumulativeVisitorsCount : authoritativeRegisteredCount).toLocaleString()
+                  visitorsCount: Math.max(0, cumulativeVisitorsCount).toLocaleString()
                 }}
               currentUser={currentUser}
               messages={activeRoomMessages}
@@ -4892,6 +4954,7 @@ export default function App() {
                   onOpenPrivateMessages={openMessagesDrawer}
                   unreadPrivateCount={totalUnreadMessagesCount}
                   onOpenUserProfile={(u) => setSelectedProfileUser(u)}
+                  reconcileEpoch={reconcileEpoch}
                 />
               </SectionErrorBoundary>
             </div>

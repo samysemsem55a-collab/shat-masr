@@ -456,7 +456,7 @@ export const WhatsAppGroupsPanel: React.FC<WhatsAppGroupsPanelProps> = ({
               )}
             </div>
             <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-              جروبات واتساب فورية بين الأصدقاء والأعضاء على مدار الساعة
+              جروبات دردشة فورية بين الأصدقاء والأعضاء على مدار الساعة
             </p>
           </div>
         </div>
