@@ -26,15 +26,17 @@ interface NotificationsModalProps {
 }
 
 function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
-  if (kind === 'forum_post' || kind === 'forum_like' || kind === 'forum_comment') {
+  if (kind === 'forum_post' || kind === 'forum_like' || kind === 'forum_comment' || kind === 'forum_mention') {
     return {
-      icon: kind === 'forum_post' ? '📝' : kind === 'forum_like' ? '🌸' : '💬',
+      icon: kind === 'forum_post' ? '📝' : kind === 'forum_like' ? '🌸' : kind === 'forum_mention' ? '@' : '💬',
       catLabel: 'المنتدى',
       title:
         kind === 'forum_post'
           ? 'منشور جديد في المنتدى'
           : kind === 'forum_like'
           ? 'إعجاب في المنتدى'
+          : kind === 'forum_mention'
+          ? 'إشارة لك في المنتدى'
           : 'تعليق في المنتدى',
       badgeClass: 'bg-pink-100 text-pink-800 border-pink-300 dark:bg-pink-950/70 dark:text-pink-200 dark:border-pink-800',
       accentBorderClass: 'border-r-4 border-r-pink-500',
@@ -58,21 +60,21 @@ function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
       iconBgClass: 'bg-violet-100/90 dark:bg-violet-950/60 border-violet-200 dark:border-violet-800',
     };
   }
-  if (kind === 'room_created') {
+  if (kind === 'room_created' || kind === 'room_reply') {
     return {
-      icon: '🎙️',
+      icon: kind === 'room_reply' ? '💬' : '🎙️',
       catLabel: 'الغرف',
-      title: 'غرفة جديدة من صديق',
+      title: kind === 'room_reply' ? 'رد أو منشن في الغرفة' : 'غرفة جديدة من صديق',
       badgeClass: 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-800',
       accentBorderClass: 'border-r-4 border-r-amber-500',
       iconBgClass: 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800',
     };
   }
-  if (kind === 'friend_request') {
+  if (kind === 'friend_request' || kind === 'friend_accept') {
     return {
       icon: '🤝',
       catLabel: 'الصداقة',
-      title: 'طلب صداقة جديد',
+      title: kind === 'friend_accept' ? 'تم قبول طلب صداقتك' : 'طلب صداقة جديد',
       badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-800',
       accentBorderClass: 'border-r-4 border-r-emerald-500',
       iconBgClass: 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
@@ -115,12 +117,15 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     'forum_post',
     'forum_like',
     'forum_comment',
+    'forum_mention',
     'story',
     'story_like',
     'story_comment',
     'story_view',
     'story_follow',
     'room_created',
+    'room_reply',
+    'friend_accept',
   ]);
   const highlightedSet = new Set(highlightedUnreadIds);
   const activePreset = getNotificationBgPresetById(notificationBgPresetId);

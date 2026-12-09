@@ -1,7 +1,7 @@
 import { getApps } from 'firebase/app';
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging';
 import { ref, set } from 'firebase/database';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { arrayUnion, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, firebaseConfig, rtdb } from './firebase';
 
 let fcmInitialized = false;
@@ -50,7 +50,9 @@ export async function saveUserFcmToken(uid: string, token: string): Promise<void
     await setDoc(
       doc(db, 'users', uid, 'private', 'fcm'),
       {
+        token,
         latestToken: token,
+        tokens: arrayUnion(token),
         deviceId: deviceKey,
         updatedAt: serverTimestamp(),
       },
@@ -118,6 +120,13 @@ export async function initExternalPushNotifications(
 
       if (Notification.permission === 'granted') {
         try {
+          if ('serviceWorker' in navigator) {
+            const readyReg = await Promise.race<ServiceWorkerRegistration | undefined>([
+              navigator.serviceWorker.ready.catch(() => swRegistration),
+              new Promise<ServiceWorkerRegistration | undefined>((resolve) => setTimeout(() => resolve(swRegistration), 2200)),
+            ]);
+            if (readyReg) swRegistration = readyReg;
+          }
           const vapidKey = (import.meta as any)?.env?.VITE_FIREBASE_VAPID_KEY || undefined;
           const token = await getToken(messaging, {
             serviceWorkerRegistration: swRegistration,
@@ -126,7 +135,8 @@ export async function initExternalPushNotifications(
           if (token) {
             localStorage.setItem('shat_masr_fcm_token', token);
             if (userId) {
-              const syncKey = `${userId}::${token}`;
+              const fsMatched = auth?.currentUser?.uid === userId ? 1 : 0;
+              const syncKey = `${userId}::${token}::fs=${fsMatched}`;
               const lastSynced = sessionStorage.getItem('shat_masr_fcm_synced');
               if (lastSynced !== syncKey) {
                 await saveUserFcmToken(userId, token);

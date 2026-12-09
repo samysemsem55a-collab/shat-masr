@@ -509,7 +509,16 @@ export function subscribeToRoomPresence(
     };
 
     if (rtdb && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      update(ref(rtdb, `presence/${user.id}`), {
+      const globalStatusRef = ref(rtdb, `presence/${user.id}`);
+      onDisconnect(globalStatusRef)
+        .update({
+          isOnline: false,
+          status: 'offline',
+          currentRoom: null,
+          lastSeen: rtdbServerTimestamp(),
+        })
+        .catch(() => {});
+      update(globalStatusRef, {
         ...selfPresenceDoc,
         lastSeen: rtdbServerTimestamp(),
       }).catch(() => {});
@@ -3187,6 +3196,12 @@ export async function sendFriendRequest(
         createdAt: now,
         timestamp: now,
       });
+      await set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
+        id: reqId,
+        receiverId,
+        status: 'pending',
+        createdAt: now,
+      });
     } catch {}
   }
 
@@ -3660,13 +3675,14 @@ export function subscribeToOutgoingFriendRequests(
   userId: string,
   onOutgoingTargets: (targetIds: Set<string>) => void
 ): () => void {
-  if (!userId || !db) {
+  if (!userId || (!db && !rtdb)) {
     onOutgoingTargets(new Set());
     return () => {};
   }
 
   const fromIdDocs = new Map<string, string>();
   const senderIdDocs = new Map<string, string>();
+  const rtdbOutgoingDocs = new Map<string, string>();
 
   const emit = () => {
     const next = new Set<string>();
@@ -3674,6 +3690,9 @@ export function subscribeToOutgoingFriendRequests(
       if (targetId && targetId !== userId) next.add(targetId);
     });
     senderIdDocs.forEach((targetId) => {
+      if (targetId && targetId !== userId) next.add(targetId);
+    });
+    rtdbOutgoingDocs.forEach((targetId) => {
       if (targetId && targetId !== userId) next.add(targetId);
     });
     onOutgoingTargets(next);
@@ -3695,27 +3714,55 @@ export function subscribeToOutgoingFriendRequests(
 
   let unsubFromId: (() => void) | null = null;
   let unsubSenderId: (() => void) | null = null;
+  let unsubRtdbOutgoing: (() => void) | null = null;
 
-  try {
-    unsubFromId = onSnapshot(
-      query(collection(db, 'friendRequests'), where('fromId', '==', userId)),
-      (snap) => handleSnap(snap, fromIdDocs),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
-    );
-  } catch {}
+  if (db) {
+    try {
+      unsubFromId = onSnapshot(
+        query(collection(db, 'friendRequests'), where('fromId', '==', userId)),
+        (snap) => handleSnap(snap, fromIdDocs),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
+      );
+    } catch {}
 
-  try {
-    unsubSenderId = onSnapshot(
-      query(collection(db, 'friendRequests'), where('senderId', '==', userId)),
-      (snap) => handleSnap(snap, senderIdDocs),
-      (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
-    );
-  } catch {}
+    try {
+      unsubSenderId = onSnapshot(
+        query(collection(db, 'friendRequests'), where('senderId', '==', userId)),
+        (snap) => handleSnap(snap, senderIdDocs),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
+      );
+    } catch {}
+  }
+
+  if (rtdb) {
+    try {
+      unsubRtdbOutgoing = onValue(
+        ref(rtdb, `users/${userId}/outgoing_friend_requests`),
+        (snap) => {
+          rtdbOutgoingDocs.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([targetId, raw]: [string, any]) => {
+              if (raw && typeof raw === 'object' && raw.status === 'pending') {
+                const resolvedTo = String(raw.receiverId || targetId || '');
+                if (resolvedTo && resolvedTo !== userId) {
+                  rtdbOutgoingDocs.set(String(raw.id || `freq_${userId}_${resolvedTo}`), resolvedTo);
+                }
+              }
+            });
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
+  }
 
   const handleMsg = (e: MessageEvent) => {
     if (e.data?.type === 'FRIEND_REQUEST_RESOLVED' && e.data?.requestId) {
       fromIdDocs.delete(String(e.data.requestId));
       senderIdDocs.delete(String(e.data.requestId));
+      rtdbOutgoingDocs.delete(String(e.data.requestId));
       emit();
     }
   };
@@ -3724,6 +3771,7 @@ export function subscribeToOutgoingFriendRequests(
   return () => {
     if (unsubFromId) unsubFromId();
     if (unsubSenderId) unsubSenderId();
+    if (unsubRtdbOutgoing) unsubRtdbOutgoing();
     liveChatBus?.removeEventListener('message', handleMsg);
   };
 }
@@ -3986,7 +4034,20 @@ export async function acceptFriendRequestInDB(
       set(ref(rtdb, `friend_requests/${currentUserId}/${requestId}`), null).catch(() => {});
     }
     set(ref(rtdb, `friend_requests/${friendId}/freq_${currentUserId}_${friendId}`), null).catch(() => {});
+    set(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), null).catch(() => {});
+    set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null).catch(() => {});
   }
+
+  // Notify sender immediately in real time that their friend request was accepted
+  sendUserRealtimeNotification({
+    targetUserId: friendId,
+    actorId: currentUserId,
+    actorName: currentUserData?.name || 'عضو شات مصر',
+    actorAvatar: currentUserData?.avatar || '',
+    kind: 'friend_accept',
+    message: `قبل ${currentUserData?.name || 'عضو شات مصر'} طلب صداقتك! أصبحتما أصدقاء الآن 🎉`,
+    refId: currentUserId,
+  }).catch(() => {});
 
   // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
   try {
@@ -4134,6 +4195,7 @@ export async function declineFriendRequestInDB(
     }
     if (senderId) {
       set(ref(rtdb, `friend_requests/${currentUserId}/freq_${senderId}_${currentUserId}`), null).catch(() => {});
+      set(ref(rtdb, `users/${senderId}/outgoing_friend_requests/${currentUserId}`), null).catch(() => {});
     }
   }
 
@@ -7943,12 +8005,23 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     const likedUsers = st.likedUsers && typeof st.likedUsers === 'object' ? st.likedUsers : (s.likedUsers || {});
     const likesCount = typeof st.likesCount === 'number' ? st.likesCount : likedBy.length;
     const commentsCount = Math.max(Number(s.commentsCount) || 0, Number(st.commentsCount) || 0);
+    const mergedViewers = {
+      ...(s.viewers && typeof s.viewers === 'object' ? s.viewers : {}),
+      ...(st.viewers && typeof st.viewers === 'object' ? st.viewers : {}),
+    };
+    const viewsCount = Math.max(
+      Number(s.viewsCount) || 0,
+      Number(st.viewsCount) || 0,
+      Object.keys(mergedViewers).length
+    );
     return {
       ...s,
       likedBy,
       likedUsers,
       likesCount,
       commentsCount,
+      viewers: mergedViewers,
+      viewsCount,
     };
   };
 
@@ -8245,6 +8318,20 @@ export async function markStoryViewed(storyId: string, viewer: User): Promise<vo
   } catch {}
 
   if (shouldSkipRemote) return;
+
+  if (rtdb) {
+    rtdbRunTransaction(ref(rtdb, `app_config/story_stats/${storyId}`), (cur: any) => {
+      const prev = cur && typeof cur === 'object' ? cur : {};
+      const prevViewers = prev.viewers && typeof prev.viewers === 'object' ? prev.viewers : {};
+      if (prevViewers[viewer.id]) return prev;
+      const nextViewers = { ...prevViewers, [viewer.id]: viewerEntry };
+      return {
+        ...prev,
+        viewers: nextViewers,
+        viewsCount: Math.max(Number(prev.viewsCount) || 0, Object.keys(nextViewers).length),
+      };
+    }).catch(() => {});
+  }
 
   if (db) {
     try {
@@ -9276,6 +9363,12 @@ export function subscribeToForumPosts(
 ): () => void {
   const cleanedForumIds = new Set<string>();
   let rtdbForumStats: Record<string, any> = {};
+  const localForumMap = new Map<string, ForumPost>();
+  const apiForumMap = new Map<string, ForumPost>();
+  const wsForumMap = new Map<string, ForumPost>();
+  const rtdbFeedMap = new Map<string, ForumPost>();
+  const fsForumMap = new Map<string, ForumPost>();
+  let disposed = false;
 
   const isForumPostExpired = (post: { createdAt?: number }, nowTs = getServerNowMs()): boolean => {
     const ts = Number(post?.createdAt) || 0;
@@ -9289,64 +9382,160 @@ export function subscribeToForumPosts(
     const likedUsers = st.likedUsers && typeof st.likedUsers === 'object' ? st.likedUsers : (p.likedUsers || {});
     const likesCount = typeof st.likesCount === 'number' ? st.likesCount : likedBy.length;
     const commentsCount = Math.max(Number(p.commentsCount) || 0, Number(st.commentsCount) || 0);
+    const mergedViewers = {
+      ...(p.viewers && typeof p.viewers === 'object' ? p.viewers : {}),
+      ...(st.viewers && typeof st.viewers === 'object' ? st.viewers : {}),
+    };
+    const viewedSet = new Set<string>([
+      ...(Array.isArray(p.viewedBy) ? p.viewedBy : []),
+      ...(Array.isArray(st.viewedBy) ? st.viewedBy : []),
+      ...Object.keys(mergedViewers),
+    ]);
+    const viewsCount = Math.max(
+      Number(p.viewsCount) || 0,
+      Number(st.viewsCount) || 0,
+      viewedSet.size
+    );
+    const isPinned = typeof st.isPinned === 'boolean' ? st.isPinned : Boolean(p.isPinned);
     return {
       ...p,
       likedBy,
       likedUsers,
       likesCount,
       commentsCount,
+      viewedBy: Array.from(viewedSet),
+      viewers: mergedViewers,
+      viewsCount,
+      isPinned,
+      ...(typeof st.pinnedAt === 'number' && st.pinnedAt > 0
+        ? { pinnedAt: st.pinnedAt }
+        : isPinned && p.pinnedAt
+        ? { pinnedAt: p.pinnedAt }
+        : { pinnedAt: undefined }),
+      ...(typeof st.pinnedBy === 'string' && st.pinnedBy
+        ? { pinnedBy: st.pinnedBy }
+        : isPinned && p.pinnedBy
+        ? { pinnedBy: p.pinnedBy }
+        : { pinnedBy: undefined }),
     };
   };
 
-  const filterDeleted = (list: ForumPost[]) => {
+  const emitMerged = () => {
+    if (disposed) return;
     const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
     const nowTs = getServerNowMs();
-    return list
-      .filter((p) => p?.id && !deleted.has(p.id) && !isForumPostExpired(p, nowTs))
-      .map(mergePostWithStats);
-  };
+    const combined = new Map<string, ForumPost>();
+    [localForumMap, apiForumMap, wsForumMap, rtdbFeedMap, fsForumMap].forEach((src) => {
+      src.forEach((p, id) => {
+        if (!p || !id || deleted.has(id) || isForumPostExpired(p, nowTs)) return;
+        const prev = combined.get(id);
+        combined.set(id, {
+          ...(prev || {}),
+          ...p,
+          commentsCount: Math.max(Number(prev?.commentsCount) || 0, Number(p.commentsCount) || 0),
+          viewsCount: Math.max(Number(prev?.viewsCount) || 0, Number(p.viewsCount) || 0),
+        });
+      });
+    });
 
-  const readLocal = (): ForumPost[] => {
+    const valid = Array.from(combined.values())
+      .map(mergePostWithStats)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
     try {
-      const raw = localStorage.getItem(LOCAL_FORUM_KEY);
-      const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
-      return filterDeleted(parsed)
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        .slice(0, Math.max(pageLimit, 80));
-    } catch {
-      return [];
-    }
-  };
-  const writeLocal = (list: ForumPost[]) => {
-    try {
-      localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(filterDeleted(list).slice(0, 150)));
+      localStorage.setItem(LOCAL_FORUM_KEY, JSON.stringify(valid.slice(0, 150)));
     } catch {}
+    onUpdate(valid.slice(0, Math.max(pageLimit, 80)));
   };
 
-  onUpdate(readLocal());
+  try {
+    const raw = localStorage.getItem(LOCAL_FORUM_KEY);
+    const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
+    parsed.forEach((p) => {
+      if (p?.id) localForumMap.set(p.id, p);
+    });
+  } catch {}
+  emitMerged();
 
   fetch('/api/forum/posts')
-    .then(r => r.json())
+    .then(r => (r.ok ? r.json() : null))
     .then(res => {
-      if (res.ok && Array.isArray(res.posts) && res.posts.length > 0) {
-        writeLocal(res.posts);
-        onUpdate(readLocal());
+      if (res?.ok && Array.isArray(res.posts)) {
+        apiForumMap.clear();
+        res.posts.forEach((p: ForumPost) => {
+          if (p?.id) apiForumMap.set(p.id, p);
+        });
+        emitMerged();
       }
     })
     .catch(() => {});
 
   const unsubSocket = realtimeSocket.subscribeToForumUpdates((post) => {
     if (post?.id) {
-      const current = readLocal();
-      const filtered = current.filter(p => p.id !== post.id);
-      filtered.unshift(post);
-      writeLocal(filtered);
-      onUpdate(readLocal());
+      wsForumMap.set(post.id, post);
+      emitMerged();
     }
   });
 
+  let unsubRtdbFeed: (() => void) | null = null;
   let unsubRtdbForumStats: (() => void) | null = null;
   if (rtdb) {
+    try {
+      unsubRtdbFeed = onValue(
+        ref(rtdb, 'app_config/forum_feed'),
+        (snap) => {
+          rtdbFeedMap.clear();
+          const val = snap.val();
+          const now = getServerNowMs();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([id, raw]: [string, any]) => {
+              if (!raw || typeof raw !== 'object') return;
+              const resolvedCreatedAt =
+                resolveTimestampMs(raw.createdAtMs) ??
+                resolveTimestampMs(raw.createdAt) ??
+                resolveTimestampMs(raw.timestamp) ??
+                now;
+              if (isForumPostExpired({ createdAt: resolvedCreatedAt }, now)) {
+                set(ref(rtdb!, `app_config/forum_feed/${id}`), null).catch(() => {});
+                return;
+              }
+              rtdbFeedMap.set(id, {
+                id,
+                authorId: raw.authorId || '',
+                authorName: raw.authorName || 'عضو',
+                authorAvatar: raw.authorAvatar || '',
+                authorGender: raw.authorGender || 'male',
+                authorCountryFlag: raw.authorCountryFlag || '🇪🇬',
+                authorVipBadge: raw.authorVipBadge || '',
+                authorRole: raw.authorRole || 'member',
+                authorVerified: Boolean(raw.authorVerified || raw.authorRole === 'owner'),
+                text: raw.text || '',
+                imageUrl: raw.imageUrl || undefined,
+                isPinned: Boolean(raw.isPinned),
+                pinnedAt: typeof raw.pinnedAt === 'number' ? raw.pinnedAt : undefined,
+                pinnedBy: raw.pinnedBy || undefined,
+                likedBy: Array.isArray(raw.likedBy) ? raw.likedBy : [],
+                likedUsers: raw.likedUsers && typeof raw.likedUsers === 'object' ? raw.likedUsers : {},
+                likesCount: Number(raw.likesCount) || (Array.isArray(raw.likedBy) ? raw.likedBy.length : 0),
+                commentsCount: Number(raw.commentsCount) || 0,
+                viewsCount: Math.max(
+                  Number(raw.viewsCount) || 0,
+                  raw.viewers && typeof raw.viewers === 'object' ? Object.keys(raw.viewers).length : 0,
+                  Array.isArray(raw.viewedBy) ? raw.viewedBy.length : 0
+                ),
+                viewedBy: Array.isArray(raw.viewedBy) ? raw.viewedBy : [],
+                viewers: raw.viewers && typeof raw.viewers === 'object' ? raw.viewers : {},
+                mentions: Array.isArray(raw.mentions) ? raw.mentions : [],
+                createdAt: resolvedCreatedAt,
+              });
+            });
+          }
+          emitMerged();
+        },
+        () => {}
+      );
+    } catch {}
+
     try {
       unsubRtdbForumStats = onValue(
         ref(rtdb, 'app_config/forum_stats'),
@@ -9354,7 +9543,7 @@ export function subscribeToForumPosts(
           const val = snap.val();
           if (val && typeof val === 'object') {
             rtdbForumStats = val;
-            onUpdate(readLocal());
+            emitMerged();
           }
         },
         () => {}
@@ -9370,65 +9559,61 @@ export function subscribeToForumPosts(
       unsubFirestore = onSnapshot(
         q,
         (snapshot) => {
-          if (snapshot.metadata?.fromCache && snapshot.empty && readLocal().length > 0) {
+          if (snapshot.metadata?.fromCache && snapshot.empty && (fsForumMap.size > 0 || rtdbFeedMap.size > 0 || localForumMap.size > 0)) {
             return;
           }
           const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
           const nowFallback = getServerNowMs();
           let cleanupCount = 0;
-          const list: ForumPost[] = snapshot.docs
-            .map((d) => {
-              const data = d.data({ serverTimestamps: 'estimate' }) || {};
-              const resolvedCreatedAt =
-                resolveTimestampMs(data.createdAtMs) ??
-                resolveTimestampMs(data.createdAt) ??
-                resolveTimestampMs(data.timestamp) ??
-                nowFallback;
-              return mergePostWithStats({
-                id: data.id || d.id,
-                authorId: data.authorId || '',
-                authorName: data.authorName || 'عضو',
-                authorAvatar: data.authorAvatar || '',
-                authorGender: data.authorGender || 'male',
-                authorCountryFlag: data.authorCountryFlag || '🇪🇬',
-                authorVipBadge: data.authorVipBadge || '',
-                authorRole: data.authorRole || 'member',
-                authorVerified: Boolean(data.authorVerified || data.authorRole === 'owner'),
-                text: data.text || '',
-                imageUrl: data.imageUrl || undefined,
-                isPinned: Boolean(data.isPinned),
-                pinnedAt: typeof data.pinnedAt === 'number' ? data.pinnedAt : undefined,
-                pinnedBy: data.pinnedBy || undefined,
-                likedBy: Array.isArray(data.likedBy) ? data.likedBy : [],
-                likedUsers: data.likedUsers && typeof data.likedUsers === 'object' ? data.likedUsers : {},
-                likesCount: Number(data.likesCount) || (Array.isArray(data.likedBy) ? data.likedBy.length : 0),
-                commentsCount: Number(data.commentsCount) || 0,
-                viewsCount: Math.max(
-                  Number(data.viewsCount) || 0,
-                  data.viewers && typeof data.viewers === 'object' ? Object.keys(data.viewers).length : 0,
-                  Array.isArray(data.viewedBy) ? data.viewedBy.length : 0
-                ),
-                viewedBy: Array.isArray(data.viewedBy) ? data.viewedBy : [],
-                viewers: data.viewers && typeof data.viewers === 'object' ? data.viewers : {},
-                mentions: Array.isArray(data.mentions) ? data.mentions : [],
-                createdAt: resolvedCreatedAt
-              });
-            })
-            .filter((p) => {
-              if (!p.id || deleted.has(p.id)) return false;
-              if (isForumPostExpired(p, nowFallback)) {
-                if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(p.id) && cleanupCount < 4) {
-                  cleanedForumIds.add(p.id);
-                  cleanupCount++;
-                  deleteDoc(doc(db!, 'forum_posts', p.id)).catch(() => {});
-                }
-                return false;
+          fsForumMap.clear();
+          snapshot.docs.forEach((d) => {
+            const data = d.data({ serverTimestamps: 'estimate' }) || {};
+            const resolvedCreatedAt =
+              resolveTimestampMs(data.createdAtMs) ??
+              resolveTimestampMs(data.createdAt) ??
+              resolveTimestampMs(data.timestamp) ??
+              nowFallback;
+            const post: ForumPost = {
+              id: data.id || d.id,
+              authorId: data.authorId || '',
+              authorName: data.authorName || 'عضو',
+              authorAvatar: data.authorAvatar || '',
+              authorGender: data.authorGender || 'male',
+              authorCountryFlag: data.authorCountryFlag || '🇪🇬',
+              authorVipBadge: data.authorVipBadge || '',
+              authorRole: data.authorRole || 'member',
+              authorVerified: Boolean(data.authorVerified || data.authorRole === 'owner'),
+              text: data.text || '',
+              imageUrl: data.imageUrl || undefined,
+              isPinned: Boolean(data.isPinned),
+              pinnedAt: typeof data.pinnedAt === 'number' ? data.pinnedAt : undefined,
+              pinnedBy: data.pinnedBy || undefined,
+              likedBy: Array.isArray(data.likedBy) ? data.likedBy : [],
+              likedUsers: data.likedUsers && typeof data.likedUsers === 'object' ? data.likedUsers : {},
+              likesCount: Number(data.likesCount) || (Array.isArray(data.likedBy) ? data.likedBy.length : 0),
+              commentsCount: Number(data.commentsCount) || 0,
+              viewsCount: Math.max(
+                Number(data.viewsCount) || 0,
+                data.viewers && typeof data.viewers === 'object' ? Object.keys(data.viewers).length : 0,
+                Array.isArray(data.viewedBy) ? data.viewedBy.length : 0
+              ),
+              viewedBy: Array.isArray(data.viewedBy) ? data.viewedBy : [],
+              viewers: data.viewers && typeof data.viewers === 'object' ? data.viewers : {},
+              mentions: Array.isArray(data.mentions) ? data.mentions : [],
+              createdAt: resolvedCreatedAt
+            };
+            if (!post.id || deleted.has(post.id)) return;
+            if (isForumPostExpired(post, nowFallback)) {
+              if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(post.id) && cleanupCount < 4) {
+                cleanedForumIds.add(post.id);
+                cleanupCount++;
+                deleteDoc(doc(db!, 'forum_posts', post.id)).catch(() => {});
               }
-              return true;
-            })
-            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          writeLocal(list);
-          onUpdate(list.slice(0, Math.max(pageLimit, 80)));
+              return;
+            }
+            fsForumMap.set(post.id, post);
+          });
+          emitMerged();
         },
         (err) => {
           handleFirestoreError(err, OperationType.LIST, 'forum_posts');
@@ -9439,13 +9624,21 @@ export function subscribeToForumPosts(
 
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'FORUM_POSTS_CHANGED') {
-      onUpdate(readLocal());
+      try {
+        const raw = localStorage.getItem(LOCAL_FORUM_KEY);
+        const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
+        localForumMap.clear();
+        parsed.forEach((p) => {
+          if (p?.id) localForumMap.set(p.id, p);
+        });
+      } catch {}
+      emitMerged();
     }
   };
   const handleLocalSync = (e: Event) => {
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'FORUM_POSTS_CHANGED') {
-      onUpdate(readLocal());
+      handleBus({ data: { type: 'FORUM_POSTS_CHANGED' } } as MessageEvent);
     }
   };
   liveChatBus?.addEventListener('message', handleBus);
@@ -9454,7 +9647,9 @@ export function subscribeToForumPosts(
   }
 
   return () => {
+    disposed = true;
     if (unsubFirestore) unsubFirestore();
+    if (unsubRtdbFeed) unsubRtdbFeed();
     if (unsubRtdbForumStats) unsubRtdbForumStats();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleBus);
@@ -9509,6 +9704,23 @@ export async function recordForumPostView(postId: string, viewer: User | string)
   } catch {}
 
   if (alreadyCountedOrOwner) return;
+
+  if (rtdb) {
+    rtdbRunTransaction(ref(rtdb, `app_config/forum_stats/${postId}`), (cur: any) => {
+      const prev = cur && typeof cur === 'object' ? cur : {};
+      const prevViewers = prev.viewers && typeof prev.viewers === 'object' ? prev.viewers : {};
+      const prevViewedBy: string[] = Array.isArray(prev.viewedBy) ? [...prev.viewedBy] : [];
+      if (prevViewers[viewerId] || prevViewedBy.includes(viewerId)) return prev;
+      const nextViewers = { ...prevViewers, [viewerId]: viewerEntry };
+      const nextViewedBy = [...prevViewedBy, viewerId];
+      return {
+        ...prev,
+        viewers: nextViewers,
+        viewedBy: nextViewedBy,
+        viewsCount: Math.max(Number(prev.viewsCount) || 0, Object.keys(nextViewers).length, nextViewedBy.length),
+      };
+    }).catch(() => {});
+  }
 
   if (db) {
     try {
@@ -9581,6 +9793,13 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
     });
   }
 
+  // Mirror to RTDB `app_config/forum_feed` so all connected users receive new posts instantly
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `app_config/forum_feed/${id}`), post);
+    } catch {}
+  }
+
   try {
     await fetch('/api/forum/posts', {
       method: 'POST',
@@ -9634,6 +9853,19 @@ export async function toggleForumPostPin(
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
+
+  if (rtdb) {
+    update(ref(rtdb, `app_config/forum_feed/${postId}`), {
+      isPinned: nextPinState,
+      pinnedAt: nextPinState ? pinnedAt : null,
+      pinnedBy: nextPinState ? pinnedBy || 'الإدارة' : null,
+    }).catch(() => {});
+    update(ref(rtdb, `app_config/forum_stats/${postId}`), {
+      isPinned: nextPinState,
+      pinnedAt: nextPinState ? pinnedAt : null,
+      pinnedBy: nextPinState ? pinnedBy || 'الإدارة' : null,
+    }).catch(() => {});
   }
 
   if (db) {
@@ -10000,6 +10232,11 @@ export async function deleteForumPost(postId: string): Promise<void> {
   liveChatBus?.postMessage({ type: 'FORUM_POSTS_CHANGED' });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'FORUM_POSTS_CHANGED' } }));
+  }
+  if (rtdb) {
+    set(ref(rtdb, `app_config/forum_feed/${postId}`), null).catch(() => {});
+    set(ref(rtdb, `app_config/forum_stats/${postId}`), null).catch(() => {});
+    set(ref(rtdb, `messages/forum_${postId}`), null).catch(() => {});
   }
   if (db) {
     try {
@@ -11501,6 +11738,14 @@ export async function markRoomAsReadInDB(
     );
   }
 
+  if (rtdb) {
+    set(ref(rtdb, `users/${userId}/room_read_cursors/${roomId}`), {
+      roomId,
+      lastReadAtMs: resolvedMs,
+      ...(lastMessageId ? { lastMessageId } : {}),
+    }).catch(() => {});
+  }
+
   if (db) {
     try {
       await setDoc(
@@ -11534,6 +11779,8 @@ export function subscribeToPublicRoomsUnreadCounts(
   const defaultMissingCursorMs = Math.max(0, getServerNowMs() - 24 * 60 * 60 * 1000);
   const localKey = `shat_masr_room_read_cursors_${userId}`;
   const cursors: Record<string, number> = {};
+  const fsCursors: Record<string, number> = {};
+  const rtdbCursors: Record<string, number> = {};
   const recentLocalReadBumps: Record<string, { ts: number; at: number }> = {};
   try {
     const raw = localStorage.getItem(localKey);
@@ -11548,12 +11795,30 @@ export function subscribeToPublicRoomsUnreadCounts(
     }
   } catch {}
 
-  const roomMessagesMap = new Map<string, Message[]>();
+  const fsRoomMessagesMap = new Map<string, Message[]>();
+  const rtdbRoomMessagesMap = new Map<string, Message[]>();
   const deletedIdsByRoom = new Map<string, Set<string>>();
   roomIds.forEach((rId) => {
     deletedIdsByRoom.set(rId, readDeletedIdsStorage(`shat_masr_deleted_room_msgs_${rId}`));
   });
-  let cursorsReady = !db;
+  let cursorsReady = !db && !rtdb;
+
+  const syncMergedCursors = () => {
+    roomIds.forEach((rId) => {
+      const bump = recentLocalReadBumps[rId];
+      const fsVal = fsCursors[rId] || 0;
+      const rtdbVal = rtdbCursors[rId] || 0;
+      const bestRemote = Math.max(fsVal, rtdbVal);
+      if (bump && Date.now() - bump.at < 15000) {
+        cursors[rId] = Math.max(bestRemote, bump.ts, cursors[rId] || 0);
+      } else if (bestRemote > 0) {
+        cursors[rId] = Math.max(bestRemote, cursors[rId] || 0);
+      }
+    });
+    try {
+      localStorage.setItem(localKey, JSON.stringify(cursors));
+    } catch {}
+  };
 
   const recomputeAndEmit = () => {
     if (!cursorsReady) return;
@@ -11565,21 +11830,27 @@ export function subscribeToPublicRoomsUnreadCounts(
         return;
       }
       const cursorMs = cursors[rId] && cursors[rId] > 0 ? cursors[rId] : defaultMissingCursorMs;
-      const msgs = roomMessagesMap.get(rId) || [];
+      const mergedById = new Map<string, Message>();
+      (rtdbRoomMessagesMap.get(rId) || []).forEach((m) => {
+        if (m?.id) mergedById.set(m.id, m);
+      });
+      (fsRoomMessagesMap.get(rId) || []).forEach((m) => {
+        if (m?.id) mergedById.set(m.id, m);
+      });
       const deletedSet = deletedIdsByRoom.get(rId);
       let unread = 0;
-      for (const m of msgs) {
-        if (!m) continue;
-        if (deletedSet && deletedSet.has(m.id)) continue;
-        if (m.type === 'join' || m.type === 'system_welcome') continue;
-        if (m.isPrivate || m.type === 'private') continue;
-        if (m.senderId === userId) continue;
-        if (m.expiresAt && m.expiresAt <= now) continue;
+      mergedById.forEach((m) => {
+        if (!m) return;
+        if (deletedSet && deletedSet.has(m.id)) return;
+        if (m.type === 'join' || m.type === 'system_welcome') return;
+        if (m.isPrivate || m.type === 'private') return;
+        if (m.senderId === userId) return;
+        if (m.expiresAt && m.expiresAt <= now) return;
         const ts = Number(m.createdAt || m.timestamp || 0);
         if (ts > cursorMs) {
           unread += 1;
         }
-      }
+      });
       if (unread > 0) {
         counts[rId] = unread;
       }
@@ -11588,59 +11859,35 @@ export function subscribeToPublicRoomsUnreadCounts(
   };
 
   let unsubCursors: (() => void) | null = null;
+  let unsubRtdbCursors: (() => void) | null = null;
   let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   const unsubRooms: (() => void)[] = [];
 
-  if (db) {
-    fallbackTimer = setTimeout(() => {
-      if (!cursorsReady) {
-        cursorsReady = true;
-        recomputeAndEmit();
-      }
-    }, 1200);
+  fallbackTimer = setTimeout(() => {
+    if (!cursorsReady) {
+      cursorsReady = true;
+      recomputeAndEmit();
+    }
+  }, 1200);
 
+  if (db) {
     try {
       unsubCursors = onSnapshot(
         collection(db, 'users', userId, 'room_read_cursors'),
         (snap) => {
-          const now = getServerNowMs();
-          const serverCursorMap: Record<string, number> = {};
           snap.docs.forEach((d) => {
             const data = d.data({ serverTimestamps: 'estimate' }) || {};
             const rId = String(data.roomId || d.id);
             const serverMs = resolveTimestampMs(data.lastReadAt) ?? 0;
             const localMs = Number(data.lastReadAtMs) || 0;
             const bestMs = Math.max(serverMs, localMs);
-            if (bestMs > 0) {
-              serverCursorMap[rId] = bestMs;
+            if (bestMs > (fsCursors[rId] || 0)) {
+              fsCursors[rId] = bestMs;
             }
           });
-          if (!snap.metadata?.fromCache) {
-            // Authoritative server state: honor server cursors + any very recent in-session read bump
-            roomIds.forEach((rId) => {
-              const bump = recentLocalReadBumps[rId];
-              const serverVal = serverCursorMap[rId] || 0;
-              if (bump && Date.now() - bump.at < 15000) {
-                cursors[rId] = Math.max(serverVal, bump.ts);
-              } else if (serverVal > 0) {
-                cursors[rId] = serverVal;
-              } else {
-                delete cursors[rId];
-              }
-            });
-          } else {
-            Object.entries(serverCursorMap).forEach(([rId, bestMs]) => {
-              if (bestMs > (cursors[rId] || 0)) {
-                cursors[rId] = bestMs;
-              }
-            });
-          }
+          syncMergedCursors();
           cursorsReady = true;
-          try {
-            localStorage.setItem(localKey, JSON.stringify(cursors));
-          } catch {}
           recomputeAndEmit();
-          void now;
         },
         (err) => {
           cursorsReady = true;
@@ -11664,7 +11911,7 @@ export function subscribeToPublicRoomsUnreadCounts(
           q,
           (snap) => {
             const mapped = snap.docs.map((d) => mapFirestoreRoomMessage(roomId, d));
-            roomMessagesMap.set(roomId, mapped);
+            fsRoomMessagesMap.set(roomId, mapped);
             recomputeAndEmit();
           },
           (err) => {
@@ -11672,6 +11919,57 @@ export function subscribeToPublicRoomsUnreadCounts(
           }
         );
         unsubRooms.push(unsubRoom);
+      } catch {}
+    });
+  }
+
+  if (rtdb) {
+    try {
+      unsubRtdbCursors = onValue(
+        ref(rtdb, `users/${userId}/room_read_cursors`),
+        (snap) => {
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([rId, raw]: [string, any]) => {
+              const bestMs = Number(raw?.lastReadAtMs ?? raw) || 0;
+              if (bestMs > (rtdbCursors[rId] || 0)) {
+                rtdbCursors[rId] = bestMs;
+              }
+            });
+          }
+          syncMergedCursors();
+          cursorsReady = true;
+          recomputeAndEmit();
+        },
+        () => {}
+      );
+    } catch {}
+
+    roomIds.forEach((roomId) => {
+      if (!rtdb || !roomId) return;
+      try {
+        const roomRtdbQ = rtdbQuery(
+          ref(rtdb, `messages/${roomId}`),
+          orderByChild('timestamp'),
+          limitToLast(60)
+        );
+        const unsubRtdbRoom = onValue(
+          roomRtdbQ,
+          (snap) => {
+            const val = snap.val();
+            const mapped: Message[] = [];
+            if (val && typeof val === 'object') {
+              Object.entries(val).forEach(([mId, raw]: [string, any]) => {
+                if (!raw || typeof raw !== 'object') return;
+                mapped.push(mapRtdbRoomMessage(roomId, mId, raw));
+              });
+            }
+            rtdbRoomMessagesMap.set(roomId, mapped);
+            recomputeAndEmit();
+          },
+          () => {}
+        );
+        unsubRooms.push(unsubRtdbRoom);
       } catch {}
     });
   }
@@ -11702,6 +12000,7 @@ export function subscribeToPublicRoomsUnreadCounts(
   return () => {
     if (fallbackTimer) clearTimeout(fallbackTimer);
     if (unsubCursors) unsubCursors();
+    if (unsubRtdbCursors) unsubRtdbCursors();
     unsubRooms.forEach((u) => {
       try {
         u();
@@ -12526,7 +12825,7 @@ export interface RealtimeUserNotification {
   actorId: string;
   actorName: string;
   actorAvatar?: string;
-  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'room_reply' | 'friend_request' | 'app_update' | 'info';
+  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'forum_mention' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'room_reply' | 'friend_request' | 'friend_accept' | 'app_update' | 'info';
   type?: string;
   message: string;
   refId?: string;
@@ -12539,18 +12838,22 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'forum_like',
   'forum_comment',
   'forum_post',
+  'forum_mention',
   'story_like',
   'story_comment',
   'story',
+  'story_view',
+  'story_follow',
   'room_created',
   'room_reply',
   'friend_request',
+  'friend_accept',
   'app_update',
   'info',
 ]);
 
-const FORUM_NOTIFICATION_KINDS = new Set<string>(['forum_like', 'forum_comment']);
-const STORY_NOTIFICATION_KINDS = new Set<string>(['story_like', 'story_comment']);
+const FORUM_NOTIFICATION_KINDS = new Set<string>(['forum_like', 'forum_comment', 'forum_mention']);
+const STORY_NOTIFICATION_KINDS = new Set<string>(['story_like', 'story_comment', 'story_view']);
 
 const LOCAL_NOTIFS_PREFIX = 'shat_masr_user_notifications_';
 const LOCAL_FORUM_NOTIFS_PREFIX = 'shat_masr_forum_notifications_';

@@ -149,6 +149,8 @@ import {
   subscribeToAdminTicker,
   AdminTickerPayload,
   notifyFriendsRoomCreated,
+  notifyRoomMessageReply,
+  sendUserRealtimeNotification,
   signInWithGoogle,
 } from './services/firebase';
 import {
@@ -2383,12 +2385,20 @@ export default function App() {
           if (!item.id || seenNotifIdsRef.current.has(item.id)) continue;
           seenNotifIdsRef.current.add(item.id);
           if (!item.isRead && (item.createdAt || 0) >= mountThresholdMs && item.message) {
-            const isForumInteractKind = item.kind === 'forum_like' || item.kind === 'forum_comment';
-            const isStoryInteractKind = item.kind === 'story_like' || item.kind === 'story_comment';
+            const isForumInteractKind =
+              item.kind === 'forum_like' ||
+              item.kind === 'forum_comment' ||
+              item.kind === 'forum_mention';
+            const isStoryInteractKind =
+              item.kind === 'story_like' ||
+              item.kind === 'story_comment' ||
+              item.kind === 'story_view' ||
+              item.kind === 'story_follow';
             const isForumPostKind = item.kind === 'forum_post';
             const isStoryPostKind = item.kind === 'story';
             const isRoomCreatedKind = item.kind === 'room_created';
             const isRoomReplyKind = item.kind === 'room_reply';
+            const isFriendAcceptKind = item.kind === 'friend_accept';
 
             const alreadyAlertedViaFeed =
               (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
@@ -2441,6 +2451,26 @@ export default function App() {
                   }
                 },
               });
+            } else if (isFriendAcceptKind) {
+              const friendId = item.actorId || item.refId || '';
+              pushLiveAlertBanner({
+                id: `notif-${item.id}`,
+                senderId: friendId || currentUser.id,
+                senderName: item.actorName || 'صديق جديد',
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: 'الآن • تم قبول الصداقة 🤝',
+                primaryLabel: 'مراسلة',
+                onPrimary: () => {
+                  if (friendId) {
+                    handleOpenIncomingChat({
+                      senderId: friendId,
+                      senderName: item.actorName || 'صديقك',
+                      senderAvatar: item.actorAvatar || '',
+                    });
+                  }
+                },
+              });
             } else if (isRoomCreatedKind) {
               pushLiveAlertBanner({
                 id: `notif-${item.id}`,
@@ -2467,7 +2497,7 @@ export default function App() {
                 senderName: item.actorName || 'عضو شات مصر',
                 senderAvatar: item.actorAvatar || '',
                 preview: item.message,
-                typeBadge: 'الآن • رد على رسالتك في الغرفة',
+                typeBadge: 'الآن • رد أو منشن في الغرفة',
                 primaryLabel: 'فتح الغرفة',
                 onPrimary: () => {
                   const targetRoom = roomsRef.current.find((r) => r.id === targetRoomId);
@@ -2484,8 +2514,10 @@ export default function App() {
               triggerExternalBrowserNotification(
                 item.kind === 'friend_request'
                   ? 'طلب صداقة جديد'
+                  : isFriendAcceptKind
+                  ? `قبل ${item.actorName || 'صديقك'} طلب صداقتك`
                   : isRoomReplyKind
-                  ? `رد ${item.actorName || 'عضو'} على رسالتك`
+                  ? `رد/إشارة من ${item.actorName || 'عضو'} في الغرفة`
                   : isRoomCreatedKind
                   ? `أنشأ ${item.actorName || 'صديقك'} غرفة جديدة`
                   : isStoryPostKind
@@ -2712,18 +2744,21 @@ export default function App() {
   }, [isProfileReady, currentUser.id, liveFriendsList, trulyOnlineUsers, pushLiveAlertBanner, handleOpenIncomingChat]);
 
   const bellNotifications = React.useMemo<RealtimeUserNotification[]>(() => {
-    const allowedForumStoryKinds = new Set([
+    const allowedBellKinds = new Set([
       'forum_like',
       'forum_comment',
       'forum_post',
+      'forum_mention',
       'story_like',
       'story_comment',
       'story',
       'story_view',
       'story_follow',
       'room_created',
+      'room_reply',
+      'friend_accept',
     ]);
-    return realtimeNotifications.filter((n) => n && allowedForumStoryKinds.has(String(n.kind || '')));
+    return realtimeNotifications.filter((n) => n && allowedBellKinds.has(String(n.kind || '')));
   }, [realtimeNotifications]);
 
   const unreadNotificationsCount = React.useMemo(
@@ -2734,12 +2769,26 @@ export default function App() {
   unreadNotificationsCountRef.current = unreadNotificationsCount;
 
   const unreadForumNotificationsCount = React.useMemo(
-    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post')).length,
+    () =>
+      bellNotifications.filter(
+        (n) =>
+          !n.isRead &&
+          (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post' || n.kind === 'forum_mention')
+      ).length,
     [bellNotifications]
   );
 
   const unreadStoryNotificationsCount = React.useMemo(
-    () => bellNotifications.filter((n) => !n.isRead && (n.kind === 'story_like' || n.kind === 'story_comment' || n.kind === 'story')).length,
+    () =>
+      bellNotifications.filter(
+        (n) =>
+          !n.isRead &&
+          (n.kind === 'story_like' ||
+            n.kind === 'story_comment' ||
+            n.kind === 'story' ||
+            n.kind === 'story_view' ||
+            n.kind === 'story_follow')
+      ).length,
     [bellNotifications]
   );
 
@@ -3274,6 +3323,60 @@ export default function App() {
             prev.map(m => (m.id === newMsg.id ? { ...m, status: 'failed' } : m))
           );
         });
+
+      // 2.5. Real-time notifications for room replies & @mentions
+      if (newMsg.type !== 'join' && !newMsg.isPrivate) {
+        const notifiedIds = new Set<string>([currentUser.id]);
+        if (newMsg.replyTo?.senderId && newMsg.replyTo.senderId !== currentUser.id) {
+          notifiedIds.add(newMsg.replyTo.senderId);
+          notifyRoomMessageReply({
+            targetUserId: newMsg.replyTo.senderId,
+            actor: currentUser,
+            roomId: activeRoom.id,
+            roomTitle: activeRoom.title,
+            messageId: newMsg.id,
+            replyText: content,
+          }).catch(() => {});
+        }
+        if (content.includes('@')) {
+          const lowerContent = content.toLowerCase();
+          const candidatePool = [
+            ...roomActiveUsers,
+            ...globalOnlineUsersRef.current,
+            ...allRegisteredUsersRef.current,
+          ];
+          const mentionTargets: User[] = [];
+          const seenMentionIds = new Set<string>();
+          for (const candidate of candidatePool) {
+            if (!candidate?.id || notifiedIds.has(candidate.id) || seenMentionIds.has(candidate.id)) continue;
+            const cName = (candidate.name || '').trim().toLowerCase();
+            const cUser = (candidate.username || '').trim().toLowerCase();
+            if (
+              (cName && cName.length >= 2 && lowerContent.includes(`@${cName}`)) ||
+              (cUser && cUser.length >= 2 && lowerContent.includes(`@${cUser}`))
+            ) {
+              seenMentionIds.add(candidate.id);
+              notifiedIds.add(candidate.id);
+              mentionTargets.push(candidate);
+              if (mentionTargets.length >= 5) break;
+            }
+          }
+          const snippet = content.slice(0, 70);
+          mentionTargets.forEach((target) => {
+            sendUserRealtimeNotification({
+              targetUserId: target.id,
+              actorId: currentUser.id,
+              actorName: currentUser.name || 'عضو شات مصر',
+              actorAvatar: currentUser.avatar || '',
+              kind: 'room_reply',
+              message: snippet
+                ? `أشار إليك ${currentUser.name} في ${activeRoom.title}: "${snippet}"`
+                : `أشار إليك ${currentUser.name} في ${activeRoom.title}`,
+              refId: `${activeRoom.id}::${newMsg.id}`,
+            }).catch(() => {});
+          });
+        }
+      }
 
       // 3. Track Daily Mission, Shared Room Daily Mission, and XP progress
       if (newMsg.type !== 'join') {
@@ -3878,6 +3981,18 @@ export default function App() {
         openFriendRequests();
         return;
       }
+      if (n.kind === 'friend_accept') {
+        const friendId = n.actorId || n.refId || '';
+        if (friendId) {
+          closeAllModals();
+          handleOpenIncomingChat({
+            senderId: friendId,
+            senderName: n.actorName || 'صديقك',
+            senderAvatar: n.actorAvatar || '',
+          });
+        }
+        return;
+      }
       if (n.kind === 'room_created' || n.kind === 'room_reply') {
         closeAllModals();
         const targetRoomId = String(n.refId || '').split('::')[0];
@@ -3889,7 +4004,7 @@ export default function App() {
         }
         return;
       }
-      if (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post') {
+      if (n.kind === 'forum_like' || n.kind === 'forum_comment' || n.kind === 'forum_post' || n.kind === 'forum_mention') {
         closeAllModals();
         setActiveRoom(null);
         setIsLudoFullWindowOpen(false);
@@ -3903,7 +4018,7 @@ export default function App() {
         }
         return;
       }
-      if (n.kind === 'story_like' || n.kind === 'story_comment' || n.kind === 'story') {
+      if (n.kind === 'story_like' || n.kind === 'story_comment' || n.kind === 'story' || n.kind === 'story_view' || n.kind === 'story_follow') {
         closeAllModals();
         setActiveRoom(null);
         setIsLudoFullWindowOpen(false);
@@ -3917,7 +4032,7 @@ export default function App() {
         }
       }
     },
-    [closeAllModals, openFriendRequests, handleSelectRoom]
+    [closeAllModals, openFriendRequests, handleSelectRoom, handleOpenIncomingChat]
   );
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);

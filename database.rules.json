@@ -119,13 +119,28 @@
     "users": {
       ".read": true,
       "$userId": {
-        ".write": true
+        ".write": true,
+        "rtdb_notifications": {
+          "$notifCol": {
+            ".indexOn": ["createdAtMs", "createdAt"]
+          }
+        },
+        "ludo_invites": {
+          ".indexOn": ["status", "createdAtMs"]
+        },
+        "ludo_accepts": {
+          ".indexOn": ["status", "createdAtMs"]
+        },
+        "outgoing_friend_requests": {
+          ".indexOn": ["status", "createdAtMs"]
+        }
       }
     },
     "friend_requests": {
       "$userId": {
         ".read": true,
-        ".write": true
+        ".write": true,
+        ".indexOn": ["createdAt", "createdAtMs", "status"]
       }
     },
     "call_signals": {
@@ -148,7 +163,16 @@
     },
     "app_config": {
       ".read": true,
-      ".write": true
+      ".write": true,
+      "stories_feed": {
+        ".indexOn": ["createdAt", "expiresAt"]
+      },
+      "forum_feed": {
+        ".indexOn": ["createdAt", "isPinned"]
+      },
+      "groups": {
+        ".indexOn": ["lastTimestamp", "createdAt"]
+      }
     },
     "moderation": {
       ".read": true,

@@ -3,72 +3,107 @@ importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 
 
+const FCM_CFG_CACHE = 'shat-masr-fcm-cfg-v1';
+const FCM_CFG_KEY = '/__fcm_cfg__.json';
+
+function computeNotificationTag(data) {
+  if (!data || typeof data !== 'object') return 'shat_masr_push';
+  if (data.senderId) return `dm_${data.senderId}`;
+  if (data.ludoMatchId) return `ludo_${data.ludoMatchId}`;
+  if (data.groupId) return `group_${data.groupId}`;
+  if (data.roomId) return `room_${data.roomId}`;
+  if (data.storyId) return `story_${data.storyId}`;
+  if (data.refId) return `ref_${data.refId}`;
+  return 'shat_masr_push';
+}
+
+function initFirebaseMessagingWithConfig(cfg) {
+  if (!cfg || !cfg.apiKey || !cfg.projectId) return;
+  try {
+    if (!firebase.apps.length) {
+      firebase.initializeApp(cfg);
+      const messaging = firebase.messaging();
+      messaging.onBackgroundMessage((payload) => {
+        const title = payload?.notification?.title || payload?.data?.title || 'شات مصر';
+        const body = payload?.notification?.body || payload?.data?.body || 'لديك رسالة أو إشعار جديد';
+        const data = payload?.data || {};
+        const tag = computeNotificationTag(data);
+        return self.registration.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          data,
+          tag,
+          renotify: true,
+          dir: 'rtl',
+          lang: 'ar',
+        });
+      });
+    }
+  } catch {}
+}
+
+async function persistFirebaseConfig(cfg) {
+  try {
+    const cache = await caches.open(FCM_CFG_CACHE);
+    await cache.put(
+      FCM_CFG_KEY,
+      new Response(JSON.stringify(cfg), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {}
+}
+
+async function ensureFirebaseInitFromCache() {
+  if (firebase.apps.length) return;
+  try {
+    const cache = await caches.open(FCM_CFG_CACHE);
+    const res = await cache.match(FCM_CFG_KEY);
+    if (res) {
+      const cfg = await res.json();
+      initFirebaseMessagingWithConfig(cfg);
+    }
+  } catch {}
+}
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    ensureFirebaseInitFromCache().then(() => self.clients.claim())
+  );
+});
+
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'INIT_FCM_CONFIG' && event.data.config) {
-    try {
-      if (!firebase.apps.length) {
-        firebase.initializeApp(event.data.config);
-        const messaging = firebase.messaging();
-        messaging.onBackgroundMessage((payload) => {
-          const title = payload?.notification?.title || 'شات مصر';
-          const data = payload?.data || {};
-          const tag = data.senderId
-            ? `dm_${data.senderId}`
-            : data.ludoMatchId
-            ? `ludo_${data.ludoMatchId}`
-            : data.groupId
-            ? `group_${data.groupId}`
-            : data.roomId
-            ? `room_${data.roomId}`
-            : data.storyId
-            ? `story_${data.storyId}`
-            : undefined;
-          const options = {
-            body: payload?.notification?.body || 'لديك رسالة أو إشعار جديد',
-            icon: '/pwa-192x192.png',
-            badge: '/pwa-192x192.png',
-            data,
-            ...(tag ? { tag } : {}),
-            dir: 'rtl',
-            lang: 'ar'
-          };
-          self.registration.showNotification(title, options);
-        });
-      }
-    } catch {}
+    initFirebaseMessagingWithConfig(event.data.config);
+    event.waitUntil(persistFirebaseConfig(event.data.config));
   }
 });
 
 self.addEventListener('push', (event) => {
   if (!event.data) return;
-  try {
-    const payload = event.data.json();
-    const title = payload?.notification?.title || payload?.title || 'شات مصر';
-    const body = payload?.notification?.body || payload?.body || 'لديك رسالة جديدة في شات مصر';
-    const data = payload?.data || {};
-    const tag = data.senderId
-      ? `dm_${data.senderId}`
-      : data.ludoMatchId
-      ? `ludo_${data.ludoMatchId}`
-      : data.groupId
-      ? `group_${data.groupId}`
-      : data.roomId
-      ? `room_${data.roomId}`
-      : data.storyId
-      ? `story_${data.storyId}`
-      : undefined;
-    event.waitUntil(
-      self.registration.showNotification(title, {
-        body,
-        icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
-        data,
-        ...(tag ? { tag } : {}),
-        dir: 'rtl',
-        lang: 'ar'
-      })
-    );
-  } catch {}
+  event.waitUntil(
+    (async () => {
+      await ensureFirebaseInitFromCache();
+      try {
+        const payload = event.data.json();
+        const title = payload?.notification?.title || payload?.data?.title || payload?.title || 'شات مصر';
+        const body = payload?.notification?.body || payload?.data?.body || payload?.body || 'لديك رسالة جديدة في شات مصر';
+        const data = payload?.data || {};
+        const tag = computeNotificationTag(data);
+        await self.registration.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          data,
+          tag,
+          renotify: true,
+          dir: 'rtl',
+          lang: 'ar',
+        });
+      } catch {}
+    })()
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

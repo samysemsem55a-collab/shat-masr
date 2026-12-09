@@ -10,7 +10,7 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { onValue, ref, set, update } from 'firebase/database';
+import { get, onValue, ref, runTransaction as rtdbRunTransaction, set, update } from 'firebase/database';
 import { db, handleFirestoreError, OperationType, rtdb } from '../../services/firebase';
 import { realtimeSocket } from '../../services/realtimeSocket';
 import { User } from '../../types/chat';
@@ -462,6 +462,61 @@ export function subscribeToIncomingLudoInvites(
   };
 }
 
+function computeAcceptedMatchPatch(
+  data: any,
+  acceptorUser: User,
+  now: number
+): Partial<LudoMatchState> | null {
+  if (!data || typeof data !== 'object') return null;
+  const seats = Array.isArray(data.seats) ? [...data.seats] : [];
+  let updated = false;
+  const nextSeats = seats.map((s) => {
+    if (s && s.userId === acceptorUser.id) {
+      updated = true;
+      return {
+        ...s,
+        playerType: 'human' as const,
+        name: acceptorUser.name || s.name || 'لاعب',
+        avatar: acceptorUser.avatar || s.avatar || '',
+        role: acceptorUser.role,
+        vipBadge: acceptorUser.vipBadge,
+        country: acceptorUser.country,
+        countryFlag: acceptorUser.countryFlag,
+        joined: true,
+      };
+    }
+    return s;
+  });
+  if (!updated) {
+    const openIdx = nextSeats.findIndex(
+      (s) => s && (!s.joined || s.playerType === 'empty' || s.playerType === 'bot')
+    );
+    if (openIdx >= 0) {
+      nextSeats[openIdx] = {
+        ...nextSeats[openIdx],
+        playerType: 'human',
+        userId: acceptorUser.id,
+        name: acceptorUser.name || 'لاعب',
+        avatar: acceptorUser.avatar || '',
+        role: acceptorUser.role,
+        vipBadge: acceptorUser.vipBadge,
+        country: acceptorUser.country,
+        countryFlag: acceptorUser.countryFlag,
+        joined: true,
+      };
+      updated = true;
+    }
+  }
+  if (!updated) return null;
+  const allHumansReady = nextSeats.every((s) => s.playerType === 'bot' || s.joined);
+  return {
+    seats: nextSeats,
+    status: data.status === 'lobby' && allHumansReady ? 'playing' : data.status,
+    lastActionText: `انضم ${acceptorUser.name || 'لاعب'} إلى طاولة اللودو 🎲`,
+    updatedAt: now,
+  };
+}
+
 export async function respondToLudoInvite(params: {
   userId: string;
   hostId: string;
@@ -509,14 +564,26 @@ export async function respondToLudoInvite(params: {
       realtimeSocket.sendLudoAccept(hostId, acceptPayload);
     } catch {}
 
+    let resolvedMatchPatch: Partial<LudoMatchState> | null = null;
     const writes: Promise<unknown>[] = [];
+
     if (rtdb) {
       writes.push(
         update(ref(rtdb, `users/${userId}/ludo_invites/${matchId}`), {
           status: 'accepted',
           updatedAt: now,
         }).catch(() => {}),
-        set(ref(rtdb, `users/${hostId}/ludo_accepts/${matchId}`), sanitizeForRtdb(acceptPayload)).catch(() => {})
+        set(ref(rtdb, `users/${hostId}/ludo_accepts/${matchId}`), sanitizeForRtdb(acceptPayload)).catch(() => {}),
+        rtdbRunTransaction(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), (current) => {
+          if (!current || typeof current !== 'object') return current;
+          const patch = computeAcceptedMatchPatch(current, acceptorUser, now);
+          if (!patch) return current;
+          resolvedMatchPatch = patch;
+          return sanitizeForRtdb({
+            ...current,
+            ...patch,
+          });
+        }).catch(() => {})
       );
     }
 
@@ -525,76 +592,67 @@ export async function respondToLudoInvite(params: {
       const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
       const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
 
-      const [, snap] = await Promise.all([
-        setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }).catch(() => {}),
-        getDoc(matchRef).catch(() => null),
-      ]);
-
       writes.push(
-        setDoc(acceptRef, acceptPayload).catch(() => {})
+        setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }).catch(() => {}),
+        setDoc(acceptRef, acceptPayload).catch(() => {}),
+        runTransaction(db, async (tx) => {
+          const snap = await tx.get(matchRef);
+          if (!snap.exists()) return;
+          const patch = computeAcceptedMatchPatch(snap.data(), acceptorUser, now);
+          if (!patch) return;
+          resolvedMatchPatch = patch;
+          tx.set(matchRef, patch, { merge: true });
+        }).catch(() => {})
       );
-
-      if (snap && snap.exists()) {
-        const data = snap.data() as LudoMatchState;
-        const seats = Array.isArray(data.seats) ? [...data.seats] : [];
-        let updated = false;
-        const nextSeats = seats.map((s) => {
-          if (s.userId === acceptorUser.id) {
-            updated = true;
-            return {
-              ...s,
-              playerType: 'human' as const,
-              name: acceptorUser.name,
-              avatar: acceptorUser.avatar || '',
-              role: acceptorUser.role,
-              vipBadge: acceptorUser.vipBadge,
-              country: acceptorUser.country,
-              countryFlag: acceptorUser.countryFlag,
-              joined: true,
-            };
-          }
-          return s;
-        });
-        if (!updated) {
-          const openIdx = nextSeats.findIndex((s) => !s.joined || s.playerType === 'empty' || s.playerType === 'bot');
-          if (openIdx >= 0) {
-            nextSeats[openIdx] = {
-              ...nextSeats[openIdx],
-              playerType: 'human',
-              userId: acceptorUser.id,
-              name: acceptorUser.name || 'لاعب',
-              avatar: acceptorUser.avatar || '',
-              role: acceptorUser.role,
-              vipBadge: acceptorUser.vipBadge,
-              country: acceptorUser.country,
-              countryFlag: acceptorUser.countryFlag,
-              joined: true,
-            };
-            updated = true;
-          }
-        }
-        if (updated) {
-          const allHumansReady = nextSeats.every((s) => s.playerType === 'bot' || s.joined);
-          const matchPatch = {
-            seats: nextSeats,
-            status: data.status === 'lobby' && allHumansReady ? 'playing' : data.status,
-            lastActionText: `انضم ${acceptorUser.name} إلى طاولة اللودو 🎲`,
-            updatedAt: now,
-          };
-          if (rtdb) {
-            writes.push(
-              update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(matchPatch)).catch(() => {})
-            );
-          }
-          writes.push(
-            setDoc(matchRef, matchPatch, { merge: true }).catch(() => {})
-          );
-        }
-      }
     }
 
     if (writes.length > 0) {
       await Promise.allSettled(writes);
+    }
+
+    // Fallback cross-backend mirror if match existed only in one backend during transaction
+    if (!resolvedMatchPatch && rtdb) {
+      try {
+        const rtdbSnap = await get(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`));
+        if (rtdbSnap.exists()) {
+          resolvedMatchPatch = computeAcceptedMatchPatch(rtdbSnap.val(), acceptorUser, now);
+        }
+      } catch {}
+    }
+    if (!resolvedMatchPatch && db) {
+      try {
+        const fsSnap = await getDoc(doc(db, 'users', hostId, 'ludo_matches', matchId));
+        if (fsSnap.exists()) {
+          resolvedMatchPatch = computeAcceptedMatchPatch(fsSnap.data(), acceptorUser, now);
+        }
+      } catch {}
+    }
+
+    if (resolvedMatchPatch) {
+      const mirrorWrites: Promise<unknown>[] = [];
+      if (rtdb) {
+        mirrorWrites.push(
+          update(
+            ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`),
+            sanitizeForRtdb(resolvedMatchPatch)
+          ).catch(() => {})
+        );
+      }
+      if (db) {
+        mirrorWrites.push(
+          setDoc(doc(db, 'users', hostId, 'ludo_matches', matchId), resolvedMatchPatch, { merge: true }).catch(() => {})
+        );
+      }
+      sendLudoLiveEvent(
+        hostId,
+        matchId,
+        { type: 'match_patch', actorId: acceptorUser.id },
+        resolvedMatchPatch,
+        [hostId, acceptorUser.id]
+      );
+      if (mirrorWrites.length > 0) {
+        await Promise.allSettled(mirrorWrites);
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);

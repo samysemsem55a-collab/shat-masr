@@ -118,6 +118,7 @@ service cloud.firestore {
         && isValidBoundedText(data, 'userName', 120)
         && isValidBoundedText(data, 'caption', 400)
         && isValidBoundedText(data, 'mediaUrl', 750000)
+        && isValidBoundedText(data, 'imageUrl', 750000)
         && isValidBoundedText(data, 'userAvatar', 750000);
     }
 
@@ -136,6 +137,8 @@ service cloud.firestore {
       return data.size() <= 36
         && isValidBoundedText(data, 'id', 200)
         && isValidBoundedText(data, 'targetUserId', 160)
+        && isValidBoundedText(data, 'recipientId', 160)
+        && isValidBoundedText(data, 'ownerId', 160)
         && isValidBoundedText(data, 'actorId', 160)
         && isValidBoundedText(data, 'actorName', 120)
         && isValidBoundedText(data, 'actorAvatar', 750000)
@@ -193,7 +196,7 @@ service cloud.firestore {
           || isVerifiedOwner());
       allow delete: if isVerifiedOwner();
 
-      // Owner-only PII subcollection (email, phoneNumber)
+      // Owner-only PII & FCM subcollection (email, phoneNumber, push tokens)
       match /private/{docId} {
         allow get: if (isOwnerDocId(userId) || isVerifiedOwner()) && isValidId(docId);
         allow list: if isOwnerDocId(userId) || isVerifiedOwner();
@@ -201,7 +204,10 @@ service cloud.firestore {
           && isValidId(docId)
           && incoming().size() <= 20
           && isValidBoundedText(incoming(), 'email', 200)
-          && isValidBoundedText(incoming(), 'phoneNumber', 32);
+          && isValidBoundedText(incoming(), 'phoneNumber', 32)
+          && isValidBoundedText(incoming(), 'token', 500)
+          && isValidBoundedText(incoming(), 'latestToken', 500)
+          && isValidBoundedText(incoming(), 'deviceId', 120);
         allow delete: if isOwnerDocId(userId) || isVerifiedOwner();
       }
 

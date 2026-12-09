@@ -5,8 +5,14 @@ import * as admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import * as crypto from "crypto";
 
+const RTDB_URL =
+  process.env.FIREBASE_DATABASE_URL ||
+  "https://shatmasr-c7e60-default-rtdb.firebaseio.com";
+
 if (!admin.apps.length) {
-  admin.initializeApp();
+  admin.initializeApp({
+    databaseURL: RTDB_URL,
+  });
 }
 
 const FIRESTORE_DATABASE_ID =
@@ -16,6 +22,72 @@ const FIRESTORE_DATABASE_ID =
 const PRIMARY_OWNER_EMAIL = "samielsayed555@gmail.com";
 
 const db = getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
+const rtdbAdmin = admin.database();
+
+async function dispatchWebPushToUsers(
+  targetUserIds: string[],
+  payload: { title: string; body: string; data?: Record<string, string> }
+): Promise<void> {
+  if (!targetUserIds.length) return;
+  const tokensSet = new Set<string>();
+  const uniqueIds = Array.from(new Set(targetUserIds)).slice(0, 100);
+
+  await Promise.allSettled(
+    uniqueIds.map(async (uid) => {
+      try {
+        const fsSnap = await db.collection("users").doc(uid).collection("private").doc("fcm").get();
+        const fsData = fsSnap.exists ? fsSnap.data() || {} : {};
+        if (typeof fsData.token === "string" && fsData.token.length > 20) {
+          tokensSet.add(fsData.token);
+        }
+        if (Array.isArray(fsData.tokens)) {
+          fsData.tokens.forEach((t: unknown) => {
+            if (typeof t === "string" && t.length > 20) tokensSet.add(t);
+          });
+        }
+      } catch {}
+      try {
+        const rtdbSnap = await rtdbAdmin.ref(`users/${uid}/fcmTokens`).once("value");
+        const val = rtdbSnap.val();
+        if (val && typeof val === "object") {
+          Object.values(val).forEach((entry: any) => {
+            if (entry?.token && typeof entry.token === "string" && entry.token.length > 20) {
+              tokensSet.add(entry.token);
+            }
+          });
+        }
+      } catch {}
+    })
+  );
+
+  const tokens = Array.from(tokensSet).slice(0, 450);
+  if (!tokens.length) return;
+
+  try {
+    await admin.messaging().sendEachForMulticast({
+      tokens,
+      notification: {
+        title: payload.title,
+        body: payload.body,
+      },
+      webpush: {
+        notification: {
+          title: payload.title,
+          body: payload.body,
+          icon: "/pwa-192x192.png",
+          dir: "rtl",
+          lang: "ar",
+        },
+        fcmOptions: {
+          link: "/",
+        },
+      },
+      data: payload.data || {},
+    });
+  } catch (err) {
+    console.warn("dispatchWebPushToUsers notice:", err);
+  }
+}
 
 const ROLE_DEFAULT_BADGES: Record<string, string> = {
   owner: "المالك الحصري 👑",
@@ -148,37 +220,66 @@ export const notifyFriendsOnForumPostCreated = onDocumentCreated(
     if (friendsSnap.empty) return;
 
     const notifId = `forum_post_${postId}`;
-    const createdAt = Date.now();
+    const createdAtMs = Date.now();
     const batch = db.batch();
+    const rtdbUpdates: Record<string, unknown> = {};
+    const recipientIds: string[] = [];
     let count = 0;
 
     for (const friendDoc of friendsSnap.docs) {
       const friendData = friendDoc.data() || {};
       const friendId = String(friendData.friendId || friendDoc.id || "").trim();
       if (!friendId || friendId === authorId) continue;
+      recipientIds.push(friendId);
+      const baseNotif = {
+        id: notifId,
+        targetUserId: friendId,
+        recipientId: friendId,
+        ownerId: friendId,
+        actorId: authorId,
+        actorName: authorName,
+        actorAvatar: authorAvatar,
+        kind: "forum_post",
+        type: "forum_post",
+        title: `نشر ${authorName} منشوراً جديداً`,
+        message: `${authorName}: ${preview}`,
+        body: preview,
+        refId: postId,
+        postId,
+        fromUserId: authorId,
+        fromUserName: authorName,
+        fromUserAvatar: authorAvatar,
+        isRead: false,
+        read: false,
+        createdAtMs,
+      };
       const notifRef = db.collection("users").doc(friendId).collection("notifications").doc(notifId);
       batch.set(
         notifRef,
         {
-          id: notifId,
-          type: "forum_post",
-          title: `نشر ${authorName} منشوراً جديداً`,
-          body: preview,
-          fromUserId: authorId,
-          fromUserName: authorName,
-          fromUserAvatar: authorAvatar,
-          postId,
-          read: false,
-          createdAt,
+          ...baseNotif,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
+      rtdbUpdates[`users/${friendId}/rtdb_notifications/notifications/${notifId}`] = {
+        ...baseNotif,
+        createdAt: createdAtMs,
+      };
       count++;
       if (count >= 400) break;
     }
 
     if (count > 0) {
-      await batch.commit();
+      await Promise.allSettled([
+        batch.commit(),
+        rtdbAdmin.ref().update(rtdbUpdates),
+        dispatchWebPushToUsers(recipientIds, {
+          title: `نشر ${authorName} منشوراً جديداً`,
+          body: preview,
+          data: { kind: "forum_post", postId },
+        }),
+      ]);
     }
   }
 );
@@ -207,37 +308,66 @@ export const notifyFriendsOnStoryCreated = onDocumentCreated(
     if (friendsSnap.empty) return;
 
     const notifId = `story_${storyId}`;
-    const createdAt = Date.now();
+    const createdAtMs = Date.now();
     const batch = db.batch();
+    const rtdbUpdates: Record<string, unknown> = {};
+    const recipientIds: string[] = [];
     let count = 0;
 
     for (const friendDoc of friendsSnap.docs) {
       const friendData = friendDoc.data() || {};
       const friendId = String(friendData.friendId || friendDoc.id || "").trim();
       if (!friendId || friendId === authorId) continue;
+      recipientIds.push(friendId);
+      const baseNotif = {
+        id: notifId,
+        targetUserId: friendId,
+        recipientId: friendId,
+        ownerId: friendId,
+        actorId: authorId,
+        actorName: authorName,
+        actorAvatar: authorAvatar,
+        kind: "story",
+        type: "story",
+        title: `أضاف ${authorName} قصة جديدة`,
+        message: `${authorName}: ${preview}`,
+        body: preview,
+        refId: storyId,
+        storyId,
+        fromUserId: authorId,
+        fromUserName: authorName,
+        fromUserAvatar: authorAvatar,
+        isRead: false,
+        read: false,
+        createdAtMs,
+      };
       const notifRef = db.collection("users").doc(friendId).collection("notifications").doc(notifId);
       batch.set(
         notifRef,
         {
-          id: notifId,
-          type: "story",
-          title: `أضاف ${authorName} قصة جديدة`,
-          body: preview,
-          fromUserId: authorId,
-          fromUserName: authorName,
-          fromUserAvatar: authorAvatar,
-          storyId,
-          read: false,
-          createdAt,
+          ...baseNotif,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
+      rtdbUpdates[`users/${friendId}/rtdb_notifications/notifications/${notifId}`] = {
+        ...baseNotif,
+        createdAt: createdAtMs,
+      };
       count++;
       if (count >= 400) break;
     }
 
     if (count > 0) {
-      await batch.commit();
+      await Promise.allSettled([
+        batch.commit(),
+        rtdbAdmin.ref().update(rtdbUpdates),
+        dispatchWebPushToUsers(recipientIds, {
+          title: `أضاف ${authorName} قصة جديدة`,
+          body: preview,
+          data: { kind: "story", storyId },
+        }),
+      ]);
     }
   }
 );
