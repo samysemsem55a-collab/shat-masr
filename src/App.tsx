@@ -99,7 +99,6 @@ import {
   sendFriendRequest,
   acceptFriendRequestInDB,
   declineFriendRequestInDB,
-  syncCumulativeVisitorsRealtime,
   setRoomBackgroundTheme,
   setRoomLockState,
   subscribeToAllRoomLocks,
@@ -425,10 +424,10 @@ export default function App() {
     }
   });
 
-  // Cumulative Visitors Counter (100% real count from Firestore/server)
+  // Visitors Counter (bound live to total users/accounts count)
   const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(() => {
     try {
-      const saved = localStorage.getItem('shat_masr_cumulative_visitors');
+      const saved = localStorage.getItem('shat_masr_visitors_total_users_v3');
       if (saved) {
         const val = parseInt(saved, 10);
         if (!isNaN(val) && val >= 0) return val;
@@ -522,7 +521,7 @@ export default function App() {
   }, []);
   const [registeredUsersCount, setRegisteredUsersCount] = useState<number>(() => {
     try {
-      const saved = Number(localStorage.getItem('shat_masr_registered_users_count') || '0');
+      const saved = Number(localStorage.getItem('shat_masr_upgraded_members_count_v2') || '0');
       return Number.isFinite(saved) && saved > 0 ? saved : 0;
     } catch {
       return 0;
@@ -547,8 +546,8 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => (paidRegisteredUsers.length > 0 ? paidRegisteredUsers.length : registeredUsersCount),
-    [paidRegisteredUsers.length, registeredUsersCount]
+    () => (allRegisteredUsers.length > 0 ? paidRegisteredUsers.length : registeredUsersCount),
+    [allRegisteredUsers.length, paidRegisteredUsers.length, registeredUsersCount]
   );
 
   // Friend Requests State
@@ -1451,7 +1450,7 @@ export default function App() {
         });
       });
 
-      unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers) => {
+      unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers, hasFirestoreDirectory) => {
         setRegisteredUsersCount((prev) => (prev !== paidCount ? paidCount : prev));
         if (Array.isArray(paidUsers)) {
           setPaidRegisteredUsers(paidUsers);
@@ -1459,8 +1458,23 @@ export default function App() {
         const directoryList = Array.isArray(allUsers) && allUsers.length > 0 ? allUsers : paidUsers;
         if (directoryList && directoryList.length > 0) {
           setAllRegisteredUsers((prev) => {
+            if (!hasFirestoreDirectory && prev.length > directoryList.length) return prev;
             if (directoryList.length <= 1 && prev.length > 1) return prev;
             return directoryList;
+          });
+        }
+        if (Array.isArray(allUsers) && allUsers.length > 0) {
+          const totalUsersCount = allUsers.length;
+          setCumulativeVisitorsCount((prev) => {
+            if (!hasFirestoreDirectory && prev > totalUsersCount) return prev;
+            if (totalUsersCount <= 1 && prev > 1) return prev;
+            if (totalUsersCount === prev) return prev;
+            if (hasFirestoreDirectory) {
+              try {
+                localStorage.setItem('shat_masr_visitors_total_users_v3', String(totalUsersCount));
+              } catch {}
+            }
+            return totalUsersCount;
           });
         }
       });
@@ -1794,52 +1808,7 @@ export default function App() {
     };
   }, []);
 
-  // Track Unique Cumulative Visitor strictly once per device and sync atomically in real time
-  useEffect(() => {
-    const visitedStorageKey = 'shat_masr_unique_visitor_counted_v1';
-    let alreadyCountedOnDevice = false;
-    try {
-      const hasCookie =
-        typeof document !== 'undefined' &&
-        document.cookie.includes('shat_masr_unique_visitor_counted_v1=true');
-      alreadyCountedOnDevice = localStorage.getItem(visitedStorageKey) === 'true' || hasCookie;
-    } catch {}
-    const shouldIncrement = !alreadyCountedOnDevice;
-    if (shouldIncrement) {
-      try {
-        localStorage.setItem(visitedStorageKey, 'true');
-        if (typeof document !== 'undefined') {
-          document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
-        }
-      } catch {}
-    }
-
-    let unsubVisitors: (() => void) | null = null;
-    let disposed = false;
-    const timer = setTimeout(() => {
-      if (disposed) return;
-      unsubVisitors = syncCumulativeVisitorsRealtime(
-        deviceId,
-        shouldIncrement,
-        cumulativeVisitorsCount,
-        (highestCount) => {
-          setCumulativeVisitorsCount((prev) => {
-            if (highestCount === prev) return prev;
-            try {
-              localStorage.setItem('shat_masr_cumulative_visitors', String(highestCount));
-            } catch {}
-            return highestCount;
-          });
-        }
-      );
-    }, 100);
-
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      if (unsubVisitors) unsubVisitors();
-    };
-  }, [deviceId]);
+  // Visitors counter is bound live to total registered/guest users directory (allUsers.length).
 
   // Lightweight Owner/Admin real-time pending decision listener (Payments/VIP upgrades + User Reports)
   const isCurrentAdminOrOwner = isUserAdminOrOwner(currentUser);

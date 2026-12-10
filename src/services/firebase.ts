@@ -2256,122 +2256,204 @@ export async function updateUserActivityStatus(
   return true;
 }
 
-// Shared Firestore `users` + RTDB `presence` multiplexer so multiple views share 1 live Watch target
+// Shared Firestore `users` directory cache (quota-efficient cached getDocs + localStorage snapshot)
 type UsersSnapshotListener = (usersMap: Map<string, User>, meta?: { fromCache: boolean }) => void;
 const sharedFsUsersListeners = new Set<UsersSnapshotListener>();
 const sharedFsUsersCache = new Map<string, User>();
-let sharedFsUsersUnsub: (() => void) | null = null;
+const FS_USERS_DIR_CACHE_KEY = 'shat_masr_fs_users_cache_v1';
+const FS_USERS_DIR_CACHE_TS_KEY = 'shat_masr_fs_users_cache_ts_v1';
+const FS_USERS_DIR_TTL_MS = 5 * 60 * 1000;
+let sharedFsUsersTimer: ReturnType<typeof setInterval> | null = null;
+let sharedFsUsersFetchInFlight = false;
 let sharedFsUsersHasInitial = false;
 let sharedFsUsersLastFromCache = true;
+let sharedFsUsersLastServerFetchAt = 0;
+
+function hydrateSharedFsUsersFromLocalStorage() {
+  if (sharedFsUsersCache.size > 0 || typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(FS_USERS_DIR_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+    parsed.forEach((u: User) => {
+      if (u && u.id) {
+        sharedFsUsersCache.set(u.id, u);
+      }
+    });
+    const savedTs = Number(localStorage.getItem(FS_USERS_DIR_CACHE_TS_KEY) || '0');
+    if (Number.isFinite(savedTs) && savedTs > 0) {
+      sharedFsUsersLastServerFetchAt = savedTs;
+    }
+    if (sharedFsUsersCache.size > 0) {
+      sharedFsUsersHasInitial = true;
+      sharedFsUsersLastFromCache = false;
+    }
+  } catch {}
+}
+
+function persistSharedFsUsersToLocalStorage() {
+  if (typeof localStorage === 'undefined' || sharedFsUsersCache.size === 0) return;
+  try {
+    const compact = Array.from(sharedFsUsersCache.values()).map((u) => ({
+      id: u.id,
+      name: u.name,
+      username: u.username,
+      avatar: typeof u.avatar === 'string' && u.avatar.startsWith('data:') && u.avatar.length > 400 ? '' : (u.avatar || ''),
+      countryFlag: u.countryFlag || '🇪🇬',
+      country: u.country || 'مصر',
+      gender: u.gender || 'male',
+      ...(typeof u.age === 'number' ? { age: u.age } : {}),
+      role: u.role,
+      authProvider: u.authProvider,
+      vipBadge: u.vipBadge || '',
+      ...(u.vipExpiresAt ? { vipExpiresAt: u.vipExpiresAt } : {}),
+      coins: u.coins || 0,
+      earningsEgp: u.earningsEgp || 0,
+      level: u.level || 1,
+      xp: u.xp || 0,
+      verified: Boolean(u.verified),
+      isBanned: Boolean(u.isBanned),
+      isMuted: Boolean(u.isMuted),
+      isGuest: Boolean(u.isGuest),
+      lastSeen: u.lastSeen,
+      status: u.status || 'offline',
+      isOnline: false,
+    }));
+    localStorage.setItem(FS_USERS_DIR_CACHE_KEY, JSON.stringify(compact));
+    localStorage.setItem(FS_USERS_DIR_CACHE_TS_KEY, String(Date.now()));
+  } catch {}
+}
+
+async function fetchSharedFirestoreUsers(force = false) {
+  if (!db || sharedFsUsersFetchInFlight) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!force && isFirestoreQuotaExceeded) return;
+  const now = Date.now();
+  if (
+    !force &&
+    sharedFsUsersCache.size > 1 &&
+    sharedFsUsersLastServerFetchAt > 0 &&
+    now - sharedFsUsersLastServerFetchAt < FS_USERS_DIR_TTL_MS
+  ) {
+    return;
+  }
+
+  sharedFsUsersFetchInFlight = true;
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(1000)));
+    if (snap.empty && sharedFsUsersCache.size > 0) {
+      return;
+    }
+    if (snap.docs.length <= 1 && sharedFsUsersCache.size > 1) {
+      return;
+    }
+    const nowMs = getServerNowMs();
+    sharedFsUsersCache.clear();
+    snap.docs.forEach((docSnap) => {
+      const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+      const lastSeen =
+        resolveTimestampMs(data.updatedAt) ??
+        resolveTimestampMs(data.lastSeenMs ?? data.lastSeen);
+      const googleAuthed = isGoogleAuthenticatedRecord(docSnap.id, data);
+      const vipExpiresAt = Number(data.vipExpiresAt || data.vipActiveUntil || 0) || undefined;
+      const rawRole = data.role === 'super_admin' ? 'admin' : data.role;
+      const isVipExpired = Boolean(
+        rawRole &&
+          String(rawRole).startsWith('vip_') &&
+          vipExpiresAt &&
+          vipExpiresAt > 0 &&
+          vipExpiresAt <= nowMs
+      );
+      const resolvedRole = !googleAuthed
+        ? 'guest'
+        : isVipExpired
+        ? 'member'
+        : rawRole && rawRole !== 'guest'
+        ? rawRole
+        : 'member';
+      sharedFsUsersCache.set(docSnap.id, {
+        id: docSnap.id,
+        name: data.name || (googleAuthed ? 'عضو شات مصر' : 'زائر شات مصر'),
+        username: data.username || 'user',
+        avatar: data.avatar || '',
+        countryFlag: data.countryFlag || '🇪🇬',
+        country: data.country || 'مصر',
+        gender: data.gender || 'male',
+        ...(typeof data.age === 'number' ? { age: data.age } : {}),
+        role: resolvedRole,
+        authProvider: googleAuthed ? 'google' : 'guest',
+        roomsCreatedCount: Number(data.roomsCreatedCount) || 0,
+        vipBadge: resolvedRole === 'guest' ? '' : data.vipBadge || '',
+        ...(data.vipStartedAt ? { vipStartedAt: Number(data.vipStartedAt) } : {}),
+        ...(vipExpiresAt && !isVipExpired ? { vipExpiresAt } : {}),
+        ...(data.vipDurationDays ? { vipDurationDays: Number(data.vipDurationDays) } : {}),
+        coins: Number(data.coins) || 0,
+        earningsEgp: Number(data.earningsEgp) || 0,
+        badges: resolvedRole === 'guest' ? [] : Array.isArray(data.badges) ? data.badges : [],
+        ratingPoints: Number(data.ratingPoints) || 0,
+        giftsReceivedCount: Number(data.giftsReceivedCount) || 0,
+        level: Number(data.level) || 1,
+        xp: Number(data.xp) || 0,
+        verified: Boolean((data.verified || resolvedRole === 'owner') && googleAuthed),
+        zodiacSign: data.zodiacSign || '',
+        profileVisitsCount: Number(data.profileVisitsCount) || 0,
+        isBanned: Boolean(data.isBanned),
+        bannedUntil: typeof data.bannedUntil === 'number' ? data.bannedUntil : null,
+        banReason: data.banReason || '',
+        isMuted: Boolean(data.isMuted),
+        isGuest: !googleAuthed,
+        frameStyle: data.frameStyle || '',
+        profileBanner: data.profileBanner || '',
+        favoriteMusicUrl: data.favoriteMusicUrl || '',
+        bio: data.bio || '',
+        hasCustomName: Boolean(data.hasCustomName),
+        hasCustomAvatar: Boolean(data.hasCustomAvatar),
+        lastSeen,
+        status: data.status || 'offline',
+        isOnline: false
+      } as User);
+    });
+    sharedFsUsersHasInitial = true;
+    sharedFsUsersLastFromCache = false;
+    sharedFsUsersLastServerFetchAt = Date.now();
+    persistSharedFsUsersToLocalStorage();
+    sharedFsUsersListeners.forEach((cb) => {
+      try {
+        cb(new Map(sharedFsUsersCache), { fromCache: false });
+      } catch {}
+    });
+  } catch (e) {
+    handleFirestoreError(e, OperationType.LIST, 'users');
+  } finally {
+    sharedFsUsersFetchInFlight = false;
+  }
+}
 
 function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => void {
+  hydrateSharedFsUsersFromLocalStorage();
   sharedFsUsersListeners.add(listener);
   if (sharedFsUsersHasInitial) {
     try {
       listener(new Map(sharedFsUsersCache), { fromCache: sharedFsUsersLastFromCache });
     } catch {}
   }
-  if (!sharedFsUsersUnsub && db) {
-    try {
-      sharedFsUsersUnsub = onSnapshot(
-        collection(db, 'users'),
-        (snap) => {
-          const isFromCache = Boolean(snap.metadata?.fromCache);
-          if (
-            (isFromCache && snap.empty && sharedFsUsersCache.size > 0) ||
-            (isFromCache && snap.docs.length <= 1 && sharedFsUsersCache.size > 1) ||
-            (typeof navigator !== 'undefined' && navigator.onLine === false && snap.docs.length <= 1 && sharedFsUsersCache.size > 1)
-          ) {
-            return;
-          }
-          sharedFsUsersHasInitial = true;
-          sharedFsUsersLastFromCache = isFromCache;
-          sharedFsUsersCache.clear();
-          const nowMs = getServerNowMs();
-          snap.docs.forEach((docSnap) => {
-            const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-            const lastSeen =
-              resolveTimestampMs(data.updatedAt) ??
-              resolveTimestampMs(data.lastSeenMs ?? data.lastSeen);
-            const googleAuthed = isGoogleAuthenticatedRecord(docSnap.id, data);
-            const vipExpiresAt = Number(data.vipExpiresAt || data.vipActiveUntil || 0) || undefined;
-            const rawRole = data.role === 'super_admin' ? 'admin' : data.role;
-            const isVipExpired = Boolean(
-              rawRole &&
-                String(rawRole).startsWith('vip_') &&
-                vipExpiresAt &&
-                vipExpiresAt > 0 &&
-                vipExpiresAt <= nowMs
-            );
-            const resolvedRole = !googleAuthed
-              ? 'guest'
-              : isVipExpired
-              ? 'member'
-              : rawRole && rawRole !== 'guest'
-              ? rawRole
-              : 'member';
-            sharedFsUsersCache.set(docSnap.id, {
-              id: docSnap.id,
-              name: data.name || (googleAuthed ? 'عضو شات مصر' : 'زائر شات مصر'),
-              username: data.username || 'user',
-              avatar: data.avatar || '',
-              countryFlag: data.countryFlag || '🇪🇬',
-              country: data.country || 'مصر',
-              gender: data.gender || 'male',
-              ...(typeof data.age === 'number' ? { age: data.age } : {}),
-              role: resolvedRole,
-              authProvider: googleAuthed ? 'google' : 'guest',
-              roomsCreatedCount: Number(data.roomsCreatedCount) || 0,
-              vipBadge: resolvedRole === 'guest' ? '' : data.vipBadge || '',
-              ...(data.vipStartedAt ? { vipStartedAt: Number(data.vipStartedAt) } : {}),
-              ...(vipExpiresAt && !isVipExpired ? { vipExpiresAt } : {}),
-              ...(data.vipDurationDays ? { vipDurationDays: Number(data.vipDurationDays) } : {}),
-              coins: Number(data.coins) || 0,
-              earningsEgp: Number(data.earningsEgp) || 0,
-              badges: resolvedRole === 'guest' ? [] : Array.isArray(data.badges) ? data.badges : [],
-              ratingPoints: Number(data.ratingPoints) || 0,
-              giftsReceivedCount: Number(data.giftsReceivedCount) || 0,
-              level: Number(data.level) || 1,
-              xp: Number(data.xp) || 0,
-              verified: Boolean((data.verified || resolvedRole === 'owner') && googleAuthed),
-              zodiacSign: data.zodiacSign || '',
-              profileVisitsCount: Number(data.profileVisitsCount) || 0,
-              isBanned: Boolean(data.isBanned),
-              bannedUntil: typeof data.bannedUntil === 'number' ? data.bannedUntil : null,
-              banReason: data.banReason || '',
-              isMuted: Boolean(data.isMuted),
-              isGuest: !googleAuthed,
-              frameStyle: data.frameStyle || '',
-              profileBanner: data.profileBanner || '',
-              favoriteMusicUrl: data.favoriteMusicUrl || '',
-              bio: data.bio || '',
-              hasCustomName: Boolean(data.hasCustomName),
-              hasCustomAvatar: Boolean(data.hasCustomAvatar),
-              lastSeen,
-              status: data.status || 'offline',
-              isOnline: false
-            } as User);
-          });
-          sharedFsUsersListeners.forEach((cb) => {
-            try {
-              cb(new Map(sharedFsUsersCache), { fromCache: isFromCache });
-            } catch {}
-          });
-        },
-        (e) => {
-          handleFirestoreError(e, OperationType.LIST, 'users');
-        }
-      );
-    } catch {}
+
+  fetchSharedFirestoreUsers(false).catch(() => {});
+
+  if (!sharedFsUsersTimer && db) {
+    sharedFsUsersTimer = setInterval(() => {
+      if (sharedFsUsersListeners.size > 0) {
+        fetchSharedFirestoreUsers(false).catch(() => {});
+      }
+    }, FS_USERS_DIR_TTL_MS);
   }
 
   return () => {
     sharedFsUsersListeners.delete(listener);
-    if (sharedFsUsersListeners.size === 0 && sharedFsUsersUnsub) {
-      sharedFsUsersUnsub();
-      sharedFsUsersUnsub = null;
-      sharedFsUsersHasInitial = false;
-      sharedFsUsersCache.clear();
+    if (sharedFsUsersListeners.size === 0 && sharedFsUsersTimer) {
+      clearInterval(sharedFsUsersTimer);
+      sharedFsUsersTimer = null;
     }
   };
 }
@@ -8200,15 +8282,20 @@ export function subscribeToAllRoomsOnlineCounts(
 }
 
 export function subscribeToRegisteredUsersCount(
-  onUpdate: (registeredCount: number, registeredUsers: User[], allUsers?: User[]) => void
+  onUpdate: (
+    registeredCount: number,
+    registeredUsers: User[],
+    allUsers?: User[],
+    hasFirestoreDirectory?: boolean
+  ) => void
 ): () => void {
-  const cacheKey = 'shat_masr_registered_users_count';
+  const cacheKey = 'shat_masr_upgraded_members_count_v2';
   let lastCount = 0;
   try {
     const saved = Number(localStorage.getItem(cacheKey) || '0');
     if (Number.isFinite(saved) && saved > 0) {
       lastCount = saved;
-      onUpdate(lastCount, [], []);
+      onUpdate(lastCount, [], [], false);
     }
   } catch {}
 
@@ -8223,7 +8310,9 @@ export function subscribeToRegisteredUsersCount(
     fsUsersMap.forEach((u, id) => combined.set(id, { ...(combined.get(id) || {}), ...u }));
 
     const allUsers = Array.from(combined.values());
-    const registeredUsers = allUsers.filter((u) => {
+    const hasFirestoreDirectory = fsUsersMap.size >= 2 || (fsHasServer && fsUsersMap.size > 0);
+    const normalizedOwnerEmail = PRIMARY_OWNER_EMAIL.toLowerCase().trim();
+    const upgradedUsers = allUsers.filter((u) => {
       if (!u || !u.id) return false;
       const isGuestRec =
         u.role === 'guest' ||
@@ -8231,31 +8320,44 @@ export function subscribeToRegisteredUsersCount(
         u.authProvider === 'guest' ||
         String(u.id).startsWith('guest_');
       if (isGuestRec) return false;
+
+      const userEmail = String((u as any).email || '').toLowerCase().trim();
+      let effectiveRole =
+        userEmail === normalizedOwnerEmail
+          ? 'owner'
+          : (u.role as string) === 'super_admin'
+          ? 'admin'
+          : u.role;
+
       const exp = Number((u as any).vipExpiresAt || (u as any).vipActiveUntil || 0);
-      if (String(u.role || '').startsWith('vip_') && exp > 0 && exp <= nowMs) {
-        u.role = 'member';
+      if (String(effectiveRole || '').startsWith('vip_') && exp > 0 && exp <= nowMs) {
+        effectiveRole = 'member';
       }
-      return true;
+      u.role = effectiveRole as User['role'];
+
+      return isPaidMembershipRole(effectiveRole);
     });
 
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (!fsHasServer && registeredUsers.length === 0 && lastCount > 0) {
+    if (!hasFirestoreDirectory && lastCount > 0 && upgradedUsers.length < lastCount) {
       return;
     }
     const nextCount =
-      fsHasServer && isBrowserOnline
-        ? registeredUsers.length
-        : Math.max(lastCount, registeredUsers.length);
+      hasFirestoreDirectory && isBrowserOnline
+        ? upgradedUsers.length
+        : Math.max(lastCount, upgradedUsers.length);
     lastCount = nextCount;
     try {
-      localStorage.setItem(cacheKey, String(nextCount));
+      if (hasFirestoreDirectory || nextCount > 0) {
+        localStorage.setItem(cacheKey, String(nextCount));
+      }
     } catch {}
-    onUpdate(nextCount, registeredUsers, allUsers);
+    onUpdate(nextCount, upgradedUsers, allUsers, hasFirestoreDirectory);
   };
 
   const unsubFs = subscribeSharedFirestoreUsers((usersMap, meta) => {
     fsUsersMap = usersMap;
-    if (meta && !meta.fromCache) {
+    if ((meta && !meta.fromCache) || usersMap.size >= 2) {
       fsHasServer = true;
     }
     emitMembers();
@@ -8271,7 +8373,9 @@ export function subscribeToRegisteredUsersCount(
           rtdbUsersMap = new Map<string, User>();
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
-              const p = entry?.live_profile || entry;
+              const p =
+                entry?.live_profile ||
+                (entry && typeof entry === 'object' && entry.name && entry.id ? entry : null);
               if (!p || typeof p !== 'object') return;
               const resolvedId = String(p.id || uid);
               const isGuestRec =

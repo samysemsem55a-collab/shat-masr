@@ -468,7 +468,8 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         liveUsers.forEach((u) => {
           if (u?.id) deduped.set(u.id, u);
         });
-        setUsersList(Array.from(deduped.values()));
+        const nextList = Array.from(deduped.values());
+        setUsersList((prev) => (nextList.length <= 1 && prev.length > 1 ? prev : nextList));
       }
     });
     return () => unsubUsers();

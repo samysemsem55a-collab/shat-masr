@@ -134,137 +134,28 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
     <div
       dir="rtl"
       lang="ar"
-      className="relative min-h-[100dvh] w-full overflow-x-hidden overflow-y-auto flex flex-col justify-between text-[#231B12] select-none bg-[#E7DEC8]"
+      className="relative h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-[#D6C19B] text-[#231B12] select-none"
     >
-      {/* Bright Daylight Nile Backdrop Layer */}
-      <div
+      {/* Atmospheric Backdrop for Desktop / Wide Screens */}
+      <img
+        src="/assets/aistudio/1796880327175_3fcfb0ab.jpg"
+        alt=""
         aria-hidden="true"
-        className="absolute inset-0 bg-cover bg-center scale-[1.03] brightness-110 contrast-95 saturate-110"
-        style={{ backgroundImage: "url('/assets/wallpapers/nature_nile_sunset.jpg')" }}
+        className="hidden sm:block absolute inset-0 w-full h-full object-cover scale-110 blur-2xl brightness-95 saturate-110 pointer-events-none"
       />
 
-      {/* Harmonious Golden Daylight Sky + Sunlit Nile Haze */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-b from-[#CFDFED]/92 via-[#EFE8D6]/62 via-45% to-[#D8C5A0]/58"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-[55%] bg-[radial-gradient(ellipse_at_top,rgba(255,250,234,0.88)_0%,rgba(247,237,211,0.45)_52%,rgba(247,237,211,0)_85%)]"
-      />
+      {/* Full-Screen Responsive Welcome Frame (Edge-to-Edge on Mobile, Centered Card on Desktop) */}
+      <div className="relative z-10 w-full h-full sm:w-[min(92vw,430px)] sm:h-[min(94dvh,860px)] sm:rounded-[28px] overflow-hidden sm:shadow-[0_24px_70px_rgba(35,24,10,0.38)] flex flex-col justify-end">
+        <img
+          src="/assets/aistudio/1796880327175_3fcfb0ab.jpg"
+          alt="شات مصر - مجتمع الدردشة المصري"
+          className="absolute inset-0 w-full h-full object-cover object-[50%_24%] pointer-events-none select-none"
+        />
 
-      {/* Sunlit Giza Pyramids, Palm Banks, White-Sailed Nile Feluccas & Calm River */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 1200 720"
-        preserveAspectRatio="xMidYMax slice"
-        className="absolute inset-0 w-full h-full pointer-events-none"
-      >
-        <defs>
-          <linearGradient id="dayPyramidsMain" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#D8B685" stopOpacity="0.92" />
-            <stop offset="100%" stopColor="#B8905E" stopOpacity="0.95" />
-          </linearGradient>
-          <linearGradient id="dayPyramidsShade" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#A98253" stopOpacity="0.88" />
-            <stop offset="100%" stopColor="#8B663D" stopOpacity="0.92" />
-          </linearGradient>
-          <linearGradient id="dayNileWater" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#E9DEC8" stopOpacity="0.82" />
-            <stop offset="48%" stopColor="#C8C4B4" stopOpacity="0.86" />
-            <stop offset="100%" stopColor="#8E8774" stopOpacity="0.82" />
-          </linearGradient>
-          <linearGradient id="bankSand" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#C7A473" stopOpacity="0.92" />
-            <stop offset="100%" stopColor="#8A673D" stopOpacity="0.95" />
-          </linearGradient>
-        </defs>
-
-        {/* Soft Desert Haze Band */}
-        <rect x="0" y="315" width="1200" height="75" fill="#EDE1CA" opacity="0.52" />
-
-        {/* Far-bank Pyramids of Giza */}
-        <polygon points="390,348 535,205 680,348" fill="url(#dayPyramidsMain)" />
-        <polygon points="535,205 680,348 592,348" fill="url(#dayPyramidsShade)" />
-        <polygon points="275,348 395,240 515,348" fill="url(#dayPyramidsMain)" opacity="0.92" />
-        <polygon points="395,240 515,348 440,348" fill="url(#dayPyramidsShade)" opacity="0.85" />
-        <polygon points="620,348 708,266 796,348" fill="url(#dayPyramidsMain)" opacity="0.88" />
-
-        {/* Distant Nile Riverbanks & Greenery */}
-        <path d="M0,345 Q280,334 600,346 T1200,342 L1200,372 L0,372 Z" fill="#6F7A4D" opacity="0.72" />
-        <ellipse cx="145" cy="340" rx="85" ry="18" fill="#5D6B3E" opacity="0.72" />
-        <ellipse cx="1055" cy="336" rx="95" ry="20" fill="#5D6B3E" opacity="0.72" />
-
-        {/* Nile River Surface & Ripples */}
-        <rect x="0" y="365" width="1200" height="355" fill="url(#dayNileWater)" />
-        <line x1="120" y1="430" x2="420" y2="430" stroke="#FFF9EC" strokeWidth="2" opacity="0.42" />
-        <line x1="680" y1="465" x2="1040" y2="465" stroke="#FFF9EC" strokeWidth="2" opacity="0.38" />
-        <line x1="280" y1="518" x2="880" y2="518" stroke="#FFF9EC" strokeWidth="2.5" opacity="0.35" />
-
-        {/* Left Felucca Sailboat */}
-        <g transform="translate(155,346)">
-          <path d="M0,74 L92,74 L76,88 L14,88 Z" fill="#5C442E" />
-          <path d="M44,8 L88,70 L44,70 Z" fill="#FAF6EB" opacity="0.96" />
-          <path d="M44,12 L16,66 L44,66 Z" fill="#EDE4D0" opacity="0.9" />
-          <line x1="44" y1="6" x2="44" y2="76" stroke="#4D3724" strokeWidth="2.5" />
-        </g>
-
-        {/* Right Felucca Sailboat */}
-        <g transform="translate(955,340)">
-          <path d="M0,76 L96,76 L80,90 L16,90 Z" fill="#5C442E" />
-          <path d="M50,4 L10,70 L50,70 Z" fill="#FAF6EB" opacity="0.96" />
-          <path d="M50,10 L78,66 L50,66 Z" fill="#EDE4D0" opacity="0.9" />
-          <line x1="50" y1="2" x2="50" y2="78" stroke="#4D3724" strokeWidth="2.5" />
-        </g>
-
-        {/* Foreground Sandy Nile Banks */}
-        <path d="M0,635 Q180,655 340,720 L0,720 Z" fill="url(#bankSand)" opacity="0.9" />
-        <path d="M1200,645 Q1020,665 860,720 L1200,720 Z" fill="url(#bankSand)" opacity="0.9" />
-      </svg>
-
-      {/* Main Content Container */}
-      <div className="relative z-10 w-full max-w-md sm:max-w-lg mx-auto flex-1 flex flex-col items-center justify-between px-4 sm:px-6 pt-6 sm:pt-9 pb-6 sm:pb-8 text-center">
-        {/* Upper Section: Centered Official Logo + 3D Metallic Gold Title + Clear Intro Copy */}
-        <div className="flex flex-col items-center space-y-2.5 mt-1">
-          <div className="w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center drop-shadow-[0_12px_24px_rgba(68,45,10,0.28)]">
-            <img
-              src={officialBrandIcon}
-              alt="شعار شات مصر الرسمي"
-              className="w-full h-full object-contain"
-            />
-          </div>
-
-          <h1
-            className="text-[44px] sm:text-5xl font-black leading-tight tracking-tight bg-gradient-to-b from-[#FFE684] via-[#F2B729] to-[#C27B0F] bg-clip-text text-transparent"
-            style={{
-              WebkitTextStroke: '1px rgba(133, 82, 10, 0.35)',
-              filter: 'drop-shadow(0 3px 6px rgba(95, 58, 8, 0.34))',
-            }}
-          >
-            شات مصر
-          </h1>
-
-          <p className="text-[13.5px] sm:text-[15.5px] font-black text-[#261D13] leading-relaxed max-w-sm px-1 [text-shadow:0_1px_10px_rgba(255,252,244,0.95)]">
-            شات مصر هو مجتمع دردشة مصري يجمع أصدقاء من كل المحافظات في مكان واحد آمن وسريع • تواصل صوتي وكتابي مباشر، غرف دردشة جماعية، فعاليات وألعاب لودو حية طوال اليوم
-          </p>
-        </div>
-
-        {/* Middle Section: 3 Warm Ivory Cream-Gold Floating Feature Cards */}
-        <div className="w-full max-w-[235px] sm:max-w-[260px] mx-auto flex flex-col items-stretch justify-center gap-2.5 my-4">
-          {['دردشة فورية', 'غرف صوتية', 'سريع وآمن'].map((feature) => (
-            <div
-              key={feature}
-              className="w-full px-4 py-2.5 rounded-2xl bg-[#F9F4E8]/88 backdrop-blur-sm border border-[#C79A3B]/65 text-[15px] sm:text-base font-black text-[#251C12] tracking-tight text-center shadow-[0_6px_16px_rgba(68,45,10,0.16)]"
-            >
-              {feature}
-            </div>
-          ))}
-        </div>
-
-        {/* Bottom Section: Metallic Gold Guest Entry + Frosted Cream Google Sign-In */}
-        <div className="w-full space-y-2.5 mb-1">
+        {/* Bottom Action Dock */}
+        <div className="relative z-10 w-full bg-gradient-to-t from-[#9A784B] via-[#AE8D5F]/98 via-[82%] to-transparent pt-7 pb-[max(0.875rem,env(safe-area-inset-bottom))] px-4 sm:px-5 space-y-2.5">
           {errorMsg && (
-            <div className="p-2.5 rounded-2xl bg-amber-950/90 border border-amber-400/60 text-amber-100 text-xs font-bold shadow-md">
+            <div className="p-2.5 rounded-2xl bg-amber-950/92 border border-amber-400/60 text-amber-100 text-xs font-bold text-center shadow-lg">
               🛡️ {errorMsg}
             </div>
           )}
@@ -273,7 +164,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             type="button"
             onClick={handleOpenGuestModal}
             disabled={entering || googleLoading}
-            className="w-full py-3.5 sm:py-4 px-6 rounded-2xl bg-gradient-to-b from-[#FFE07A] via-[#F2B729] to-[#CE8814] hover:from-[#FFE898] hover:to-[#DC961D] text-[#241502] font-black text-lg sm:text-xl shadow-[0_8px_22px_rgba(145,92,12,0.35)] border border-[#FFF5C8] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
+            className="w-full py-3 sm:py-3.5 px-6 rounded-2xl bg-gradient-to-b from-[#FFE07A] via-[#F2B729] to-[#CE8814] hover:from-[#FFE898] hover:to-[#DC961D] text-[#241502] font-black text-lg sm:text-xl shadow-[0_8px_22px_rgba(145,92,12,0.35)] border border-[#FFF5C8] flex items-center justify-center active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
           >
             الدخول كزائر
           </button>
@@ -282,7 +173,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             type="button"
             onClick={handleGoogleLogin}
             disabled={entering || googleLoading}
-            className="w-full py-3.5 px-5 rounded-2xl bg-[#F8F3E7]/90 hover:bg-[#FCF9F1] border border-[#D4C29F] backdrop-blur-sm text-[#241B12] text-sm sm:text-base font-black flex items-center justify-center gap-2.5 shadow-[0_6px_16px_rgba(60,42,18,0.16)] active:scale-[0.98] transition cursor-pointer disabled:opacity-60"
+            className="w-full py-3 px-5 rounded-2xl bg-[#F5EFE3]/95 hover:bg-[#FCF9F1] border border-[#E6DAC2] text-[#241B12] text-sm sm:text-base font-black flex items-center justify-center gap-2.5 shadow-[0_6px_16px_rgba(60,42,18,0.18)] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-60"
           >
             <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
