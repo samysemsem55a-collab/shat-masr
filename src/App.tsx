@@ -152,6 +152,9 @@ import {
   notifyRoomMessageReply,
   sendUserRealtimeNotification,
   signInWithGoogle,
+  updatePresenceCurrentPage,
+  subscribeToOwnerBroadcast,
+  OwnerBroadcastPayload,
 } from './services/firebase';
 import {
   captureReferralFromUrl,
@@ -663,6 +666,10 @@ export default function App() {
   const [isRemoteBannerDismissed, setIsRemoteBannerDismissed] = useState(false);
   const [activeAdminTicker, setActiveAdminTicker] = useState<AdminTickerPayload | null>(null);
   const [dismissedTickerId, setDismissedTickerId] = useState<string | null>(null);
+  const [activeOwnerBroadcast, setActiveOwnerBroadcast] = useState<OwnerBroadcastPayload | null>(null);
+  const [dismissedBroadcastId, setDismissedBroadcastId] = useState<string | null>(null);
+  const seenBroadcastIdRef = useRef<string | null>(null);
+  const liveFriendsSetRef = useRef<Set<string>>(new Set());
   const processedGlobalGiftKeysRef = useRef<Set<string>>(new Set());
   const [privateChatDraft, setPrivateChatDraft] = useState<string | null>(null);
   const [openSupportRequested, setOpenSupportRequested] = useState(false);
@@ -959,14 +966,46 @@ export default function App() {
   useEffect(() => {
     if (!isProfileReady) return;
     const unsub = subscribeToUserProfile(currentUser.id, (profileUpdate) => {
-      const wasBanned = isUserBannedNow(currentUserRef.current);
-      const mergedCheck = { ...currentUserRef.current, ...profileUpdate };
+      const prevUser = currentUserRef.current;
+      const wasBanned = isUserBannedNow(prevUser);
+      const wasMuted = Boolean(prevUser.isMuted);
+      const prevKickedAt = Number(prevUser.kickedAt || 0);
+      const nextKickedAt = Number(profileUpdate.kickedAt || 0);
+      const mergedCheck = { ...prevUser, ...profileUpdate };
       const nowBanned = isUserBannedNow(mergedCheck);
       if (!wasBanned && nowBanned) {
         if (activeRoomRef.current) {
           setActiveRoom(null);
         }
+        sounds.playAdminNotice();
         toast.error('تم حظر حسابك بواسطة الإدارة ولا يمكنك دخول الغرف أو الإرسال 🚫');
+      }
+      if (nextKickedAt > prevKickedAt && nextKickedAt > 0) {
+        if (activeRoomRef.current) {
+          setActiveRoom(null);
+        }
+        sounds.playAdminNotice();
+        toast.error(
+          profileUpdate.kickReason
+            ? `تم طردك من الغرفة (${profileUpdate.kickReason}) 🚪`
+            : 'تم طردك من الغرفة بواسطة الإدارة 🚪'
+        );
+      }
+      if (!wasMuted && Boolean(mergedCheck.isMuted) && !nowBanned) {
+        sounds.playAdminNotice();
+        toast.warning('تم كتم حسابك بواسطة الإدارة — يمكنك القراءة والاستماع فقط 🔇');
+      }
+      if (
+        prevUser.role &&
+        mergedCheck.role &&
+        prevUser.role !== mergedCheck.role &&
+        ['admin', 'owner', 'vip_bronze', 'vip_silver', 'vip_gold', 'vip_diamond'].includes(String(mergedCheck.role))
+      ) {
+        if (mergedCheck.role === 'admin' || mergedCheck.role === 'owner' || !mergedCheck.vipStartedAt) {
+          sounds.playPromotion();
+          const rankLabel = mergedCheck.rank || mergedCheck.vipBadge || (mergedCheck.role === 'admin' ? 'مشرف عام 🛡️' : 'VIP');
+          toast.success(`مبروك! تمت ترقية حسابك إلى ${rankLabel} 🎉`);
+        }
       }
       const vipInfo = getVipDurationInfo(mergedCheck);
       const isPaidVipRole = ['vip_bronze', 'vip_silver', 'vip_gold', 'vip_diamond'].includes(
@@ -985,7 +1024,7 @@ export default function App() {
             };
             const rName = labelMap[String(mergedCheck.role)] || 'VIP';
             setVipCelebrationRankName(rName);
-            sounds.playGiftFanfare();
+            sounds.playPromotion();
             confetti({
               particleCount: 80,
               spread: 95,
@@ -1158,11 +1197,45 @@ export default function App() {
     }
   }, [isProfileReady, currentUser.id, currentUser.dataSaverMode]);
 
-  // Update Firebase presence currentRoom & mark offline on tab close
+  // Update Firebase presence currentRoom & currentPage & subscribe to global Owner broadcasts
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
     updatePresenceCurrentRoom(currentUser.id, activeRoom?.id || null).catch(() => {});
-  }, [isProfileReady, currentUser.id, activeRoom?.id]);
+    const pageKey = activeRoom?.id ? `room:${activeRoom.id}` : isLudoFullWindowOpen ? 'ludo' : currentTab;
+    updatePresenceCurrentPage(currentUser.id, pageKey);
+  }, [isProfileReady, currentUser.id, activeRoom?.id, isLudoFullWindowOpen, currentTab]);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id) return;
+    let isBaseline = true;
+    const unsub = subscribeToOwnerBroadcast((b) => {
+      setActiveOwnerBroadcast(b);
+      if (b?.id && b.active && b.message) {
+        if (b.id !== seenBroadcastIdRef.current) {
+          const isNewAfterMount = !isBaseline || Date.now() - (b.createdAt || 0) < 25000;
+          seenBroadcastIdRef.current = b.id;
+          setDismissedBroadcastId(null);
+          if (isNewAfterMount && b.senderId !== currentUser.id) {
+            sounds.playBroadcast();
+            pushLiveAlertBanner({
+              id: `owner-bcast-${b.id}`,
+              senderId: b.senderId || currentUser.id,
+              senderName: b.senderName || 'الإدارة العامة',
+              senderAvatar: b.senderAvatar || '',
+              preview: b.message,
+              typeBadge: 'الآن • تعميم عام من الإدارة 📢',
+              primaryLabel: 'حسناً',
+              onPrimary: () => {
+                setDismissedBroadcastId(b.id);
+              },
+            });
+          }
+        }
+      }
+      isBaseline = false;
+    });
+    return () => unsub();
+  }, [isProfileReady, currentUser.id, pushLiveAlertBanner]);
 
   const lastHiddenAtRef = useRef<number>(0);
   const hiddenOfflineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1981,7 +2054,7 @@ export default function App() {
               const firstKey = processedBannerDmIdsRef.current.values().next().value;
               if (firstKey) processedBannerDmIdsRef.current.delete(firstKey);
             }
-            sounds.playNotificationChime();
+            sounds.playPrivateMessageReceived();
             const safeDmPreview = (msgPreview || 'رسالة جديدة').trim().slice(0, 90);
             pushDmBanner({
               id: bannerId,
@@ -2057,7 +2130,7 @@ export default function App() {
                 processedBannerDmIdsRef.current.add(msgIdKey);
                 const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
                 if (dmNotifsEnabled) {
-                  sounds.playNotificationChime();
+                  sounds.playPrivateMessageReceived();
                   pushDmBanner({
                     id: msgIdKey,
                     senderId: rec.senderId,
@@ -2206,7 +2279,7 @@ export default function App() {
             if (prev && prev.id === newest.id) return prev;
             return newest;
           });
-          sounds.playNotificationChime();
+          sounds.playFriendRequest();
           if (typeof document !== 'undefined' && document.hidden) {
             triggerExternalBrowserNotification(
               `طلب صداقة جديد من ${newest.senderName || newest.fromName || 'عضو شات مصر'}`,
@@ -2224,6 +2297,15 @@ export default function App() {
       if (friendReqBannerTimerRef.current) clearTimeout(friendReqBannerTimerRef.current);
     };
   }, [currentUser.id, isProfileReady, reconcileEpoch]);
+
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id || typeof window === 'undefined') return;
+    const onLocalAccept = () => {
+      sounds.playFriendAccept();
+    };
+    window.addEventListener('shatmasr:friend_accepted_local', onLocalAccept);
+    return () => window.removeEventListener('shatmasr:friend_accepted_local', onLocalAccept);
+  }, [currentUser.id, isProfileReady]);
 
   // Dedicated onSnapshot listener: Real-time Room Invitations (works inside active room & anywhere)
   useEffect(() => {
@@ -2293,7 +2375,7 @@ export default function App() {
       if (next) {
         setIncomingLudoInvite((prev) => {
           if (prev?.matchId !== next.matchId) {
-            sounds.playNotificationChime();
+            sounds.playLudoInvite();
           }
           return next;
         });
@@ -2309,7 +2391,7 @@ export default function App() {
         const newest = accepts.find((a) => !seenLudoAcceptIdsRef.current.has(a.matchId));
         if (!newest) return;
         seenLudoAcceptIdsRef.current.add(newest.matchId);
-        sounds.playNotificationChime();
+        sounds.playLudoInvite();
         toast.success(`🎲 قبل ${newest.acceptorName} دعوتك! انطلقت طاولة اللودو`);
         markLudoAcceptSeen(currentUser.id, newest.matchId).catch(() => {});
         setAcceptedLudoMatchRef({ hostId: currentUser.id, matchId: newest.matchId });
@@ -2329,7 +2411,7 @@ export default function App() {
         if (dismissedLudoInviteIdsRef.current.has(rawInv.matchId)) return;
         setIncomingLudoInvite((prev) => {
           if (prev?.matchId !== rawInv.matchId) {
-            sounds.playNotificationChime();
+            sounds.playLudoInvite();
           }
           return rawInv;
         });
@@ -2385,6 +2467,12 @@ export default function App() {
           if (!item.id || seenNotifIdsRef.current.has(item.id)) continue;
           seenNotifIdsRef.current.add(item.id);
           if (!item.isRead && (item.createdAt || 0) >= mountThresholdMs && item.message) {
+            const isLikeKind = item.kind === 'forum_like' || item.kind === 'story_like';
+            const isCommentKind =
+              item.kind === 'forum_comment' ||
+              item.kind === 'story_comment' ||
+              item.kind === 'forum_mention' ||
+              item.kind === 'room_reply';
             const isForumInteractKind =
               item.kind === 'forum_like' ||
               item.kind === 'forum_comment' ||
@@ -2399,13 +2487,41 @@ export default function App() {
             const isRoomCreatedKind = item.kind === 'room_created';
             const isRoomReplyKind = item.kind === 'room_reply';
             const isFriendAcceptKind = item.kind === 'friend_accept';
+            const isPromotionKind = item.kind === 'promotion';
+            const isBroadcastKind = item.kind === 'broadcast';
+            const isAdminNoticeKind =
+              item.kind === 'admin_notice' ||
+              item.kind === 'admin_mute' ||
+              item.kind === 'admin_ban' ||
+              item.kind === 'admin_kick' ||
+              item.kind === 'admin_coins';
 
             const alreadyAlertedViaFeed =
               (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
               (isStoryPostKind && item.refId && seenLiveStoryIdsRef.current.has(item.refId));
 
             if (!alreadyAlertedViaFeed) {
-              sounds.playNotificationChime();
+              if (isLikeKind) {
+                sounds.playLike();
+              } else if (isCommentKind) {
+                sounds.playComment();
+              } else if (isStoryPostKind) {
+                sounds.playNewStory();
+              } else if (isForumPostKind) {
+                sounds.playNewForumPost();
+              } else if (isFriendAcceptKind) {
+                sounds.playFriendAccept();
+              } else if (isPromotionKind) {
+                sounds.playPromotion();
+              } else if (isBroadcastKind) {
+                sounds.playBroadcast();
+              } else if (isAdminNoticeKind) {
+                sounds.playAdminNotice();
+              } else if (item.kind === 'friend_request') {
+                sounds.playFriendRequest();
+              } else {
+                sounds.playNotificationChime();
+              }
             }
 
             if (isForumPostKind && item.refId) {
@@ -2508,6 +2624,29 @@ export default function App() {
                   }
                 },
               });
+            } else if (isPromotionKind || isBroadcastKind || isAdminNoticeKind) {
+              pushLiveAlertBanner({
+                id: `notif-${item.id}`,
+                senderId: item.actorId || currentUser.id,
+                senderName: item.actorName || 'الإدارة العامة',
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: isPromotionKind
+                  ? 'الآن • ترقية حساب 👑'
+                  : isBroadcastKind
+                  ? 'الآن • تعميم إداري عام 📢'
+                  : item.kind === 'admin_coins'
+                  ? 'الآن • تحديث الرصيد 🪙'
+                  : 'الآن • تنبيه إداري 🛡️',
+                primaryLabel: item.kind === 'admin_coins' ? 'المحفظة' : 'عرض',
+                onPrimary: () => {
+                  if (item.kind === 'admin_coins') {
+                    openWallet();
+                  } else {
+                    openNotifications();
+                  }
+                },
+              });
             }
 
             if (typeof document !== 'undefined' && document.hidden) {
@@ -2516,6 +2655,12 @@ export default function App() {
                   ? 'طلب صداقة جديد'
                   : isFriendAcceptKind
                   ? `قبل ${item.actorName || 'صديقك'} طلب صداقتك`
+                  : isPromotionKind
+                  ? 'مبروك! ترقية حسابك في شات مصر'
+                  : isBroadcastKind
+                  ? 'تعميم عام من إدارة شات مصر'
+                  : isAdminNoticeKind
+                  ? 'تنبيه إداري من شات مصر'
                   : isRoomReplyKind
                   ? `رد/إشارة من ${item.actorName || 'عضو'} في الغرفة`
                   : isRoomCreatedKind
@@ -2588,15 +2733,17 @@ export default function App() {
         seenLiveForumPostIdsRef.current.add(post.id);
         if (post.authorId === currentUser.id) continue;
         if ((post.createdAt || 0) < onlineSinceMs) continue;
+        // Notify via banner/sound ONLY for friends while public forum feed remains visible to everyone
+        if (!liveFriendsSetRef.current.has(post.authorId)) continue;
         const snippet = (post.text || '').trim() || (post.imageUrl ? 'أضاف صورة جديدة في المنتدى 📸' : 'منشور جديد في المنتدى');
-        sounds.playNotificationChime();
+        sounds.playNewForumPost();
         pushLiveAlertBanner({
           id: `forum-post-${post.id}`,
           senderId: post.authorId,
-          senderName: post.authorName || 'عضو شات مصر',
+          senderName: post.authorName || 'صديقك',
           senderAvatar: post.authorAvatar || '',
           preview: snippet.slice(0, 90),
-          typeBadge: 'الآن • منشور جديد بالمنتدى',
+          typeBadge: 'الآن • منشور جديد من صديق',
           primaryLabel: 'مشاهدة',
           onPrimary: () => {
             closeAllModals();
@@ -2626,18 +2773,20 @@ export default function App() {
         seenLiveStoryIdsRef.current.add(story.id);
         if (story.userId === currentUser.id) continue;
         if ((story.createdAt || 0) < onlineSinceMs) continue;
+        // Notify via banner/sound ONLY for friends while public stories remain visible to everyone
+        if (!liveFriendsSetRef.current.has(story.userId)) continue;
         const previewText =
           story.mediaType === 'image'
             ? 'نشر قصة مصورة جديدة 📸'
             : (story.caption || '').trim().slice(0, 80) || 'نشر قصة جديدة ✨';
-        sounds.playNotificationChime();
+        sounds.playNewStory();
         pushLiveAlertBanner({
           id: `story-${story.id}`,
           senderId: story.userId,
-          senderName: story.userName || 'عضو شات مصر',
+          senderName: story.userName || 'صديقك',
           senderAvatar: story.userAvatar || '',
           preview: previewText,
-          typeBadge: 'الآن • قصة جديدة',
+          typeBadge: 'الآن • قصة جديدة من صديق',
           primaryLabel: 'مشاهدة',
           onPrimary: () => {
             closeAllModals();
@@ -2677,7 +2826,14 @@ export default function App() {
     }
     const unsubFriends = subscribeToFriendsList(currentUser.id, (loaded) => {
       friendsListLoadedRef.current = true;
-      setLiveFriendsList(Array.isArray(loaded) ? loaded : []);
+      const safe = Array.isArray(loaded) ? loaded : [];
+      const nextIds = new Set<string>();
+      safe.forEach((f) => {
+        const fid = f?.friendId || f?.id;
+        if (fid && fid !== currentUser.id) nextIds.add(fid);
+      });
+      liveFriendsSetRef.current = nextIds;
+      setLiveFriendsList(safe);
     });
     return () => {
       unsubFriends();
@@ -2757,6 +2913,13 @@ export default function App() {
       'room_created',
       'room_reply',
       'friend_accept',
+      'promotion',
+      'broadcast',
+      'admin_notice',
+      'admin_mute',
+      'admin_ban',
+      'admin_kick',
+      'admin_coins',
     ]);
     return realtimeNotifications.filter((n) => n && allowedBellKinds.has(String(n.kind || '')));
   }, [realtimeNotifications]);
@@ -4030,9 +4193,28 @@ export default function App() {
             seq: Date.now(),
           });
         }
+        return;
+      }
+      if (n.kind === 'admin_coins') {
+        closeAllModals();
+        openWallet();
+        return;
+      }
+      if (
+        n.kind === 'promotion' ||
+        n.kind === 'broadcast' ||
+        n.kind === 'admin_notice' ||
+        n.kind === 'admin_mute' ||
+        n.kind === 'admin_ban' ||
+        n.kind === 'admin_kick'
+      ) {
+        closeAllModals();
+        setActiveRoom(null);
+        setIsLudoFullWindowOpen(false);
+        setCurrentTab(n.kind === 'promotion' ? 'profile' : 'home');
       }
     },
-    [closeAllModals, openFriendRequests, handleSelectRoom, handleOpenIncomingChat]
+    [closeAllModals, openFriendRequests, handleSelectRoom, handleOpenIncomingChat, openWallet]
   );
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);
@@ -4993,6 +5175,32 @@ export default function App() {
         </div>
       )}
 
+      {/* Global Live Owner Broadcast Top Bar */}
+      {activeOwnerBroadcast?.active &&
+        activeOwnerBroadcast.message &&
+        activeOwnerBroadcast.id !== dismissedBroadcastId && (
+          <div
+            dir="rtl"
+            className="bg-gradient-to-l from-amber-500 via-yellow-400 to-amber-500 text-slate-950 px-3 sm:px-5 py-2 border-b border-amber-300 shadow-md flex items-center justify-between gap-3 sticky top-0 z-[310]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm sm:text-base shrink-0">📢</span>
+              <span className="text-xs sm:text-sm font-black truncate">
+                {activeOwnerBroadcast.senderName ? `${activeOwnerBroadcast.senderName}: ` : ''}
+                {activeOwnerBroadcast.message}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => activeOwnerBroadcast?.id && setDismissedBroadcastId(activeOwnerBroadcast.id)}
+              aria-label="إغلاق التعميم"
+              className="px-2 py-0.5 rounded-lg bg-amber-950/15 hover:bg-amber-950/25 text-slate-950 text-[11px] font-black shrink-0 cursor-pointer"
+            >
+              إغلاق ✕
+            </button>
+          </div>
+        )}
+
       {/* 2. Main View Routing: Locked inside 100dvh viewport flex container so Header stays permanently pinned */}
       <main
         className={
@@ -5042,6 +5250,14 @@ export default function App() {
               allUsers={allRegisteredUsers}
               friendsList={liveFriendsList}
               reconcileEpoch={reconcileEpoch}
+              activeOwnerBroadcast={
+                activeOwnerBroadcast?.id && activeOwnerBroadcast.id !== dismissedBroadcastId
+                  ? activeOwnerBroadcast
+                  : null
+              }
+              onDismissOwnerBroadcast={() =>
+                activeOwnerBroadcast?.id && setDismissedBroadcastId(activeOwnerBroadcast.id)
+              }
             />
           </SectionErrorBoundary>
         </div>

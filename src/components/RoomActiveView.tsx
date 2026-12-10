@@ -93,7 +93,8 @@ import {
   uploadPrivateChatMedia,
   sendRoomInvitation,
   subscribeToRoomPublicMessageCount,
-  notifyRoomMessageReply
+  notifyRoomMessageReply,
+  kickUserFromRoom
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { formatArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
@@ -1590,7 +1591,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             : prev
         );
         if (latestMsg.type !== 'system_welcome' && latestMsg.type !== 'join' && latestMsg.senderId !== 'system_bot') {
-          sounds.playMessageReceived();
+          sounds.playGeneralMessageReceived();
         }
         const isIncomingPrivate = latestMsg.type === 'private' || Boolean(latestMsg.isPrivate);
         const isIncomingGift =
@@ -2245,11 +2246,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
   const handleKickUser = (userId: string, userName: string) => {
     if (!isModerator) return;
-    sounds.playMicToggle(false);
-    setBannedUserIds(prev => [...prev, userId]);
+    sounds.playAdminNotice();
+    setBannedUserIds(prev => (prev.includes(userId) ? prev : [...prev, userId]));
     const updated = (room.speakers || []).map(s => s.user?.id === userId ? { ...s, user: null, isMuted: true, isTalking: false } : s);
     onUpdateSpeakers(updated);
     setIsModeratorPanelOpen(false);
+    kickUserFromRoom({
+      targetUserId: userId,
+      targetUserName: userName,
+      roomId: room.id,
+      roomTitle: room.title,
+      actor: currentUser,
+    }).catch(() => {});
     onSendMessage({
       roomId: room.id,
       senderId: currentUser.id,
@@ -4421,7 +4429,19 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                   onClick={async () => {
                     const target = activeContextMenu.msg;
                     setActiveContextMenu(null);
-                    await adminUpdateUser(target.senderId, { isMuted: true });
+                    await adminUpdateUser(
+                      target.senderId,
+                      { isMuted: true },
+                      {
+                        actorId: currentUser.id,
+                        actorName: currentUser.name,
+                        actorAvatar: currentUser.avatar,
+                        targetUserName: target.senderName,
+                        reason: `كتم من غرفة ${room.title}`,
+                        actionType: 'mute_user',
+                      }
+                    );
+                    sounds.playAdminNotice();
                     toast.warning(`تم كتم ${target.senderName} 🔇`);
                   }}
                   className="py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-black flex items-center justify-center gap-1 cursor-pointer"
@@ -4446,7 +4466,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                   onClick={async () => {
                     const target = activeContextMenu.msg;
                     setActiveContextMenu(null);
-                    await adminUpdateUser(target.senderId, { isBanned: true });
+                    await adminUpdateUser(
+                      target.senderId,
+                      { isBanned: true, banReason: `حظر من غرفة ${room.title}` },
+                      {
+                        actorId: currentUser.id,
+                        actorName: currentUser.name,
+                        actorAvatar: currentUser.avatar,
+                        targetUserName: target.senderName,
+                        reason: `حظر من غرفة ${room.title}`,
+                        actionType: 'ban_user',
+                      }
+                    );
                     handleKickUser(target.senderId, target.senderName);
                     toast.security(`تم حظر ${target.senderName} نهائياً 🚫`);
                   }}

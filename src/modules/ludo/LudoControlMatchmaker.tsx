@@ -56,7 +56,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
         isQueuedRef.current = false;
         setIsQueued(false);
         setIsPairing(false);
-        sounds.playNotificationChime();
+        sounds.playLudoInvite();
         toast.success(
           selfEntry.pairedWithName
             ? `⚡ تم التوصيل مع ${selfEntry.pairedWithName}! انطلقت الطاولة`
@@ -92,7 +92,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
                 consumedMatchIdsRef.current.add(ref.matchId);
                 isQueuedRef.current = false;
                 setIsQueued(false);
-                sounds.playNotificationChime();
+                sounds.playLudoInvite();
                 toast.success(`⚡ تم التوصيل مع ${candidate.name}!`);
                 onMatchFound(ref);
               }
@@ -167,7 +167,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
         consumedMatchIdsRef.current.add(ref.matchId);
         setIsQueued(false);
-        sounds.playNotificationChime();
+        sounds.playLudoInvite();
         toast.success(`⚡ بدأت مواجهة عشوائية (${desiredPlayerCount} لاعبين) ضد ${entry.name}!`);
         onMatchFound(ref);
       } else {

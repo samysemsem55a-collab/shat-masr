@@ -80,6 +80,11 @@ export interface User {
   streakDays?: number;
   lastLoginDateKey?: string;
   referredBy?: string;
+  currentPage?: string | null;
+  rank?: string;
+  nameColor?: string;
+  kickedAt?: number;
+  kickReason?: string;
 }
 
 export interface ChatWallpaper {

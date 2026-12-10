@@ -80,6 +80,53 @@ function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
       iconBgClass: 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
     };
   }
+  if (kind === 'promotion') {
+    return {
+      icon: '👑',
+      catLabel: 'ترقية',
+      title: 'ترقية رتبة جديدة',
+      badgeClass: 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700',
+      accentBorderClass: 'border-r-4 border-r-amber-500',
+      iconBgClass: 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700',
+    };
+  }
+  if (kind === 'broadcast') {
+    return {
+      icon: '📢',
+      catLabel: 'إعلان إداري',
+      title: 'تعميم عام من الإدارة',
+      badgeClass: 'bg-indigo-100 text-indigo-900 border-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-200 dark:border-indigo-700',
+      accentBorderClass: 'border-r-4 border-r-indigo-500',
+      iconBgClass: 'bg-indigo-100/90 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700',
+    };
+  }
+  if (kind === 'admin_coins') {
+    return {
+      icon: '🪙',
+      catLabel: 'الكوينز',
+      title: 'تحديث رصيد الكوينز',
+      badgeClass: 'bg-yellow-100 text-yellow-900 border-yellow-300 dark:bg-yellow-950/70 dark:text-yellow-200 dark:border-yellow-700',
+      accentBorderClass: 'border-r-4 border-r-yellow-500',
+      iconBgClass: 'bg-yellow-100/90 dark:bg-yellow-950/60 border-yellow-300 dark:border-yellow-700',
+    };
+  }
+  if (kind === 'admin_kick' || kind === 'admin_mute' || kind === 'admin_ban' || kind === 'admin_notice') {
+    return {
+      icon: kind === 'admin_mute' ? '🔇' : kind === 'admin_ban' ? '🚫' : kind === 'admin_kick' ? '🚪' : '🛡️',
+      catLabel: 'إداري',
+      title:
+        kind === 'admin_kick'
+          ? 'طرد من الغرفة'
+          : kind === 'admin_mute'
+          ? 'تحديث حالة الكتم'
+          : kind === 'admin_ban'
+          ? 'تقييد الحساب'
+          : 'تنبيه إداري',
+      badgeClass: 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-950/70 dark:text-rose-200 dark:border-rose-800',
+      accentBorderClass: 'border-r-4 border-r-rose-500',
+      iconBgClass: 'bg-rose-100/90 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800',
+    };
+  }
   if (kind === 'app_update') {
     return {
       icon: '🚀',

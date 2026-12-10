@@ -232,6 +232,308 @@ class SoundController {
     } catch {}
   }
 
+  // 1. Private message received — warm crystalline two-note bubble chime
+  playPrivateMessageReceived() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [
+        { freq: 783.99, t: 0.0, dur: 0.16, vol: 0.34 },
+        { freq: 1174.66, t: 0.075, dur: 0.22, vol: 0.36 },
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.linearRampToValueAtTime(n.vol, now + n.t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.01);
+      });
+    } catch {}
+  }
+
+  // 2. General room message received — subtle soft wooden/bubble pop
+  playGeneralMessageReceived() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(466.16, now);
+      osc.frequency.exponentialRampToValueAtTime(622.25, now + 0.09);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } catch {}
+  }
+
+  // 3. Friend request received — warm ascending doorbell chime
+  playFriendRequest() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [587.33, 739.99, 987.77].forEach((freq, idx) => {
+        const start = now + idx * 0.09;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.35, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.29);
+      });
+    } catch {}
+  }
+
+  // 4. Friend request accepted — bright joyful four-note resolution
+  playFriendAccept() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+        const start = now + idx * 0.07;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.32, start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.27);
+      });
+    } catch {}
+  }
+
+  // 5. Like received — sweet high harmonic sparkle pop
+  playLike() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [987.77, 1479.98].forEach((freq, idx) => {
+        const start = now + idx * 0.055;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.28, start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.19);
+      });
+    } catch {}
+  }
+
+  // 6. Comment received — crisp conversational double-tap marimba chime
+  playComment() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [698.46, 932.33].forEach((freq, idx) => {
+        const start = now + idx * 0.08;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.32, start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.19);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.2);
+      });
+    } catch {}
+  }
+
+  // 7. New friend story — airy harp pentatonic shimmer
+  playNewStory() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [659.25, 783.99, 987.77, 1318.51].forEach((freq, idx) => {
+        const start = now + idx * 0.055;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.25, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.35);
+      });
+    } catch {}
+  }
+
+  // 8. New friend forum post — warm resonant bell chord
+  playNewForumPost() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [587.33, 880, 1174.66].forEach((freq, idx) => {
+        const start = now + idx * 0.085;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.32, start + 0.014);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.33);
+      });
+    } catch {}
+  }
+
+  // 9. Ludo invite — playful rhythmic game challenge arpeggio
+  playLudoInvite() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [
+        { freq: 523.25, t: 0.0, dur: 0.14 },
+        { freq: 659.25, t: 0.08, dur: 0.14 },
+        { freq: 783.99, t: 0.16, dur: 0.16 },
+        { freq: 1046.5, t: 0.25, dur: 0.28 },
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(n.freq, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.linearRampToValueAtTime(0.16, now + n.t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.02);
+      });
+    } catch {}
+  }
+
+  // 10. Rank promotion — celebratory royal fanfare sweep
+  playPromotion() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [
+        { freq: 392.0, t: 0.0, dur: 0.18 },
+        { freq: 493.88, t: 0.1, dur: 0.18 },
+        { freq: 587.33, t: 0.2, dur: 0.2 },
+        { freq: 783.99, t: 0.32, dur: 0.55 },
+        { freq: 987.77, t: 0.36, dur: 0.52 },
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.linearRampToValueAtTime(0.36, now + n.t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.02);
+      });
+    } catch {}
+  }
+
+  // 11. Owner global broadcast — bright herald announcement chime
+  playBroadcast() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [
+        { freq: 659.25, t: 0.0, dur: 0.24 },
+        { freq: 987.77, t: 0.11, dur: 0.28 },
+        { freq: 1318.51, t: 0.22, dur: 0.48 },
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.linearRampToValueAtTime(0.38, now + n.t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.02);
+      });
+    } catch {}
+  }
+
+  // 12. Admin moderation notice (kick / mute / ban / warning / coins) — clear double alert tone
+  playAdminNotice() {
+    if (this.isNotifSoundMuted()) return;
+    try {
+      const ctx = this.getContext();
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      [
+        { freq: 587.33, t: 0.0, dur: 0.18 },
+        { freq: 440.0, t: 0.16, dur: 0.28 },
+      ].forEach((n) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.freq, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.linearRampToValueAtTime(0.4, now + n.t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now + n.t);
+        osc.stop(now + n.t + n.dur + 0.02);
+      });
+    } catch {}
+  }
+
   private scheduleRingOsc(
     ctx: AudioContext,
     out: AudioNode,

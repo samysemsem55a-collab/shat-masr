@@ -2,7 +2,6 @@ import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { 
   getFirestore, 
   initializeFirestore,
-  enableNetwork,
   collection, 
   doc, 
   setDoc, 
@@ -318,11 +317,10 @@ export async function recoverFirebaseNetwork(forceResume: boolean = false): Prom
         goOnline(rtdb);
       } catch {}
     }
-    if (db) {
-      try {
-        await enableNetwork(db);
-      } catch {}
-    }
+    // Note: Do NOT call bare enableNetwork(db) without a prior disableNetwork(db);
+    // Firestore manages WebChannel stream restarts internally via ConnectivityMonitor,
+    // and calling enableNetwork(db) on an active WriteStream resets PersistentStream.state
+    // to Initial mid-flight, triggering INTERNAL ASSERTION FAILED (ID: da08).
   }
 }
 
@@ -503,6 +501,7 @@ export function subscribeToRoomPresence(
       status: user.status === 'offline' ? 'online' : (user.status || 'online'),
       currentRoom: roomId,
       isOnline: true,
+      online: true,
       isBanned: Boolean(user.isBanned),
       isMuted: Boolean(user.isMuted),
       lastSeenMs: nowTs,
@@ -513,8 +512,10 @@ export function subscribeToRoomPresence(
       onDisconnect(globalStatusRef)
         .update({
           isOnline: false,
+          online: false,
           status: 'offline',
           currentRoom: null,
+          currentPage: null,
           lastSeen: rtdbServerTimestamp(),
         })
         .catch(() => {});
@@ -683,6 +684,8 @@ export function syncSelfPresenceProfile(user: User): void {
     coins: Number(user.coins) || 0,
     ratingPoints: Number(user.ratingPoints) || 0,
     isOnline: user.status !== 'offline',
+    online: user.status !== 'offline',
+    ...(user.currentPage !== undefined ? { currentPage: user.currentPage } : {}),
     lastSeenMs: nowTs,
   };
   if (rtdb && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
@@ -697,6 +700,38 @@ export function syncSelfPresenceProfile(user: User): void {
       {
         ...basePayload,
         lastSeen: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+}
+
+export function updatePresenceCurrentPage(userId: string, currentPage: string): void {
+  if (!userId || !currentPage) return;
+  const cached = activeSelfPresenceUsers.get(userId);
+  if (cached) {
+    activeSelfPresenceUsers.set(userId, { ...cached, currentPage });
+  }
+  const nowTs = getServerNowMs();
+  if (rtdb && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    update(ref(rtdb, `presence/${userId}`), {
+      currentPage,
+      isOnline: true,
+      online: true,
+      lastSeen: rtdbServerTimestamp(),
+      lastSeenMs: nowTs,
+    }).catch(() => {});
+  }
+  if (db && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    setDoc(
+      doc(db, 'presence', userId),
+      {
+        currentPage,
+        isOnline: true,
+        online: true,
+        lastSeen: serverTimestamp(),
+        lastSeenMs: nowTs,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -729,7 +764,8 @@ export function subscribeToGlobalPresence(
     const ingestPresenceMap = (source: Map<string, User>) => {
       source.forEach((u, id) => {
         if (!u || !id) return;
-        if (u.status === 'offline' || u.isOnline !== true) return;
+        const flagOnline = u.isOnline === true || (u as any).online === true;
+        if (u.status === 'offline' || !flagOnline) return;
         const seen = resolveTimestampMs(u.lastSeen ?? (u as any).lastSeenMs);
         if (id !== selfUser?.id && (typeof seen !== 'number' || nowTs - seen > PRESENCE_OFFLINE_TIMEOUT_MS)) {
           return;
@@ -817,6 +853,8 @@ export function subscribeToGlobalPresence(
       coins: Number(u.coins) || 0,
       ratingPoints: Number(u.ratingPoints) || 0,
       isOnline: true,
+      online: true,
+      ...(u.currentPage !== undefined ? { currentPage: u.currentPage } : {}),
       lastSeenMs: nowTs,
     };
   };
@@ -866,7 +904,8 @@ export function subscribeToGlobalPresence(
             const u = d.data({ serverTimestamps: 'estimate' }) as any;
             if (!u || typeof u !== 'object') return;
             const resolvedId = String(u.userId || u.id || d.id);
-            if (u.isOnline !== true || u.status === 'offline') return;
+            const flagOnline = u.isOnline === true || u.online === true;
+            if (!flagOnline || u.status === 'offline') return;
             const seen = resolveTimestampMs(u.lastSeenMs ?? u.lastSeen ?? u.updatedAt) || 0;
             if (resolvedId === selfUser?.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
               fsUsersMap.set(resolvedId, {
@@ -898,8 +937,10 @@ export function subscribeToGlobalPresence(
         if (snap.val() === true) {
           onDisconnect(globalStatusRef).update({
             isOnline: false,
+            online: false,
             status: 'offline',
             currentRoom: null,
+            currentPage: null,
             lastSeen: rtdbServerTimestamp()
           }).catch(() => {});
           sendPresenceHeartbeat();
@@ -914,7 +955,8 @@ export function subscribeToGlobalPresence(
           Object.entries(val).forEach(([uid, u]: [string, any]) => {
             if (!u || typeof u !== 'object') return;
             const resolvedId = String(u.userId || u.id || uid);
-            if (u.isOnline !== true || u.status === 'offline') return;
+            const flagOnline = u.isOnline === true || u.online === true;
+            if (!flagOnline || u.status === 'offline') return;
             const seen = resolveTimestampMs(u.lastSeen ?? u.lastSeenMs) || 0;
             if (resolvedId === selfUser.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
               rtdbUsersMap.set(resolvedId, {
@@ -1039,8 +1081,10 @@ export function subscribeToGlobalPresence(
       if (rtdb) {
         update(ref(rtdb, `presence/${user.id}`), {
           isOnline: false,
+          online: false,
           status: 'offline',
           currentRoom: null,
+          currentPage: null,
           lastSeen: rtdbServerTimestamp(),
           lastSeenMs: getServerNowMs()
         }).catch(() => {});
@@ -1050,8 +1094,10 @@ export function subscribeToGlobalPresence(
           doc(db, 'presence', user.id),
           {
             isOnline: false,
+            online: false,
             status: 'offline',
             currentRoom: null,
+            currentPage: null,
             lastSeen: serverTimestamp(),
             lastSeenMs: getServerNowMs(),
             updatedAt: serverTimestamp()
@@ -1238,7 +1284,8 @@ export function subscribeToRoomMessages(
     const combined = new Map<string, Message>();
     localMsgsMap.forEach((m, id) => {
       if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
-      const mappedRealId = m.tempId ? tempIdToRealId.get(m.tempId) : undefined;
+      const clientKey = m.tempId || m.clientId;
+      const mappedRealId = clientKey ? tempIdToRealId.get(clientKey) : undefined;
       if (mappedRealId && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
@@ -1247,12 +1294,18 @@ export function subscribeToRoomMessages(
       if (m.tempId && combined.has(m.tempId) && m.tempId !== id) {
         combined.delete(m.tempId);
       }
+      if (m.clientId && combined.has(m.clientId) && m.clientId !== id) {
+        combined.delete(m.clientId);
+      }
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
     fsMsgsMap.forEach((m, id) => {
       if (!m || !id || deletedIds.has(id) || isMsgExpired(m, PUBLIC_MESSAGE_TTL_MS)) return;
       if (m.tempId && combined.has(m.tempId) && m.tempId !== id) {
         combined.delete(m.tempId);
+      }
+      if (m.clientId && combined.has(m.clientId) && m.clientId !== id) {
+        combined.delete(m.clientId);
       }
       combined.set(id, mergeTwoMessages(combined.get(id), m));
     });
@@ -1320,6 +1373,10 @@ export function subscribeToRoomMessages(
                 tempIdToRealId.set(msgItem.tempId, msgItem.id);
                 localMsgsMap.delete(msgItem.tempId);
               }
+              if (msgItem.clientId && msgItem.clientId !== msgItem.tempId) {
+                tempIdToRealId.set(msgItem.clientId, msgItem.id);
+                localMsgsMap.delete(msgItem.clientId);
+              }
               rtdbMsgsMap.set(msgItem.id, msgItem);
             });
           }
@@ -1367,6 +1424,10 @@ export function subscribeToRoomMessages(
             if (msgItem.tempId) {
               tempIdToRealId.set(msgItem.tempId, msgItem.id);
               localMsgsMap.delete(msgItem.tempId);
+            }
+            if (msgItem.clientId && msgItem.clientId !== msgItem.tempId) {
+              tempIdToRealId.set(msgItem.clientId, msgItem.id);
+              localMsgsMap.delete(msgItem.clientId);
             }
             fsMsgsMap.set(msgItem.id, msgItem);
           });
@@ -2351,7 +2412,8 @@ export function subscribeToAllUsers(
         if (!entry || typeof entry !== 'object') return;
         const resolvedId = String(entry.userId || entry.id || uid);
         const seen = resolveTimestampMs(entry.lastSeen ?? entry.lastSeenMs) || 0;
-        if (entry.isOnline === true && entry.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
+        const flagOnline = entry.isOnline === true || entry.online === true;
+        if (flagOnline && entry.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
           rtdbPresenceMap.set(resolvedId, {
             isOnline: true,
             lastSeen: seen,
@@ -2371,15 +2433,84 @@ export function subscribeToAllUsers(
 }
 
 // ==========================================
-// 4. ADMIN CONTROL PANEL ACTIONS (Firestore Users + Coins + Role + Ban)
+// 4. ADMIN CONTROL PANEL ACTIONS (Firestore Users + Coins + Role + Ban + RTDB Audit Logs & Broadcasts)
 // ==========================================
+
+export interface AdminLogEntry {
+  id: string;
+  action: string;
+  actorId: string;
+  actorName: string;
+  targetUserId?: string;
+  targetUserName?: string;
+  reason?: string;
+  details?: string;
+  createdAt: number;
+}
+
+export interface OwnerBroadcastPayload {
+  id: string;
+  message: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string;
+  active: boolean;
+  createdAt: number;
+}
+
+export async function writeAdminLog(entry: Omit<AdminLogEntry, 'id' | 'createdAt'>): Promise<void> {
+  const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const nowTs = getServerNowMs();
+  const payload: AdminLogEntry = {
+    id,
+    action: sanitizeTextPayload(entry.action || 'admin_action', 60) || 'admin_action',
+    actorId: sanitizeTextPayload(entry.actorId || 'system', 160) || 'system',
+    actorName: sanitizeTextPayload(entry.actorName || 'الإدارة العليا', 120) || 'الإدارة العليا',
+    ...(entry.targetUserId ? { targetUserId: sanitizeTextPayload(entry.targetUserId, 160) } : {}),
+    ...(entry.targetUserName ? { targetUserName: sanitizeTextPayload(entry.targetUserName, 120) } : {}),
+    ...(entry.reason ? { reason: sanitizeTextPayload(entry.reason, 300) } : {}),
+    ...(entry.details ? { details: sanitizeTextPayload(entry.details, 300) } : {}),
+    createdAt: nowTs,
+  };
+  if (rtdb) {
+    set(ref(rtdb, `moderation/admin_logs/${id}`), payload).catch(() => {});
+  }
+}
+
+export interface AdminUpdateMeta {
+  actorId?: string;
+  actorName?: string;
+  actorAvatar?: string;
+  reason?: string;
+  actionType?: string;
+  targetUserName?: string;
+  skipNotification?: boolean;
+}
+
+const ROLE_DEFAULT_META: Record<string, { rank: string; nameColor: string }> = {
+  owner: { rank: 'المالك الحصري 👑', nameColor: '#D97706' },
+  admin: { rank: 'أدمن الإدارة ⭐', nameColor: '#DC2626' },
+  vip_diamond: { rank: 'VIP دايموند 💎', nameColor: '#0284C7' },
+  vip_gold: { rank: 'VIP ذهبي 👑', nameColor: '#D97706' },
+  vip_silver: { rank: 'VIP فضي 🪙', nameColor: '#475569' },
+  vip_bronze: { rank: 'VIP برونزي 🥉', nameColor: '#B45309' },
+  member: { rank: 'عضو مسجل', nameColor: '#0F172A' },
+  guest: { rank: 'زائر', nameColor: '#334155' },
+};
 
 export async function adminUpdateUser(
   targetUserId: string,
-  updates: Partial<User>
+  updates: Partial<User>,
+  meta?: AdminUpdateMeta
 ): Promise<void> {
+  const enrichedUpdates: Partial<User> = { ...updates };
+  if (updates.role !== undefined && ROLE_DEFAULT_META[updates.role]) {
+    if (updates.rank === undefined) enrichedUpdates.rank = ROLE_DEFAULT_META[updates.role].rank;
+    if (updates.nameColor === undefined) enrichedUpdates.nameColor = ROLE_DEFAULT_META[updates.role].nameColor;
+  }
+
   const cleanUpdates = Object.fromEntries(
-    Object.entries(updates).filter(([, v]) => v !== undefined)
+    Object.entries(enrichedUpdates).filter(([, v]) => v !== undefined)
   );
   const nowTs = getServerNowMs();
   const payloadWithTime = {
@@ -2401,24 +2532,29 @@ export async function adminUpdateUser(
       updatedAt: nowTs,
     }).catch(() => {});
     const rtdbPresencePatch: Record<string, any> = {};
-    if (updates.name !== undefined) {
-      rtdbPresencePatch.name = updates.name;
-      rtdbPresencePatch.username = updates.name;
+    if (enrichedUpdates.name !== undefined) {
+      rtdbPresencePatch.name = enrichedUpdates.name;
+      rtdbPresencePatch.username = enrichedUpdates.name;
     }
-    if (updates.avatar !== undefined) rtdbPresencePatch.avatar = updates.avatar;
-    if (updates.role !== undefined) rtdbPresencePatch.role = updates.role;
-    if (updates.vipBadge !== undefined) rtdbPresencePatch.vipBadge = updates.vipBadge;
-    if (updates.frameStyle !== undefined) rtdbPresencePatch.frameStyle = updates.frameStyle;
-    if (updates.verified !== undefined) rtdbPresencePatch.verified = updates.verified;
-    if (updates.badges !== undefined) rtdbPresencePatch.badges = updates.badges;
-    if (updates.isBanned !== undefined) rtdbPresencePatch.isBanned = updates.isBanned;
-    if (updates.bannedUntil !== undefined) rtdbPresencePatch.bannedUntil = updates.bannedUntil;
-    if (updates.banReason !== undefined) rtdbPresencePatch.banReason = updates.banReason;
-    if (updates.isMuted !== undefined) rtdbPresencePatch.isMuted = updates.isMuted;
-    if (updates.mutedUntil !== undefined) rtdbPresencePatch.mutedUntil = updates.mutedUntil;
-    if (updates.warningsCount !== undefined) rtdbPresencePatch.warningsCount = updates.warningsCount;
-    if (updates.coins !== undefined) rtdbPresencePatch.coins = updates.coins;
-    if (updates.countryFlag !== undefined) rtdbPresencePatch.countryFlag = updates.countryFlag;
+    if (enrichedUpdates.avatar !== undefined) rtdbPresencePatch.avatar = enrichedUpdates.avatar;
+    if (enrichedUpdates.role !== undefined) rtdbPresencePatch.role = enrichedUpdates.role;
+    if (enrichedUpdates.vipBadge !== undefined) rtdbPresencePatch.vipBadge = enrichedUpdates.vipBadge;
+    if (enrichedUpdates.rank !== undefined) rtdbPresencePatch.rank = enrichedUpdates.rank;
+    if (enrichedUpdates.nameColor !== undefined) rtdbPresencePatch.nameColor = enrichedUpdates.nameColor;
+    if (enrichedUpdates.frameStyle !== undefined) rtdbPresencePatch.frameStyle = enrichedUpdates.frameStyle;
+    if (enrichedUpdates.verified !== undefined) rtdbPresencePatch.verified = enrichedUpdates.verified;
+    if (enrichedUpdates.badges !== undefined) rtdbPresencePatch.badges = enrichedUpdates.badges;
+    if (enrichedUpdates.isBanned !== undefined) rtdbPresencePatch.isBanned = enrichedUpdates.isBanned;
+    if (enrichedUpdates.bannedUntil !== undefined) rtdbPresencePatch.bannedUntil = enrichedUpdates.bannedUntil;
+    if (enrichedUpdates.banReason !== undefined) rtdbPresencePatch.banReason = enrichedUpdates.banReason;
+    if (enrichedUpdates.isMuted !== undefined) rtdbPresencePatch.isMuted = enrichedUpdates.isMuted;
+    if (enrichedUpdates.mutedUntil !== undefined) rtdbPresencePatch.mutedUntil = enrichedUpdates.mutedUntil;
+    if (enrichedUpdates.warningsCount !== undefined) rtdbPresencePatch.warningsCount = enrichedUpdates.warningsCount;
+    if (enrichedUpdates.kickedAt !== undefined) rtdbPresencePatch.kickedAt = enrichedUpdates.kickedAt;
+    if (enrichedUpdates.kickReason !== undefined) rtdbPresencePatch.kickReason = enrichedUpdates.kickReason;
+    if (enrichedUpdates.currentRoom !== undefined) rtdbPresencePatch.currentRoom = enrichedUpdates.currentRoom;
+    if (enrichedUpdates.coins !== undefined) rtdbPresencePatch.coins = enrichedUpdates.coins;
+    if (enrichedUpdates.countryFlag !== undefined) rtdbPresencePatch.countryFlag = enrichedUpdates.countryFlag;
     if (Object.keys(rtdbPresencePatch).length > 0) {
       update(ref(rtdb, `presence/${targetUserId}`), rtdbPresencePatch).catch(() => {});
     }
@@ -2430,6 +2566,224 @@ export async function adminUpdateUser(
     userId: targetUserId,
     updates: cleanUpdates
   });
+
+  if (meta) {
+    const actorId = meta.actorId || currentAuthUid || 'system_admin';
+    const actorName = meta.actorName || 'الإدارة العليا';
+    const actorAvatar = meta.actorAvatar || '';
+    const actionType =
+      meta.actionType ||
+      (updates.role !== undefined
+        ? 'role_change'
+        : updates.isBanned !== undefined
+        ? (updates.isBanned ? 'ban_user' : 'unban_user')
+        : updates.isMuted !== undefined
+        ? (updates.isMuted ? 'mute_user' : 'unmute_user')
+        : updates.verified !== undefined
+        ? 'verify_badge'
+        : updates.warningsCount !== undefined
+        ? 'warning'
+        : 'profile_moderation');
+
+    writeAdminLog({
+      action: actionType,
+      actorId,
+      actorName,
+      targetUserId,
+      targetUserName: meta.targetUserName || enrichedUpdates.name || targetUserId,
+      reason: meta.reason,
+      details: enrichedUpdates.role ? `الرتبة: ${enrichedUpdates.rank || enrichedUpdates.role}` : undefined,
+    }).catch(() => {});
+
+    if (!meta.skipNotification && actorId !== targetUserId) {
+      let kind: RealtimeUserNotification['kind'] = 'admin_notice';
+      let msg = '';
+      if (updates.role !== undefined) {
+        kind = 'promotion';
+        const rankLabel = enrichedUpdates.rank || enrichedUpdates.vipBadge || updates.role;
+        msg = `مبروك! تمت ترقية رتبتك إلى "${rankLabel}" بواسطة ${actorName} 🎉`;
+      } else if (updates.isBanned === true) {
+        kind = 'admin_ban';
+        msg = `تم تقييد/حظر حسابك بواسطة ${actorName}${meta.reason ? ` • السبب: ${meta.reason}` : ''}`;
+      } else if (updates.isBanned === false) {
+        kind = 'admin_notice';
+        msg = `تم رفع الحظر عن حسابك بواسطة ${actorName} ✅`;
+      } else if (updates.isMuted === true) {
+        kind = 'admin_mute';
+        msg = `تم كتم حسابك بواسطة ${actorName}${meta.reason ? ` • السبب: ${meta.reason}` : ''}`;
+      } else if (updates.isMuted === false) {
+        kind = 'admin_notice';
+        msg = `تم فك الكتم عن حسابك بواسطة ${actorName} 🔊`;
+      } else if (updates.verified === true) {
+        kind = 'promotion';
+        msg = `تهانينا! تم توثيق حسابك بالشارة الزرقاء بواسطة ${actorName} ✓`;
+      } else if (updates.warningsCount !== undefined) {
+        kind = 'admin_notice';
+        msg = `تلقيت تنبيهاً إدارياً من ${actorName}${meta.reason ? `: ${meta.reason}` : ''}`;
+      }
+
+      if (msg) {
+        sendUserRealtimeNotification({
+          targetUserId,
+          actorId,
+          actorName,
+          actorAvatar,
+          kind,
+          message: msg,
+          refId: targetUserId,
+        }).catch(() => {});
+      }
+    }
+  }
+}
+
+export async function kickUserFromRoom(params: {
+  targetUserId: string;
+  targetUserName?: string;
+  roomId: string;
+  roomTitle?: string;
+  actor: User;
+  reason?: string;
+}): Promise<void> {
+  const { targetUserId, targetUserName = 'عضو', roomId, roomTitle = 'الغرفة', actor, reason = 'بقرار إداري من المشرفين' } = params;
+  if (!targetUserId || !actor?.id || targetUserId === actor.id) return;
+  const kickedAt = getServerNowMs();
+  const safeReason = sanitizeTextPayload(reason, 220) || 'بقرار إداري من المشرفين';
+
+  await adminUpdateUser(
+    targetUserId,
+    {
+      currentRoom: null,
+      kickedAt,
+      kickReason: `${roomTitle}: ${safeReason}`,
+    },
+    {
+      actorId: actor.id,
+      actorName: actor.name || 'الإدارة',
+      actorAvatar: actor.avatar || '',
+      reason: safeReason,
+      actionType: 'kick_from_room',
+      targetUserName,
+      skipNotification: true,
+    }
+  );
+
+  if (db && roomId) {
+    deleteDoc(doc(db, 'rooms', roomId, 'presence', targetUserId)).catch(() => {});
+  }
+
+  await sendUserRealtimeNotification({
+    targetUserId,
+    actorId: actor.id,
+    actorName: actor.name || 'الإدارة',
+    actorAvatar: actor.avatar || '',
+    kind: 'admin_kick',
+    message: `تم طردك من "${roomTitle}" بواسطة ${actor.name || 'الإدارة'} • السبب: ${safeReason}`,
+    refId: roomId,
+  }).catch(() => {});
+}
+
+export async function broadcastOwnerAnnouncement(params: {
+  actor: User;
+  message: string;
+  onlineUserIds?: string[];
+}): Promise<void> {
+  const { actor, message, onlineUserIds = [] } = params;
+  const cleanMsg = sanitizeTextPayload(message, 450);
+  if (!cleanMsg || !actor?.id) return;
+  const id = `bcast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const nowTs = getServerNowMs();
+
+  const payload: OwnerBroadcastPayload = {
+    id,
+    message: cleanMsg,
+    senderId: actor.id,
+    senderName: actor.name || 'إدارة شات مصر',
+    senderAvatar: actor.avatar || '',
+    active: true,
+    createdAt: nowTs,
+  };
+
+  if (rtdb) {
+    await set(ref(rtdb, 'moderation/broadcasts/latest'), payload).catch(() => {});
+    const pinData = {
+      id,
+      senderId: actor.id,
+      senderName: `👑 ${actor.name || 'إدارة شات مصر'}`,
+      content: `📢 إعلان عام: ${cleanMsg}`,
+      createdAt: nowTs,
+    };
+    set(ref(rtdb, 'rooms_pinned/room_egypt'), pinData).catch(() => {});
+    set(ref(rtdb, 'rooms_pinned/room_egypt2'), pinData).catch(() => {});
+  }
+
+  writeAdminLog({
+    action: 'global_broadcast',
+    actorId: actor.id,
+    actorName: actor.name || 'الإدارة العليا',
+    details: cleanMsg,
+  }).catch(() => {});
+
+  const generalNoticeText = `📢 إعلان إداري عام: ${cleanMsg}`;
+  ['room_egypt', 'room_egypt2'].forEach((rid) => {
+    sendFirestoreMessage(rid, {
+      senderId: actor.id,
+      senderName: actor.name || 'إدارة شات مصر',
+      senderAvatar: actor.avatar || '',
+      senderRole: actor.role || 'owner',
+      senderVipBadge: actor.vipBadge || 'المالك 👑',
+      type: 'text',
+      content: generalNoticeText,
+      text: generalNoticeText,
+    }).catch(() => {});
+  });
+
+  const uniqueRecipients = Array.from(new Set(onlineUserIds.filter((uid) => uid && uid !== actor.id))).slice(0, 60);
+  if (uniqueRecipients.length > 0) {
+    Promise.allSettled(
+      uniqueRecipients.map((uid) =>
+        sendUserRealtimeNotification({
+          targetUserId: uid,
+          actorId: actor.id,
+          actorName: actor.name || 'إدارة شات مصر',
+          actorAvatar: actor.avatar || '',
+          kind: 'broadcast',
+          message: `📢 تعميم عام من الإدارة: ${cleanMsg}`,
+          refId: id,
+        })
+      )
+    ).catch(() => {});
+  }
+}
+
+export function subscribeToOwnerBroadcast(
+  onUpdate: (broadcast: OwnerBroadcastPayload | null) => void
+): () => void {
+  if (!rtdb) {
+    onUpdate(null);
+    return () => {};
+  }
+  const bRef = ref(rtdb, 'moderation/broadcasts/latest');
+  return onValue(
+    bRef,
+    (snap) => {
+      const val = snap.val();
+      if (!val || typeof val !== 'object' || !val.message || val.active === false) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate({
+        id: String(val.id || ''),
+        message: String(val.message || ''),
+        senderId: String(val.senderId || ''),
+        senderName: String(val.senderName || 'الإدارة'),
+        senderAvatar: String(val.senderAvatar || ''),
+        active: val.active !== false,
+        createdAt: resolveTimestampMs(val.createdAt) || Date.now(),
+      });
+    },
+    () => {}
+  );
 }
 
 export async function adminAdjustUserCoins(
@@ -2437,7 +2791,8 @@ export async function adminAdjustUserCoins(
   amount: number,
   mode: 'add' | 'deduct' | 'set',
   adminName: string = 'الإدارة',
-  note: string = ''
+  note: string = '',
+  actorId?: string
 ): Promise<{ success: boolean; newCoins: number; delta: number }> {
   if (!targetUserId || !Number.isFinite(amount) || amount < 0) {
     return { success: false, newCoins: 0, delta: 0 };
@@ -2482,6 +2837,7 @@ export async function adminAdjustUserCoins(
 
   if (rtdb) {
     update(ref(rtdb, `presence/${targetUserId}`), { coins: newCoins }).catch(() => {});
+    update(ref(rtdb, `users/${targetUserId}/live_profile`), { coins: newCoins, updatedAt: getServerNowMs() }).catch(() => {});
   }
 
   realtimeSocket.sendAdminAction(targetUserId, { coins: newCoins });
@@ -2491,7 +2847,33 @@ export async function adminAdjustUserCoins(
     updates: { coins: newCoins }
   });
 
-  return { success: true, newCoins, delta: newCoins - previousCoins };
+  const delta = newCoins - previousCoins;
+  const resolvedActorId = actorId || currentAuthUid || 'system_admin';
+  writeAdminLog({
+    action: delta >= 0 ? 'grant_coins' : 'deduct_coins',
+    actorId: resolvedActorId,
+    actorName: adminName,
+    targetUserId,
+    reason: note,
+    details: `التغيير: ${delta >= 0 ? '+' : ''}${delta} (الرصيد الجديد: ${newCoins})`,
+  }).catch(() => {});
+
+  if (resolvedActorId !== targetUserId) {
+    const coinsText =
+      delta >= 0
+        ? `تم إضافة +${Math.abs(delta).toLocaleString()} كوينز إلى رصيدك بواسطة ${adminName} 🪙`
+        : `تم خصم ${Math.abs(delta).toLocaleString()} كوينز من رصيدك بواسطة ${adminName} 🪙`;
+    sendUserRealtimeNotification({
+      targetUserId,
+      actorId: resolvedActorId,
+      actorName: adminName,
+      kind: 'admin_coins',
+      message: note ? `${coinsText} • ${note}` : coinsText,
+      refId: targetUserId,
+    }).catch(() => {});
+  }
+
+  return { success: true, newCoins, delta };
 }
 
 // ==========================================
@@ -4049,6 +4431,18 @@ export async function acceptFriendRequestInDB(
     refId: currentUserId,
   }).catch(() => {});
 
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('shatmasr:friend_accepted_local', {
+        detail: {
+          friendId,
+          friendName: friendData.name || 'عضو شات مصر',
+          friendAvatar: friendData.avatar || '',
+        },
+      })
+    );
+  }
+
   // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
   try {
     const localKey = `user_friends_${currentUserId}`;
@@ -5338,7 +5732,8 @@ export function subscribeToDirectMessages(
     [localMsgsMap, wsMsgsMap, rtdbMsgsMap].forEach((sourceMap) => {
       sourceMap.forEach((m, id) => {
         if (!m || !id || deletedIds.has(id)) return;
-        const mappedRealId = m.tempId ? tempIdToRealId.get(m.tempId) : undefined;
+        const clientKey = m.tempId || m.clientId;
+        const mappedRealId = clientKey ? tempIdToRealId.get(clientKey) : undefined;
         if (mappedRealId && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
         merged.set(id, mergeTwoMessages(merged.get(id), m));
       });
@@ -5347,6 +5742,9 @@ export function subscribeToDirectMessages(
       if (!m || !id || deletedIds.has(id)) return;
       if (m.tempId && merged.has(m.tempId) && m.tempId !== id) {
         merged.delete(m.tempId);
+      }
+      if (m.clientId && merged.has(m.clientId) && m.clientId !== id) {
+        merged.delete(m.clientId);
       }
       merged.set(id, mergeTwoMessages(merged.get(id), m));
     });
@@ -5427,6 +5825,8 @@ export function subscribeToDirectMessages(
               const normalized: Message = {
                 ...raw,
                 id,
+                tempId: raw.tempId || raw.clientId || id,
+                clientId: raw.clientId || raw.tempId || id,
                 isPrivate: true,
                 senderId: String(raw.senderId || ''),
                 recipientId: String(raw.recipientId || ''),
@@ -5434,13 +5834,18 @@ export function subscribeToDirectMessages(
                 text: String(raw.text || raw.content || ''),
                 createdAt: ts,
                 timestamp: ts,
-                status: raw.status || 'sent',
+                status: raw.read === true ? 'seen' : (raw.status || 'sent'),
               };
               if (isMsgExpired(normalized, DM_MESSAGE_TTL_MS)) return;
               if (normalized.tempId) {
                 tempIdToRealId.set(normalized.tempId, id);
                 localMsgsMap.delete(normalized.tempId);
                 wsMsgsMap.delete(normalized.tempId);
+              }
+              if (normalized.clientId && normalized.clientId !== normalized.tempId) {
+                tempIdToRealId.set(normalized.clientId, id);
+                localMsgsMap.delete(normalized.clientId);
+                wsMsgsMap.delete(normalized.clientId);
               }
               if (normalized.senderId !== userId1 && normalized.status === 'sent') {
                 acknowledgePrivateMessageDelivered(convId, id).catch(() => {});
@@ -5494,6 +5899,11 @@ export function subscribeToDirectMessages(
               tempIdToRealId.set(msgItem.tempId, msgItem.id);
               localMsgsMap.delete(msgItem.tempId);
               wsMsgsMap.delete(msgItem.tempId);
+            }
+            if (msgItem.clientId && msgItem.clientId !== msgItem.tempId) {
+              tempIdToRealId.set(msgItem.clientId, msgItem.id);
+              localMsgsMap.delete(msgItem.clientId);
+              wsMsgsMap.delete(msgItem.clientId);
             }
             if (msgItem.senderId !== userId1 && msgItem.status === 'sent') {
               acknowledgePrivateMessageDelivered(convId, msgItem.id).catch(() => {});
@@ -7671,8 +8081,10 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
     try {
       await update(ref(rtdb, `presence/${uid}`), {
         isOnline: false,
+        online: false,
         status: 'offline',
         currentRoom: null,
+        currentPage: null,
         lastSeen: rtdbServerTimestamp(),
         lastSeenMs: nowTs
       }).catch(() => {});
@@ -7684,8 +8096,10 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
         doc(db, 'presence', uid),
         {
           isOnline: false,
+          online: false,
           status: 'offline',
           currentRoom: null,
+          currentPage: null,
           lastSeen: serverTimestamp(),
           lastSeenMs: nowTs,
           updatedAt: serverTimestamp()
@@ -12825,7 +13239,29 @@ export interface RealtimeUserNotification {
   actorId: string;
   actorName: string;
   actorAvatar?: string;
-  kind: 'forum_like' | 'forum_comment' | 'forum_post' | 'forum_mention' | 'story_like' | 'story_comment' | 'story' | 'story_view' | 'story_follow' | 'room_created' | 'room_reply' | 'friend_request' | 'friend_accept' | 'app_update' | 'info';
+  kind:
+    | 'forum_like'
+    | 'forum_comment'
+    | 'forum_post'
+    | 'forum_mention'
+    | 'story_like'
+    | 'story_comment'
+    | 'story'
+    | 'story_view'
+    | 'story_follow'
+    | 'room_created'
+    | 'room_reply'
+    | 'friend_request'
+    | 'friend_accept'
+    | 'promotion'
+    | 'broadcast'
+    | 'admin_notice'
+    | 'admin_mute'
+    | 'admin_ban'
+    | 'admin_kick'
+    | 'admin_coins'
+    | 'app_update'
+    | 'info';
   type?: string;
   message: string;
   refId?: string;
@@ -12848,6 +13284,13 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'room_reply',
   'friend_request',
   'friend_accept',
+  'promotion',
+  'broadcast',
+  'admin_notice',
+  'admin_mute',
+  'admin_ban',
+  'admin_kick',
+  'admin_coins',
   'app_update',
   'info',
 ]);

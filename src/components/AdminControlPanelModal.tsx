@@ -69,6 +69,7 @@ import {
   subscribeToAdminTicker,
   subscribeToOwnerAuditLedgers,
   OwnerAuditLedgersSnapshot,
+  broadcastOwnerAnnouncement,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
@@ -658,7 +659,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       frameStyle,
     };
 
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: 'role_change',
+      reason: badgeName || newRole,
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(
@@ -674,11 +682,19 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   // Permanent Ban / Unban
   const handleToggleBan = async (targetUser: User, reason?: string) => {
     const currentlyBanned = isMemberBannedNow(targetUser);
+    const finalReason = reason?.trim() || 'مخالفة قوانين المنصة';
     const updates: Partial<User> = currentlyBanned
       ? { isBanned: false, bannedUntil: null, banReason: '' }
-      : { isBanned: true, bannedUntil: null, banReason: reason?.trim() || 'مخالفة قوانين المنصة' };
+      : { isBanned: true, bannedUntil: null, banReason: finalReason };
 
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: currentlyBanned ? 'unban_user' : 'ban_user',
+      reason: currentlyBanned ? 'فك حظر من الإدارة' : finalReason,
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(
@@ -691,12 +707,20 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   // Temporary Ban (1h / 24h / 7d)
   const handleTempBan = async (targetUser: User, durationMs: number, label: string, reason?: string) => {
     const bannedUntil = Date.now() + durationMs;
+    const finalReason = reason?.trim() || `حظر مؤقت (${label})`;
     const updates: Partial<User> = {
       isBanned: false,
       bannedUntil,
-      banReason: reason?.trim() || `حظر مؤقت (${label})`,
+      banReason: finalReason,
     };
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: 'temp_ban_user',
+      reason: finalReason,
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(`تم حظر ${targetUser.name} مؤقتاً لمدة ${label} ⏳`);
@@ -761,7 +785,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     const isNowMuted = !targetUser.isMuted;
     const updates = { isMuted: isNowMuted };
 
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: isNowMuted ? 'mute_user' : 'unmute_user',
+      reason: isNowMuted ? 'كتم فوري من لوحة الإدارة' : 'فك الكتم من الإدارة',
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(
@@ -775,7 +806,13 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     const isNowVerified = !targetUser.verified;
     const updates = { verified: isNowVerified };
 
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: 'verify_badge',
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(
@@ -823,7 +860,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     note: string = ''
   ) => {
     if (!Number.isFinite(amount) || amount < 0) return;
-    const res = await adminAdjustUserCoins(targetUser.id, amount, mode, currentUser.name, note);
+    const res = await adminAdjustUserCoins(targetUser.id, amount, mode, currentUser.name, note, currentUser.id);
     const nextCoins = res.success
       ? res.newCoins
       : mode === 'add'
@@ -856,39 +893,33 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     }
     const updates = { badges: [...existing, badgeTitle] };
 
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: 'award_badge',
+      reason: badgeTitle,
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(`تم منح شارة "${badgeTitle}" لـ ${targetUser.name} بنجاح! 🎖️`);
   };
 
-  // Broadcast Announcement to BOTH Egypt Room 1 & Egypt Room 2
+  // Broadcast Announcement to ALL online users & BOTH Egypt Room 1 & Egypt Room 2 (pinned + notification + sound)
   const handleSendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
     const txt = broadcastText.trim();
     if (!txt) return;
 
-    const targetRooms = ['room_egypt', 'room_egypt2'];
-    const basePayload = {
-      senderId: currentUser.id,
-      senderName: 'إدارة شات مصر والعرب 🛡️',
-      senderRole: 'owner' as const,
-      senderVipBadge: 'مدير النظام',
-      type: 'text' as const,
-      content: `📢 [إعلان رسمي من الإدارة]: ${txt}`,
-      timestamp: Date.now(),
-    };
-
-    await Promise.all(
-      targetRooms.map(async (rId) => {
-        const msgId = `admin_bcast_${rId}_${Date.now()}`;
-        realtimeSocket.sendMessage(rId, { ...basePayload, id: msgId, roomId: rId, text: basePayload.content });
-        await sendFirestoreMessage(rId, { ...basePayload, id: msgId, roomId: rId });
-      })
-    );
+    await broadcastOwnerAnnouncement({
+      actor: currentUser,
+      message: txt,
+      onlineUserIds: usersList.filter((u) => u.isOnline || isUserTrulyOnline(u)).map((u) => u.id),
+    });
 
     setBroadcastText('');
-    showNotification('تم بث الإعلان الإداري لجميع الغرف الرئيسية فوراً! 📢');
+    showNotification('تم بث الإعلان الإداري العام لجميع المتصلين والغرف الرئيسية فوراً! 📢');
   };
 
   // God Mode Room Purge
@@ -899,7 +930,18 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Handle User Report Actions
   const handleReportBan = async (r: UserReport) => {
-    await adminUpdateUser(r.reportedUserId, { isBanned: true });
+    await adminUpdateUser(
+      r.reportedUserId,
+      { isBanned: true, banReason: r.reason || 'اعتماد بلاغ إداري' },
+      {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: r.reportedUserName,
+        actionType: 'ban_user',
+        reason: r.reason || 'اعتماد بلاغ إداري',
+      }
+    );
     await resolveUserReportStatus(r.id, 'reviewed');
     setUsersList((prev) =>
       prev.map((u) => (u.id === r.reportedUserId ? { ...u, isBanned: true } : u))
@@ -909,7 +951,18 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   };
 
   const handleReportMute = async (r: UserReport) => {
-    await adminUpdateUser(r.reportedUserId, { isMuted: true });
+    await adminUpdateUser(
+      r.reportedUserId,
+      { isMuted: true },
+      {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: r.reportedUserName,
+        actionType: 'mute_user',
+        reason: r.reason || 'كتم بناءً على بلاغ',
+      }
+    );
     await resolveUserReportStatus(r.id, 'reviewed');
     setUsersList((prev) =>
       prev.map((u) => (u.id === r.reportedUserId ? { ...u, isMuted: true } : u))
@@ -927,7 +980,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       warningsCount: nextWarnings,
       ...(shouldMute10Min ? { isMuted: true, mutedUntil, muteReason: 'تجاوز 3 تحذيرات' } : {}),
     };
-    await adminUpdateUser(r.reportedUserId, updates);
+    await adminUpdateUser(r.reportedUserId, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: r.reportedUserName,
+      actionType: 'warning',
+      reason: r.reason || `تحذير #${nextWarnings}`,
+    });
     await resolveUserReportStatus(r.id, 'reviewed');
     setUsersList((prev) =>
       prev.map((u) => (u.id === r.reportedUserId ? { ...u, ...updates } : u))
@@ -943,7 +1003,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   const handleTimedMute = async (targetUser: User, minutes: number) => {
     if (minutes <= 0) {
       const updates: Partial<User> = { isMuted: false, mutedUntil: null, muteReason: '' };
-      await adminUpdateUser(targetUser.id, updates);
+      await adminUpdateUser(targetUser.id, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: 'unmute_user',
+        reason: 'إلغاء الكتم من الإدارة',
+      });
       setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
       if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
       showNotification(`تم فك الكتم عن ${targetUser.name} 🔊`);
@@ -955,7 +1022,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       mutedUntil,
       muteReason: `كتم إداري (${minutes} دقيقة)`,
     };
-    await adminUpdateUser(targetUser.id, updates);
+    await adminUpdateUser(targetUser.id, updates, {
+      actorId: currentUser.id,
+      actorName: currentUser.name,
+      actorAvatar: currentUser.avatar,
+      targetUserName: targetUser.name,
+      actionType: 'mute_user',
+      reason: `كتم إداري (${minutes} دقيقة)`,
+    });
     setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
     if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
     showNotification(`تم كتم ${targetUser.name} لمدة ${minutes >= 60 ? 'ساعة' : `${minutes} دقيقة`} 🔇`);
@@ -2443,12 +2517,20 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
+                          const reasonTxt = banReasonInput.trim() || 'حظر دائم من الإدارة';
                           const updates: Partial<User> = {
                             isBanned: true,
                             bannedUntil: null,
-                            banReason: banReasonInput.trim() || 'حظر دائم من الإدارة',
+                            banReason: reasonTxt,
                           };
-                          await adminUpdateUser(selectedMember.id, updates);
+                          await adminUpdateUser(selectedMember.id, updates, {
+                            actorId: currentUser.id,
+                            actorName: currentUser.name,
+                            actorAvatar: currentUser.avatar,
+                            targetUserName: selectedMember.name,
+                            actionType: 'ban_user',
+                            reason: reasonTxt,
+                          });
                           setUsersList((prev) => prev.map((u) => (u.id === selectedMember.id ? { ...u, ...updates } : u)));
                           if (onUserModified) onUserModified({ id: selectedMember.id, ...updates });
                           showNotification(`تم حظر ${selectedMember.name} دائماً 🚫`);
@@ -2506,7 +2588,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                           warningsCount: nextWarnings,
                           ...(autoMute ? { isMuted: true, mutedUntil: Date.now() + 10 * 60 * 1000, muteReason: '3 تحذيرات' } : {}),
                         };
-                        await adminUpdateUser(selectedMember.id, updates);
+                        await adminUpdateUser(selectedMember.id, updates, {
+                          actorId: currentUser.id,
+                          actorName: currentUser.name,
+                          actorAvatar: currentUser.avatar,
+                          targetUserName: selectedMember.name,
+                          actionType: 'warning',
+                          reason: banReasonInput.trim() || `تحذير إداري #${nextWarnings}`,
+                        });
                         setUsersList((prev) => prev.map((u) => (u.id === selectedMember.id ? { ...u, ...updates } : u)));
                         if (onUserModified) onUserModified({ id: selectedMember.id, ...updates });
                         showNotification(autoMute ? `تحذير #${nextWarnings} — كتم تلقائي 10 دقائق` : `تم تسجيل تحذير #${nextWarnings}`);

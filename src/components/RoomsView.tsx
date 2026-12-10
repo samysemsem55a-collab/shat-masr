@@ -51,7 +51,8 @@ import {
   subscribeToAllRoomLastMessages,
   getForumPostById,
   submitUserReport,
-  sendRoomInvitation
+  sendRoomInvitation,
+  OwnerBroadcastPayload
 } from '../services/firebase';
 import { isUserAdminOrOwner } from '../data/seedData';
 import { getRankDisplayMeta } from '../utils/userRanks';
@@ -102,6 +103,8 @@ interface RoomsViewProps {
   allUsers?: User[];
   friendsList?: Friend[];
   reconcileEpoch?: number;
+  activeOwnerBroadcast?: OwnerBroadcastPayload | null;
+  onDismissOwnerBroadcast?: () => void;
 }
 
 
@@ -727,6 +730,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   allUsers = [],
   friendsList: propFriendsList,
   reconcileEpoch = 0,
+  activeOwnerBroadcast = null,
+  onDismissOwnerBroadcast,
 }) => {
   const [forumPosts, setForumPosts] = useState<ForumPost[]>([]);
   const [forumLimit, setForumLimit] = useState<number>(80);
@@ -1208,6 +1213,40 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         </div>
       </div>
+
+      {/* Live Owner Global Broadcast Banner */}
+      {activeOwnerBroadcast?.active && activeOwnerBroadcast.message && (
+        <div
+          dir="rtl"
+          className="px-3 py-2 rounded-2xl bg-gradient-to-l from-amber-500/95 via-yellow-400/95 to-amber-500/95 border border-amber-300 shadow-sm flex items-center justify-between gap-2 text-slate-950"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-xl bg-amber-950/15 flex items-center justify-center shrink-0 text-sm">
+              📢
+            </span>
+            <div className="min-w-0">
+              <div className="text-[10px] font-black text-amber-950/80 flex items-center gap-1">
+                <span>تعميم عام من الإدارة</span>
+                <span>•</span>
+                <span className="truncate">{activeOwnerBroadcast.senderName || 'الإدارة'}</span>
+              </div>
+              <p className="text-xs sm:text-[13px] font-extrabold text-slate-950 leading-snug break-words">
+                {activeOwnerBroadcast.message}
+              </p>
+            </div>
+          </div>
+          {onDismissOwnerBroadcast && (
+            <button
+              type="button"
+              onClick={onDismissOwnerBroadcast}
+              aria-label="إغلاق التعميم"
+              className="w-6 h-6 rounded-lg bg-amber-950/10 hover:bg-amber-950/20 flex items-center justify-center text-amber-950 shrink-0 cursor-pointer transition"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Top Horizontal Quick Pills Row — 4 calm pastel flat pills in one row, zero scroll, zero neon/shadow */}
       <div

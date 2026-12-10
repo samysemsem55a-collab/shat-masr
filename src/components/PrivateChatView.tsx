@@ -481,7 +481,21 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
             }
           }
         }
-        setLiveMessages(next);
+        setLiveMessages((prev) => {
+          const prevLastIncomingId = [...prev].reverse().find((m) => m.senderId !== currentUser.id)?.id;
+          const nextLastIncoming = [...next].reverse().find((m) => m.senderId !== currentUser.id);
+          if (
+            prev.length > 0 &&
+            nextLastIncoming?.id &&
+            nextLastIncoming.id !== prevLastIncomingId &&
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible' &&
+            Math.abs(Date.now() - Number(nextLastIncoming.createdAt || nextLastIncoming.timestamp || Date.now())) < 15000
+          ) {
+            sounds.playPrivateMessageReceived();
+          }
+          return next;
+        });
 
         if (meta?.fromFirestore && !meta.fromCache) {
           if (next.length < activeLimit) {
