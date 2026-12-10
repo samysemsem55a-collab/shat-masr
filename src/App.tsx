@@ -5703,6 +5703,7 @@ export default function App() {
             registeredUsersCount={authoritativeRegisteredCount}
             cumulativeVisitorsCount={cumulativeVisitorsCount}
             onlineUsersCount={trulyOnlineUsers.length}
+            onlineUsersList={trulyOnlineUsers}
             onUserModified={(updated) => {
               realtimeSocket.sendAdminAction(updated.id, updated);
               if (updated.id === currentUser.id) {

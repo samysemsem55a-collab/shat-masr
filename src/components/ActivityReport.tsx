@@ -30,9 +30,16 @@ import { getDefaultAvatarForGender } from '../data/seedData';
 interface ActivityReportProps {
   allUsers?: User[];
   registeredUsersCount?: number;
+  totalAccountsCount?: number;
+  onlineUsersCount?: number;
 }
 
-export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], registeredUsersCount }) => {
+export const ActivityReport: React.FC<ActivityReportProps> = ({
+  allUsers = [],
+  registeredUsersCount = 0,
+  totalAccountsCount,
+  onlineUsersCount = 0,
+}) => {
   const [timeRange, setTimeRange] = useState<'week' | 'month'>('week');
 
   // Weekly activity data for the last 7 days
@@ -65,8 +72,9 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
 
   const totalWeeklyMessages = weeklyData.reduce((acc, curr) => acc + curr.messages, 0);
   const totalVoiceHours = Math.round(weeklyData.reduce((acc, curr) => acc + curr.voiceMinutes, 0) / 60);
-  const totalNewUsers = weeklyData.reduce((acc, curr) => acc + curr.newUsers, 0);
-  const totalUsersCount = Math.max(registeredUsersCount || 0, allUsers.length, 1);
+  const upgradedMembersCount = Math.max(0, registeredUsersCount || 0);
+  const totalUsersCount = Math.max(totalAccountsCount ?? 0, allUsers.length);
+  const activeOnlineCount = Math.max(0, onlineUsersCount || 0);
 
   return (
     <div className="space-y-4 text-right text-slate-900" dir="rtl">
@@ -141,35 +149,35 @@ export const ActivityReport: React.FC<ActivityReportProps> = ({ allUsers = [], r
           </div>
         </div>
 
-        {/* New Users Card */}
+        {/* Upgraded Members Card */}
         <div className="p-3 rounded-2xl bg-white border border-emerald-200 shadow-sm space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-emerald-700">أعضاء جدد موثقين</span>
+            <span className="text-[11px] font-bold text-emerald-700">الأعضاء والرتب المرقّاة</span>
             <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
               <Users className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-lg sm:text-xl font-black text-slate-900">
-            +{totalNewUsers} عضو
+          <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+            {upgradedMembersCount.toLocaleString('ar-EG')} عضو
           </div>
           <div className="text-[10px] text-emerald-600 font-bold flex items-center gap-1">
-            <span>عبر Google و الهاتف</span>
+            <span>متصل الآن: {activeOnlineCount.toLocaleString('ar-EG')}</span>
           </div>
         </div>
 
-        {/* Total Database Users */}
+        {/* Total Database Accounts */}
         <div className="p-3 rounded-2xl bg-white border border-amber-200 shadow-sm space-y-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-amber-700">إجمالي الحسابات</span>
+            <span className="text-[11px] font-bold text-amber-700">إجمالي الزوار والحسابات</span>
             <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600">
               <Award className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-lg sm:text-xl font-black text-slate-900">
-            {totalUsersCount} حساب
+          <div className="text-lg sm:text-xl font-black text-slate-900 tabular-nums">
+            {totalUsersCount.toLocaleString('ar-EG')} حساب
           </div>
           <div className="text-[10px] text-amber-600 font-bold">
-            قاعدة بيانات Firestore
+            موحّد من قاعدة البيانات
           </div>
         </div>
       </div>

@@ -61,8 +61,14 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
       });
     });
 
-    // Include current user cleanly if registered
-    if (currentUser?.id && !combinedMap.has(currentUser.id) && !currentUser.isGuest) {
+    // Include current user cleanly only if they hold an upgraded membership/staff rank
+    if (
+      currentUser?.id &&
+      !combinedMap.has(currentUser.id) &&
+      !currentUser.isGuest &&
+      (hasPrivilegedRank(currentUser.role) ||
+        (currentUser.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com')
+    ) {
       combinedMap.set(currentUser.id, {
         ...currentUser,
         isOnline: true,
