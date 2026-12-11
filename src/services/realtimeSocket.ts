@@ -92,7 +92,7 @@ class RealtimeSocketManager {
   private latestAdminTicker: any | null = null;
   private globalGiftListeners: Set<(data: { gift: any; senderName: string; recipientName: string; roomId?: string | null; timestamp: number }) => void> = new Set();
   private chatGameListeners: Map<string, Set<(state: any) => void>> = new Map();
-  private friendEventsListeners: Set<(event: { type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED'; userId?: string; friendId?: string; friends?: any[]; requestId?: string; status?: string }) => void> = new Set();
+  private friendEventsListeners: Set<(event: { type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED' | 'FRIEND_ACCEPTED'; userId?: string; friendId?: string; friendName?: string; friendAvatar?: string; friends?: any[]; requestId?: string; status?: string }) => void> = new Set();
   private whatsappGroupListeners: Set<(data: { group: any; removedMemberId?: string }) => void> = new Set();
   private whatsappGroupMessageListeners: Map<string, Set<(message: any) => void>> = new Map();
   private ludoQueueListeners: Set<(entries: any[]) => void> = new Set();
@@ -575,13 +575,16 @@ class RealtimeSocketManager {
 
       case 'FRIENDS_LIST_UPDATED':
       case 'FRIEND_REMOVED':
-      case 'FRIEND_REQUEST_RESOLVED': {
+      case 'FRIEND_REQUEST_RESOLVED':
+      case 'FRIEND_ACCEPTED': {
         this.friendEventsListeners.forEach((cb) => {
           try {
             cb({
-              type: type as 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED',
+              type: type as 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED' | 'FRIEND_ACCEPTED',
               userId: action.userId,
               friendId: action.friendId || action.removedFriendId,
+              friendName: action.friendName,
+              friendAvatar: action.friendAvatar,
               friends: Array.isArray(action.friends) ? action.friends : undefined,
               requestId: action.requestId,
               status: action.status,
@@ -1888,9 +1891,11 @@ class RealtimeSocketManager {
 
   subscribeToFriendEvents(
     callback: (event: {
-      type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED';
+      type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED' | 'FRIEND_ACCEPTED';
       userId?: string;
       friendId?: string;
+      friendName?: string;
+      friendAvatar?: string;
       friends?: any[];
       requestId?: string;
       status?: string;

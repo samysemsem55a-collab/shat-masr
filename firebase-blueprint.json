@@ -411,14 +411,18 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromName": { "type": "string", "maxLength": 120 },
+        "fromPhoto": { "type": "string", "maxLength": 750000 },
+        "toUid": { "type": "string", "maxLength": 128 },
         "senderId": { "type": "string", "maxLength": 128 },
-        "senderName": { "type": "string", "maxLength": 100 },
-        "senderAvatar": { "type": "string", "maxLength": 500 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderAvatar": { "type": "string", "maxLength": 750000 },
         "receiverId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "maxLength": 20 },
         "timestamp": { "type": "number" }
       },
-      "required": ["senderId", "receiverId", "status"]
+      "required": ["fromUid", "fromName", "status"]
     },
     "RecentChatIndex": {
       "title": "RecentChatIndex",
@@ -661,6 +665,10 @@
       "schema": "FriendRequest",
       "description": "Top-level pending friend request records"
     },
+    "/friendRequests/{toUid}/requests/{requestId}": {
+      "schema": "FriendRequest",
+      "description": "Recipient-scoped pending friend request records"
+    },
     "/stories/{storyId}": {
       "schema": "Story",
       "description": "24-hour user status stories"
@@ -824,6 +832,10 @@
     "/friends/{friendshipId}": {
       "schema": "Friend",
       "description": "Top-level legacy friendship index"
+    },
+    "/friends/{userId}/items/{friendId}": {
+      "schema": "Friend",
+      "description": "Canonical per-user accepted friendship index"
     },
     "/whatsapp_groups/{groupId}": {
       "schema": "WhatsAppGroup",

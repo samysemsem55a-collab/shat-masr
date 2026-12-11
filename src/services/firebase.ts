@@ -3674,16 +3674,22 @@ export async function sendFriendRequest(
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const now = getServerNowMs();
   const reqId = `freq_${sender.id}_${receiverId}`;
+  const senderName = sender.name || 'عضو شات مصر';
+  const senderAvatar = sender.avatar || '';
   const req: FriendRequest = {
     id: reqId,
+    fromUid: sender.id,
     fromId: sender.id,
-    fromName: sender.name,
-    fromAvatar: sender.avatar,
+    fromName: senderName,
+    fromPhoto: senderAvatar,
+    fromAvatar: senderAvatar,
+    toUid: receiverId,
     toId: receiverId,
     senderId: sender.id,
-    senderName: sender.name,
-    senderAvatar: sender.avatar,
+    senderName,
+    senderAvatar,
     receiverId,
+    timestamp: now,
     createdAt: now,
     status: 'pending'
   };
@@ -3695,7 +3701,9 @@ export async function sendFriendRequest(
   try {
     prevStoredRaw = localStorage.getItem(localKey);
     const list: FriendRequest[] = prevStoredRaw ? JSON.parse(prevStoredRaw) : [];
-    const filtered = list.filter(r => r.senderId !== sender.id && r.fromId !== sender.id && r.id !== reqId);
+    const filtered = list.filter(
+      r => r.senderId !== sender.id && r.fromId !== sender.id && r.fromUid !== sender.id && r.id !== reqId
+    );
     filtered.unshift(req);
     localStorage.setItem(localKey, JSON.stringify(filtered));
   } catch {}
@@ -3716,8 +3724,9 @@ export async function sendFriendRequest(
 
   if (db) {
     try {
-      const [friendSnap, existingReqSnap, reverseReqSnap, senderSnap, receiverSnap] = await Promise.all([
+      const [friendSnap, canonicalFriendSnap, existingReqSnap, reverseReqSnap, senderSnap, receiverSnap] = await Promise.all([
         getDoc(doc(db, 'users', sender.id, 'friends', receiverId)),
+        getDoc(doc(db, 'friends', sender.id, 'items', receiverId)),
         getDoc(doc(db, 'friendRequests', reqId)),
         getDoc(doc(db, 'friendRequests', `freq_${receiverId}_${sender.id}`)),
         getDoc(doc(db, 'users', sender.id)).catch(() => null),
@@ -3728,43 +3737,62 @@ export async function sendFriendRequest(
       if (senderBlocked.includes(receiverId) || receiverBlocked.includes(sender.id)) {
         throw new Error('BLOCKED_USER');
       }
-      if (friendSnap.exists()) {
+      if (friendSnap.exists() || canonicalFriendSnap.exists()) {
         return true;
       }
       if (existingReqSnap.exists()) {
         const reqData = existingReqSnap.data();
         if (reqData?.status === 'pending') {
-          await setDoc(
-            doc(db, 'friendRequests', reqId),
-            {
+          const refreshPayload = {
+            id: reqId,
+            fromUid: sender.id,
+            fromId: sender.id,
+            fromName: senderName,
+            fromPhoto: senderAvatar,
+            fromAvatar: senderAvatar,
+            toUid: receiverId,
+            toId: receiverId,
+            senderId: sender.id,
+            senderName,
+            senderAvatar,
+            receiverId,
+            status: 'pending',
+            timestamp: now,
+            createdAtMs: now,
+            updatedAt: serverTimestamp(),
+          };
+          await Promise.allSettled([
+            setDoc(doc(db, 'friendRequests', reqId), refreshPayload, { merge: true }),
+            setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), refreshPayload, { merge: true }),
+          ]);
+          if (rtdb) {
+            const rtdbReqPayload = {
               id: reqId,
+              fromUid: sender.id,
               fromId: sender.id,
-              fromName: sender.name,
-              fromAvatar: sender.avatar || '',
+              fromName: senderName,
+              fromPhoto: senderAvatar,
+              fromAvatar: senderAvatar,
+              toUid: receiverId,
               toId: receiverId,
               senderId: sender.id,
-              senderName: sender.name,
-              senderAvatar: sender.avatar || '',
-              receiverId,
-              status: 'pending',
-              timestamp: now,
-              createdAtMs: now,
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          ).catch(() => {});
-          if (rtdb) {
-            set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), {
-              ...req,
-              createdAt: now,
-              timestamp: now,
-            }).catch(() => {});
-            set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
-              id: reqId,
+              senderName,
+              senderAvatar,
               receiverId,
               status: 'pending',
               createdAt: now,
-            }).catch(() => {});
+              timestamp: now,
+            };
+            Promise.allSettled([
+              set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
+              set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), rtdbReqPayload),
+              set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
+                id: reqId,
+                receiverId,
+                status: 'pending',
+                createdAt: now,
+              }),
+            ]).catch(() => {});
           }
           fetch('/api/friend-requests/send', {
             method: 'POST',
@@ -3779,10 +3807,10 @@ export async function sendFriendRequest(
           sendUserRealtimeNotification({
             targetUserId: receiverId,
             actorId: sender.id,
-            actorName: sender.name || 'عضو شات مصر',
-            actorAvatar: sender.avatar || '',
+            actorName: senderName,
+            actorAvatar: senderAvatar,
             kind: 'friend_request',
-            message: `أرسل لك ${sender.name || 'عضو شات مصر'} طلب صداقة جديد 🤝`,
+            message: `أرسل لك ${senderName} طلب صداقة جديد 🤝`,
             refId: reqId
           }).catch(() => {});
           return true;
@@ -3809,25 +3837,32 @@ export async function sendFriendRequest(
         throw err;
       }
     }
+    const firestoreReqPayload = {
+      id: reqId,
+      fromUid: sender.id,
+      fromId: sender.id,
+      fromName: senderName,
+      fromPhoto: senderAvatar,
+      fromAvatar: senderAvatar,
+      toUid: receiverId,
+      toId: receiverId,
+      senderId: sender.id,
+      senderName,
+      senderAvatar,
+      receiverId,
+      status: 'pending',
+      respondedAt: null,
+      requestNonce: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: now,
+      createdAtMs: now,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
     try {
-      await setDoc(doc(db, 'friendRequests', reqId), {
-        id: reqId,
-        fromId: sender.id,
-        fromName: sender.name,
-        fromAvatar: sender.avatar || '',
-        toId: receiverId,
-        senderId: sender.id,
-        senderName: sender.name,
-        senderAvatar: sender.avatar || '',
-        receiverId,
-        status: 'pending',
-        respondedAt: null,
-        requestNonce: `${now}_${Math.random().toString(36).slice(2, 7)}`,
-        timestamp: now,
-        createdAtMs: now,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
+      await Promise.allSettled([
+        setDoc(doc(db, 'friendRequests', reqId), firestoreReqPayload),
+        setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), firestoreReqPayload),
+      ]);
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `friendRequests/${reqId}`);
     }
@@ -3835,26 +3870,33 @@ export async function sendFriendRequest(
 
   if (rtdb) {
     try {
-      await set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), {
+      const rtdbReqPayload = {
         id: reqId,
+        fromUid: sender.id,
         fromId: sender.id,
-        fromName: sender.name || 'عضو شات مصر',
-        fromAvatar: sender.avatar || '',
+        fromName: senderName,
+        fromPhoto: senderAvatar,
+        fromAvatar: senderAvatar,
+        toUid: receiverId,
         toId: receiverId,
         senderId: sender.id,
-        senderName: sender.name || 'عضو شات مصر',
-        senderAvatar: sender.avatar || '',
+        senderName,
+        senderAvatar,
         receiverId,
         status: 'pending',
         createdAt: now,
         timestamp: now,
-      });
-      await set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
-        id: reqId,
-        receiverId,
-        status: 'pending',
-        createdAt: now,
-      });
+      };
+      await Promise.allSettled([
+        set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
+        set(ref(rtdb, `friend_requests/${receiverId}/${reqId}`), rtdbReqPayload),
+        set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
+          id: reqId,
+          receiverId,
+          status: 'pending',
+          createdAt: now,
+        }),
+      ]);
     } catch {}
   }
 
@@ -3878,10 +3920,10 @@ export async function sendFriendRequest(
   sendUserRealtimeNotification({
     targetUserId: receiverId,
     actorId: sender.id,
-    actorName: sender.name || 'عضو شات مصر',
-    actorAvatar: sender.avatar || '',
+    actorName: senderName,
+    actorAvatar: senderAvatar,
     kind: 'friend_request',
-    message: `أرسل لك ${sender.name || 'عضو شات مصر'} طلب صداقة جديد 🤝`,
+    message: `أرسل لك ${senderName} طلب صداقة جديد 🤝`,
     refId: reqId
   }).catch(() => {});
 
@@ -3899,13 +3941,18 @@ export function subscribeToFriendRequests(
   const localKey = `friend_requests_${userId}`;
   const resolvedLocalKey = `resolved_friend_reqs_${userId}`;
   const toIdMap = new Map<string, FriendRequest>();
+  const toUidMap = new Map<string, FriendRequest>();
   const receiverIdMap = new Map<string, FriendRequest>();
+  const subColMap = new Map<string, FriendRequest>();
   const rtdbReqMap = new Map<string, FriendRequest>();
+  const rtdbLegacyReqMap = new Map<string, FriendRequest>();
   const apiReqMap = new Map<string, FriendRequest>();
   const socketMap = new Map<string, FriendRequest>();
   const localSeedMap = new Map<string, FriendRequest>();
-  const firestoreFriendsSet = new Set<string>();
-  const rtdbFriendsSet = new Set<string>();
+  const firestoreLegacyFriendsSet = new Set<string>();
+  const firestoreCanonicalFriendsSet = new Set<string>();
+  const rtdbLegacyFriendsSet = new Set<string>();
+  const rtdbCanonicalFriendsSet = new Set<string>();
   const resolvedAtById = new Map<string, number>();
   const resolvedAtBySender = new Map<string, number>();
   const resolvedRecordedAt = new Map<string, number>();
@@ -3989,22 +4036,36 @@ export function subscribeToFriendRequests(
   };
   syncLocalFriendsSet();
 
+  const isAlreadyFriend = (senderId: string): boolean => {
+    if (hasFriendsServerSnapshot) {
+      return (
+        firestoreLegacyFriendsSet.has(senderId) ||
+        firestoreCanonicalFriendsSet.has(senderId) ||
+        rtdbCanonicalFriendsSet.has(senderId)
+      );
+    }
+    return (
+      firestoreLegacyFriendsSet.has(senderId) ||
+      firestoreCanonicalFriendsSet.has(senderId) ||
+      rtdbCanonicalFriendsSet.has(senderId) ||
+      rtdbLegacyFriendsSet.has(senderId) ||
+      localFriendsSet.has(senderId)
+    );
+  };
+
   let lastEmittedSignature = '';
   const emit = () => {
     const combinedById = new Map<string, FriendRequest>();
     const sources = hasServerSnapshot
-      ? [socketMap, apiReqMap, rtdbReqMap, receiverIdMap, toIdMap]
-      : [localSeedMap, socketMap, apiReqMap, rtdbReqMap, receiverIdMap, toIdMap];
+      ? [socketMap, apiReqMap, rtdbLegacyReqMap, rtdbReqMap, receiverIdMap, toIdMap, toUidMap, subColMap]
+      : [localSeedMap, socketMap, apiReqMap, rtdbLegacyReqMap, rtdbReqMap, receiverIdMap, toIdMap, toUidMap, subColMap];
     sources.forEach((source) => {
       source.forEach((req, id) => {
-        const sId = req?.fromId || req?.senderId;
+        const sId = req?.fromUid || req?.fromId || req?.senderId;
         if (!req || req.status !== 'pending' || !sId || sId === userId) return;
-        const createdMs = req.createdAt || 0;
+        const createdMs = req.timestamp || req.createdAt || 0;
         if (isSuppressedByResolution(id, sId, createdMs)) return;
-        const alreadyFriend = hasFriendsServerSnapshot
-          ? firestoreFriendsSet.has(sId)
-          : firestoreFriendsSet.has(sId) || rtdbFriendsSet.has(sId) || localFriendsSet.has(sId);
-        if (!alreadyFriend) {
+        if (!isAlreadyFriend(sId)) {
           combinedById.set(id, req);
         }
       });
@@ -4012,17 +4073,20 @@ export function subscribeToFriendRequests(
 
     const bySender = new Map<string, FriendRequest>();
     combinedById.forEach((req) => {
-      const sId = req.fromId || req.senderId;
+      const sId = req.fromUid || req.fromId || req.senderId || '';
+      if (!sId) return;
       const existing = bySender.get(sId);
-      if (!existing || (req.createdAt || 0) >= (existing.createdAt || 0)) {
+      const reqTs = req.timestamp || req.createdAt || 0;
+      const existingTs = existing ? (existing.timestamp || existing.createdAt || 0) : 0;
+      if (!existing || reqTs >= existingTs) {
         bySender.set(sId, req);
       }
     });
 
     const list = Array.from(bySender.values()).sort(
-      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+      (a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0)
     );
-    const sig = list.map((r) => `${r.id}:${r.senderId}:${r.senderName}:${r.createdAt || 0}`).join('|');
+    const sig = list.map((r) => `${r.id}:${r.senderId}:${r.senderName}:${r.timestamp || r.createdAt || 0}`).join('|');
     if (sig === lastEmittedSignature && lastEmittedSignature !== '') {
       return;
     }
@@ -4050,23 +4114,29 @@ export function subscribeToFriendRequests(
         if (!res?.ok || !Array.isArray(res.requests)) return;
         apiReqMap.clear();
         res.requests.forEach((raw: any) => {
-          const sId = String(raw?.fromId || raw?.senderId || '');
-          const rId = String(raw?.toId || raw?.receiverId || userId);
+          const sId = String(raw?.fromUid || raw?.fromId || raw?.senderId || '');
+          const rId = String(raw?.toUid || raw?.toId || raw?.receiverId || userId);
           if (!raw?.id || !sId || sId === userId || raw.status !== 'pending') return;
-          const createdMs = resolveTimestampMs(raw.createdAtMs ?? raw.createdAt ?? raw.timestamp) ?? getServerNowMs();
+          const createdMs = resolveTimestampMs(raw.timestamp ?? raw.createdAtMs ?? raw.createdAt) ?? getServerNowMs();
           if (isSuppressedByResolution(raw.id, sId, createdMs)) return;
           trackPendingRequestId(sId, rId, raw.id);
+          const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
+          const sAvatar = raw.fromPhoto || raw.fromAvatar || raw.senderAvatar || '';
           apiReqMap.set(raw.id, {
             id: raw.id,
+            fromUid: sId,
             fromId: sId,
-            fromName: raw.fromName || raw.senderName || 'عضو شات مصر',
-            fromAvatar: raw.fromAvatar || raw.senderAvatar || '',
+            fromName: sName,
+            fromPhoto: sAvatar,
+            fromAvatar: sAvatar,
+            toUid: rId,
             toId: rId,
             senderId: sId,
-            senderName: raw.senderName || raw.fromName || 'عضو شات مصر',
-            senderAvatar: raw.senderAvatar || raw.fromAvatar || '',
+            senderName: sName,
+            senderAvatar: sAvatar,
             receiverId: rId,
             status: 'pending',
+            timestamp: createdMs,
             createdAt: createdMs,
           });
         });
@@ -4076,10 +4146,25 @@ export function subscribeToFriendRequests(
   };
   fetchFriendRequestsFromRest();
 
-  // Firestore listeners on `friendRequests` (`toId` + `receiverId`) + accepted friends subcollection
+  // Firestore listeners on `friendRequests` (`toUid`, `toId`, `receiverId`, `friendRequests/{userId}/requests`) + friends collections
+  let unsubToUid: (() => void) | null = null;
   let unsubToId: (() => void) | null = null;
   let unsubReceiverId: (() => void) | null = null;
+  let unsubSubCol: (() => void) | null = null;
   let unsubFriendsCheck: (() => void) | null = null;
+  let unsubCanonicalFriendsCheck: (() => void) | null = null;
+
+  const clearSuppressedId = (reqId: string) => {
+    socketMap.delete(reqId);
+    localSeedMap.delete(reqId);
+    toUidMap.delete(reqId);
+    toIdMap.delete(reqId);
+    receiverIdMap.delete(reqId);
+    subColMap.delete(reqId);
+    rtdbReqMap.delete(reqId);
+    rtdbLegacyReqMap.delete(reqId);
+    apiReqMap.delete(reqId);
+  };
 
   const handleReqSnapshot = (
     snap: any,
@@ -4095,13 +4180,13 @@ export function subscribeToFriendRequests(
     let resolvedChanged = false;
     snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
       const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-      const sId = String(data.fromId || data.senderId || '');
-      const rId = String(data.toId || data.receiverId || userId);
+      const sId = String(data.fromUid || data.fromId || data.senderId || '');
+      const rId = String(data.toUid || data.toId || data.receiverId || userId);
       if (!sId || sId === userId) return;
       const createdMs =
+        resolveTimestampMs(data.timestamp) ??
         resolveTimestampMs(data.createdAtMs) ??
         resolveTimestampMs(data.createdAt) ??
-        resolveTimestampMs(data.timestamp) ??
         0;
       if (data.status === 'pending') {
         if (!snap.metadata?.fromCache && !data.respondedAt) {
@@ -4118,18 +4203,22 @@ export function subscribeToFriendRequests(
         if (isSuppressedByResolution(docSnap.id, sId, createdMs)) return;
         trackPendingRequestId(sId, rId, docSnap.id);
         const sName = data.fromName || data.senderName || 'عضو شات مصر';
-        const sAvatar = data.fromAvatar || data.senderAvatar || '';
+        const sAvatar = data.fromPhoto || data.fromAvatar || data.senderAvatar || '';
         targetMap.set(docSnap.id, {
           id: docSnap.id,
+          fromUid: sId,
           fromId: sId,
           fromName: sName,
+          fromPhoto: sAvatar,
           fromAvatar: sAvatar,
+          toUid: rId,
           toId: rId,
           senderId: sId,
           senderName: sName,
           senderAvatar: sAvatar,
           receiverId: rId,
           status: 'pending',
+          timestamp: createdMs,
           createdAt: createdMs
         });
       } else {
@@ -4142,10 +4231,7 @@ export function subscribeToFriendRequests(
           resolvedAtById.set(docSnap.id, respondedMs);
           resolvedChanged = true;
         }
-        socketMap.delete(docSnap.id);
-        localSeedMap.delete(docSnap.id);
-        toIdMap.delete(docSnap.id);
-        receiverIdMap.delete(docSnap.id);
+        clearSuppressedId(docSnap.id);
       }
     });
     if (resolvedChanged) {
@@ -4154,7 +4240,34 @@ export function subscribeToFriendRequests(
     emit();
   };
 
+  const syncFriendsResolutionAfterRemoval = (nextCombined: Set<string>) => {
+    let resolvedChanged = false;
+    prevFirestoreFriends.forEach((oldFid) => {
+      if (!nextCombined.has(oldFid)) {
+        resolvedAtBySender.delete(oldFid);
+        resolvedAtById.delete(`freq_${oldFid}_${userId}`);
+        resolvedChanged = true;
+      }
+    });
+    if (resolvedChanged) persistResolvedCache();
+    prevFirestoreFriends = nextCombined;
+  };
+
   if (db) {
+    try {
+      unsubSubCol = onSnapshot(
+        collection(db, 'friendRequests', userId, 'requests'),
+        (snap) => handleReqSnapshot(snap, subColMap),
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubToUid = onSnapshot(
+        query(collection(db, 'friendRequests'), where('toUid', '==', userId)),
+        (snap) => handleReqSnapshot(snap, toUidMap),
+        () => {}
+      );
+    } catch {}
     try {
       unsubToId = onSnapshot(
         query(collection(db, 'friendRequests'), where('toId', '==', userId)),
@@ -4173,74 +4286,133 @@ export function subscribeToFriendRequests(
       unsubFriendsCheck = onSnapshot(
         collection(db, 'users', userId, 'friends'),
         (snap) => {
-          const nextSet = new Set<string>();
+          firestoreLegacyFriendsSet.clear();
           snap.docs.forEach((d) => {
-            nextSet.add(d.id);
+            firestoreLegacyFriendsSet.add(d.id);
             const data = d.data() || {};
-            if (data.friendId) nextSet.add(String(data.friendId));
+            if (data.friendId) firestoreLegacyFriendsSet.add(String(data.friendId));
           });
-          // If a friend was removed (unfriended), clear resolved lock so they can re-request later
-          let resolvedChanged = false;
-          prevFirestoreFriends.forEach((oldFid) => {
-            if (!nextSet.has(oldFid)) {
-              resolvedAtBySender.delete(oldFid);
-              resolvedAtById.delete(`freq_${oldFid}_${userId}`);
-              resolvedChanged = true;
-            }
-          });
-          if (resolvedChanged) persistResolvedCache();
-          prevFirestoreFriends = nextSet;
-          firestoreFriendsSet.clear();
-          nextSet.forEach((id) => firestoreFriendsSet.add(id));
+          const nextCombined = new Set([...firestoreLegacyFriendsSet, ...firestoreCanonicalFriendsSet]);
+          syncFriendsResolutionAfterRemoval(nextCombined);
           if (!snap.metadata?.fromCache) {
             hasFriendsServerSnapshot = true;
             localFriendsSet.clear();
-            nextSet.forEach((id) => localFriendsSet.add(id));
+            nextCombined.forEach((id) => localFriendsSet.add(id));
           }
           emit();
         },
         (err) => handleFirestoreError(err, OperationType.LIST, `users/${userId}/friends`)
       );
     } catch {}
+    try {
+      unsubCanonicalFriendsCheck = onSnapshot(
+        collection(db, 'friends', userId, 'items'),
+        (snap) => {
+          firestoreCanonicalFriendsSet.clear();
+          snap.docs.forEach((d) => {
+            firestoreCanonicalFriendsSet.add(d.id);
+            const data = d.data() || {};
+            if (data.friendId) firestoreCanonicalFriendsSet.add(String(data.friendId));
+          });
+          const nextCombined = new Set([...firestoreLegacyFriendsSet, ...firestoreCanonicalFriendsSet]);
+          syncFriendsResolutionAfterRemoval(nextCombined);
+          if (!snap.metadata?.fromCache) {
+            hasFriendsServerSnapshot = true;
+            localFriendsSet.clear();
+            nextCombined.forEach((id) => localFriendsSet.add(id));
+          }
+          emit();
+        },
+        () => {}
+      );
+    } catch {}
   }
 
-  // Firebase RTDB real-time listener on `friend_requests/{userId}` + `users/{userId}/friends`
-  let unsubRtdbReqs: (() => void) | null = null;
-  let unsubRtdbFriends: (() => void) | null = null;
+  // Firebase RTDB real-time listeners on canonical `friendRequests/{userId}` + legacy `friend_requests/{userId}`
+  let unsubRtdbCanonicalReqs: (() => void) | null = null;
+  let unsubRtdbLegacyReqs: (() => void) | null = null;
+  let unsubRtdbCanonicalFriends: (() => void) | null = null;
+  let unsubRtdbLegacyFriends: (() => void) | null = null;
+
+  const parseRtdbRequestsSnap = (snap: any, targetMap: Map<string, FriendRequest>) => {
+    targetMap.clear();
+    const val = snap.val();
+    let resolvedChanged = false;
+    if (val && typeof val === 'object') {
+      Object.entries(val).forEach(([reqId, raw]: [string, any]) => {
+        if (!raw || typeof raw !== 'object') return;
+        const sId = String(raw.fromUid || raw.fromId || raw.senderId || '');
+        const rId = String(raw.toUid || raw.toId || raw.receiverId || userId);
+        if (!sId || sId === userId) return;
+        const createdMs =
+          resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? getServerNowMs();
+        if (raw.status === 'pending' || !raw.status) {
+          const localRecordedMs = Math.max(
+            resolvedRecordedAt.get(reqId) || 0,
+            resolvedRecordedAt.get(sId) || 0
+          );
+          if (!raw.respondedAt && (!localRecordedMs || Date.now() - localRecordedMs >= 15000)) {
+            if (resolvedAtById.delete(reqId) || resolvedAtBySender.delete(sId)) {
+              resolvedChanged = true;
+            }
+          }
+          if (isSuppressedByResolution(reqId, sId, createdMs)) return;
+          trackPendingRequestId(sId, rId, reqId);
+          const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
+          const sAvatar = raw.fromPhoto || raw.fromAvatar || raw.senderAvatar || '';
+          targetMap.set(reqId, {
+            id: reqId,
+            fromUid: sId,
+            fromId: sId,
+            fromName: sName,
+            fromPhoto: sAvatar,
+            fromAvatar: sAvatar,
+            toUid: rId,
+            toId: rId,
+            senderId: sId,
+            senderName: sName,
+            senderAvatar: sAvatar,
+            receiverId: rId,
+            status: 'pending',
+            timestamp: createdMs,
+            createdAt: createdMs,
+          });
+        }
+      });
+    }
+    if (resolvedChanged) persistResolvedCache();
+    emit();
+  };
+
   if (rtdb) {
     try {
-      unsubRtdbReqs = onValue(
+      unsubRtdbCanonicalReqs = onValue(
+        ref(rtdb, `friendRequests/${userId}`),
+        (snap) => {
+          hasServerSnapshot = true;
+          parseRtdbRequestsSnap(snap, rtdbReqMap);
+        },
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubRtdbLegacyReqs = onValue(
         ref(rtdb, `friend_requests/${userId}`),
         (snap) => {
-          rtdbReqMap.clear();
+          parseRtdbRequestsSnap(snap, rtdbLegacyReqMap);
+        },
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubRtdbCanonicalFriends = onValue(
+        ref(rtdb, `friends/${userId}`),
+        (snap) => {
+          rtdbCanonicalFriendsSet.clear();
           const val = snap.val();
           if (val && typeof val === 'object') {
-            Object.entries(val).forEach(([reqId, raw]: [string, any]) => {
-              if (!raw || typeof raw !== 'object') return;
-              const sId = String(raw.fromId || raw.senderId || '');
-              const rId = String(raw.toId || raw.receiverId || userId);
-              if (!sId || sId === userId) return;
-              const createdMs =
-                resolveTimestampMs(raw.createdAt ?? raw.timestamp) ?? getServerNowMs();
-              if (raw.status === 'pending') {
-                if (isSuppressedByResolution(reqId, sId, createdMs)) return;
-                trackPendingRequestId(sId, rId, reqId);
-                const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
-                const sAvatar = raw.fromAvatar || raw.senderAvatar || '';
-                rtdbReqMap.set(reqId, {
-                  id: reqId,
-                  fromId: sId,
-                  fromName: sName,
-                  fromAvatar: sAvatar,
-                  toId: rId,
-                  senderId: sId,
-                  senderName: sName,
-                  senderAvatar: sAvatar,
-                  receiverId: rId,
-                  status: 'pending',
-                  createdAt: createdMs,
-                });
-              }
+            Object.keys(val).forEach((fid) => {
+              if (fid) rtdbCanonicalFriendsSet.add(fid);
             });
           }
           emit();
@@ -4249,14 +4421,14 @@ export function subscribeToFriendRequests(
       );
     } catch {}
     try {
-      unsubRtdbFriends = onValue(
+      unsubRtdbLegacyFriends = onValue(
         ref(rtdb, `users/${userId}/friends`),
         (snap) => {
-          rtdbFriendsSet.clear();
+          rtdbLegacyFriendsSet.clear();
           const val = snap.val();
           if (val && typeof val === 'object') {
             Object.keys(val).forEach((fid) => {
-              if (fid) rtdbFriendsSet.add(fid);
+              if (fid) rtdbLegacyFriendsSet.add(fid);
             });
           }
           emit();
@@ -4268,21 +4440,31 @@ export function subscribeToFriendRequests(
 
   // Real-time Socket listener (instant UI feedback)
   const unsubSocket = realtimeSocket.subscribeToFriendRequests((req) => {
-    const targetId = req?.toId || req?.receiverId;
-    const sId = req?.fromId || req?.senderId;
+    const targetId = req?.toUid || req?.toId || req?.receiverId;
+    const sId = req?.fromUid || req?.fromId || req?.senderId;
     if (req && targetId === userId && req.status === 'pending' && sId && sId !== userId) {
-      const createdMs = resolveTimestampMs((req as any).createdAtMs ?? req.createdAt ?? (req as any).timestamp) ?? getServerNowMs();
+      const createdMs = resolveTimestampMs(req.timestamp ?? (req as any).createdAtMs ?? req.createdAt) ?? getServerNowMs();
       if (sId) resolvedAtBySender.delete(sId);
       resolvedAtById.delete(req.id);
       resolvedAtById.delete(`freq_${sId}_${targetId}`);
       persistResolvedCache();
       trackPendingRequestId(sId, targetId, req.id);
+      const sName = req.fromName || req.senderName || 'عضو شات مصر';
+      const sAvatar = req.fromPhoto || req.fromAvatar || req.senderAvatar || '';
       socketMap.set(req.id, {
         ...req,
+        fromUid: sId,
         fromId: sId,
+        fromName: sName,
+        fromPhoto: sAvatar,
+        fromAvatar: sAvatar,
+        toUid: targetId,
         toId: targetId,
         senderId: sId,
+        senderName: sName,
+        senderAvatar: sAvatar,
         receiverId: targetId,
+        timestamp: createdMs,
         createdAt: createdMs
       });
       emit();
@@ -4298,28 +4480,44 @@ export function subscribeToFriendRequests(
       const fid = ev.userId === userId ? ev.friendId : ev.userId;
       if (fid) {
         localFriendsSet.delete(fid);
-        firestoreFriendsSet.delete(fid);
-        rtdbFriendsSet.delete(fid);
+        firestoreLegacyFriendsSet.delete(fid);
+        firestoreCanonicalFriendsSet.delete(fid);
+        rtdbCanonicalFriendsSet.delete(fid);
+        rtdbLegacyFriendsSet.delete(fid);
         resolvedAtBySender.delete(fid);
         resolvedAtById.delete(`freq_${fid}_${userId}`);
         persistResolvedCache();
         emit();
       }
+    } else if (ev.type === 'FRIEND_ACCEPTED' && (ev.userId === userId || ev.friendId === userId)) {
+      const fid = ev.userId === userId ? ev.friendId : ev.userId;
+      if (fid) {
+        localFriendsSet.add(fid);
+        firestoreCanonicalFriendsSet.add(fid);
+        const nowTs = getServerNowMs();
+        resolvedAtBySender.set(fid, nowTs);
+        resolvedAtById.set(`freq_${fid}_${userId}`, nowTs);
+        persistResolvedCache();
+        [toUidMap, subColMap, toIdMap, receiverIdMap, rtdbReqMap, rtdbLegacyReqMap, apiReqMap, socketMap, localSeedMap].forEach((m) => {
+          Array.from(m.entries()).forEach(([key, val]) => {
+            if ((val.fromUid || val.fromId || val.senderId) === fid) {
+              m.delete(key);
+            }
+          });
+        });
+        emit();
+      }
     } else if (ev.type === 'FRIEND_REQUEST_RESOLVED' && ev.requestId) {
-      apiReqMap.delete(ev.requestId);
-      socketMap.delete(ev.requestId);
-      toIdMap.delete(ev.requestId);
-      receiverIdMap.delete(ev.requestId);
-      rtdbReqMap.delete(ev.requestId);
+      clearSuppressedId(ev.requestId);
       emit();
     }
   });
 
   const handleMsg = (e: MessageEvent) => {
     const req = e.data?.request;
-    const targetId = req?.toId || req?.receiverId;
+    const targetId = req?.toUid || req?.toId || req?.receiverId;
     if (e.data?.type === 'NEW_FRIEND_REQUEST' && targetId === userId && req?.status === 'pending') {
-      const sId = req?.fromId || req?.senderId;
+      const sId = req?.fromUid || req?.fromId || req?.senderId;
       if (sId) resolvedAtBySender.delete(sId);
       resolvedAtById.delete(req.id);
       persistResolvedCache();
@@ -4333,19 +4531,14 @@ export function subscribeToFriendRequests(
       if (reqId) {
         resolvedAtById.set(reqId, resolvedAt);
         resolvedRecordedAt.set(reqId, recordedLocalNow);
-        toIdMap.delete(reqId);
-        receiverIdMap.delete(reqId);
-        rtdbReqMap.delete(reqId);
-        apiReqMap.delete(reqId);
-        socketMap.delete(reqId);
-        localSeedMap.delete(reqId);
+        clearSuppressedId(reqId);
       }
       if (resolvedSenderId) {
         resolvedAtBySender.set(resolvedSenderId, resolvedAt);
         resolvedRecordedAt.set(resolvedSenderId, recordedLocalNow);
-        [toIdMap, receiverIdMap, rtdbReqMap, apiReqMap, socketMap, localSeedMap].forEach((m) => {
+        [toUidMap, subColMap, toIdMap, receiverIdMap, rtdbReqMap, rtdbLegacyReqMap, apiReqMap, socketMap, localSeedMap].forEach((m) => {
           Array.from(m.entries()).forEach(([key, val]) => {
-            if (val.fromId === resolvedSenderId || val.senderId === resolvedSenderId) {
+            if (val.fromUid === resolvedSenderId || val.fromId === resolvedSenderId || val.senderId === resolvedSenderId) {
               resolvedAtById.set(key, resolvedAt);
               resolvedRecordedAt.set(key, recordedLocalNow);
               m.delete(key);
@@ -4359,8 +4552,10 @@ export function subscribeToFriendRequests(
       const fid = String(e.data?.userId === userId ? e.data.friendId : e.data.userId || '');
       if (fid) {
         localFriendsSet.delete(fid);
-        firestoreFriendsSet.delete(fid);
-        rtdbFriendsSet.delete(fid);
+        firestoreLegacyFriendsSet.delete(fid);
+        firestoreCanonicalFriendsSet.delete(fid);
+        rtdbCanonicalFriendsSet.delete(fid);
+        rtdbLegacyFriendsSet.delete(fid);
         resolvedAtBySender.delete(fid);
         resolvedAtById.delete(`freq_${fid}_${userId}`);
         persistResolvedCache();
@@ -4383,11 +4578,16 @@ export function subscribeToFriendRequests(
   }
 
   return () => {
+    if (unsubToUid) unsubToUid();
+    if (unsubSubCol) unsubSubCol();
     if (unsubToId) unsubToId();
     if (unsubReceiverId) unsubReceiverId();
     if (unsubFriendsCheck) unsubFriendsCheck();
-    if (unsubRtdbReqs) unsubRtdbReqs();
-    if (unsubRtdbFriends) unsubRtdbFriends();
+    if (unsubCanonicalFriendsCheck) unsubCanonicalFriendsCheck();
+    if (unsubRtdbCanonicalReqs) unsubRtdbCanonicalReqs();
+    if (unsubRtdbLegacyReqs) unsubRtdbLegacyReqs();
+    if (unsubRtdbCanonicalFriends) unsubRtdbCanonicalFriends();
+    if (unsubRtdbLegacyFriends) unsubRtdbLegacyFriends();
     unsubSocket();
     unsubReconnect();
     unsubFriendEvents();
@@ -4407,12 +4607,16 @@ export function subscribeToOutgoingFriendRequests(
     return () => {};
   }
 
+  const fromUidDocs = new Map<string, string>();
   const fromIdDocs = new Map<string, string>();
   const senderIdDocs = new Map<string, string>();
   const rtdbOutgoingDocs = new Map<string, string>();
 
   const emit = () => {
     const next = new Set<string>();
+    fromUidDocs.forEach((targetId) => {
+      if (targetId && targetId !== userId) next.add(targetId);
+    });
     fromIdDocs.forEach((targetId) => {
       if (targetId && targetId !== userId) next.add(targetId);
     });
@@ -4430,7 +4634,7 @@ export function subscribeToOutgoingFriendRequests(
     snap.docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
       const data = docSnap.data() || {};
       if (data.status === 'pending') {
-        const toId = String(data.toId || data.receiverId || '');
+        const toId = String(data.toUid || data.toId || data.receiverId || '');
         if (toId && toId !== userId) {
           targetMap.set(docSnap.id, toId);
         }
@@ -4439,11 +4643,20 @@ export function subscribeToOutgoingFriendRequests(
     emit();
   };
 
+  let unsubFromUid: (() => void) | null = null;
   let unsubFromId: (() => void) | null = null;
   let unsubSenderId: (() => void) | null = null;
   let unsubRtdbOutgoing: (() => void) | null = null;
 
   if (db) {
+    try {
+      unsubFromUid = onSnapshot(
+        query(collection(db, 'friendRequests'), where('fromUid', '==', userId)),
+        (snap) => handleSnap(snap, fromUidDocs),
+        () => {}
+      );
+    } catch {}
+
     try {
       unsubFromId = onSnapshot(
         query(collection(db, 'friendRequests'), where('fromId', '==', userId)),
@@ -4485,26 +4698,60 @@ export function subscribeToOutgoingFriendRequests(
     } catch {}
   }
 
+  const unsubFriendEvents = realtimeSocket.subscribeToFriendEvents((ev) => {
+    if (ev.type === 'FRIEND_REQUEST_RESOLVED' && ev.requestId) {
+      fromUidDocs.delete(ev.requestId);
+      fromIdDocs.delete(ev.requestId);
+      senderIdDocs.delete(ev.requestId);
+      rtdbOutgoingDocs.delete(ev.requestId);
+      emit();
+    } else if ((ev.type === 'FRIEND_ACCEPTED' || ev.type === 'FRIEND_REMOVED') && (ev.userId === userId || ev.friendId === userId)) {
+      const targetFid = ev.userId === userId ? ev.friendId : ev.userId;
+      if (targetFid) {
+        [fromUidDocs, fromIdDocs, senderIdDocs, rtdbOutgoingDocs].forEach((m) => {
+          Array.from(m.entries()).forEach(([k, v]) => {
+            if (v === targetFid) m.delete(k);
+          });
+        });
+        emit();
+      }
+    }
+  });
+
   const handleMsg = (e: MessageEvent) => {
     if (e.data?.type === 'FRIEND_REQUEST_RESOLVED' && e.data?.requestId) {
-      fromIdDocs.delete(String(e.data.requestId));
-      senderIdDocs.delete(String(e.data.requestId));
-      rtdbOutgoingDocs.delete(String(e.data.requestId));
+      const reqId = String(e.data.requestId);
+      fromUidDocs.delete(reqId);
+      fromIdDocs.delete(reqId);
+      senderIdDocs.delete(reqId);
+      rtdbOutgoingDocs.delete(reqId);
       emit();
     }
   };
+  const handleLocalSync = (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (detail) handleMsg({ data: detail } as MessageEvent);
+  };
   liveChatBus?.addEventListener('message', handleMsg);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('shat_masr_sync_event', handleLocalSync);
+  }
 
   return () => {
+    if (unsubFromUid) unsubFromUid();
     if (unsubFromId) unsubFromId();
     if (unsubSenderId) unsubSenderId();
     if (unsubRtdbOutgoing) unsubRtdbOutgoing();
+    unsubFriendEvents();
     liveChatBus?.removeEventListener('message', handleMsg);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('shat_masr_sync_event', handleLocalSync);
+    }
   };
 }
 
 // ==========================================
-// FRIENDS MANAGEMENT (Firestore ONLY)
+// FRIENDS MANAGEMENT (Firestore + RTDB Dual Sync)
 // ==========================================
 
 export async function acceptFriendRequestInDB(
@@ -4580,40 +4827,46 @@ export async function acceptFriendRequestInDB(
     return clean;
   };
 
-  // 1. Persist to Firestore FIRST (with bounded lookup, batch write, and per-doc fallback on failure)
-  if (db) {
-    const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
-    const cleanPassedReqId = sanitizeReqId(requestId);
-    if (cleanPassedReqId) candidateReqIds.add(cleanPassedReqId);
-    const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
-    if (trackedIds) {
-      trackedIds.forEach((id) => {
-        const clean = sanitizeReqId(id);
-        if (clean) candidateReqIds.add(clean);
-      });
-    }
+  const candidateReqIds = new Set<string>([`freq_${friendId}_${currentUserId}`]);
+  const cleanPassedReqId = sanitizeReqId(requestId);
+  if (cleanPassedReqId) candidateReqIds.add(cleanPassedReqId);
+  const trackedIds = activePendingReqIdsByPair.get(`${friendId}_${currentUserId}`);
+  if (trackedIds) {
+    trackedIds.forEach((id) => {
+      const clean = sanitizeReqId(id);
+      if (clean) candidateReqIds.add(clean);
+    });
+  }
+  const reverseReqIds = new Set<string>([`freq_${currentUserId}_${friendId}`]);
 
-    const reverseReqIds = new Set<string>();
+  // 1. Persist to Firestore FIRST: add BOTH users to friends & DELETE processed requests from friendRequests
+  if (db) {
     try {
       const lookupPromise = Promise.allSettled([
         getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
+        getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', currentUserId), where('fromUid', '==', friendId))),
         getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', friendId))),
         getDocs(query(collection(db, 'friendRequests'), where('toId', '==', friendId), where('fromId', '==', currentUserId))),
+        getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', friendId), where('fromUid', '==', currentUserId))),
         getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', friendId), where('senderId', '==', currentUserId))),
       ]);
       const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1600));
       const lookupResults = await Promise.race([lookupPromise, timeoutPromise]);
       if (Array.isArray(lookupResults)) {
-        const [byTo, byReceiver, revByTo, revByReceiver] = lookupResults;
+        const [byTo, byToUid, byReceiver, revByTo, revByToUid, revByReceiver] = lookupResults;
         if (byTo.status === 'fulfilled') byTo.value.docs.forEach((d) => candidateReqIds.add(d.id));
+        if (byToUid.status === 'fulfilled') byToUid.value.docs.forEach((d) => candidateReqIds.add(d.id));
         if (byReceiver.status === 'fulfilled') byReceiver.value.docs.forEach((d) => candidateReqIds.add(d.id));
         if (revByTo.status === 'fulfilled') revByTo.value.docs.forEach((d) => reverseReqIds.add(d.id));
+        if (revByToUid.status === 'fulfilled') revByToUid.value.docs.forEach((d) => reverseReqIds.add(d.id));
         if (revByReceiver.status === 'fulfilled') revByReceiver.value.docs.forEach((d) => reverseReqIds.add(d.id));
       }
     } catch {}
 
     const myFriendRef = doc(db, 'users', currentUserId, 'friends', friendId);
     const peerFriendRef = doc(db, 'users', friendId, 'friends', currentUserId);
+    const myCanonicalFriendRef = doc(db, 'friends', currentUserId, 'items', friendId);
+    const peerCanonicalFriendRef = doc(db, 'friends', friendId, 'items', currentUserId);
     const myFriendPayload = { ...currentFriendRecord, timestamp: serverTimestamp() };
     const peerFriendPayload = { ...peerFriendRecord, timestamp: serverTimestamp() };
 
@@ -4624,6 +4877,8 @@ export async function acceptFriendRequestInDB(
       const batch = writeBatch(db);
       batch.set(myFriendRef, myFriendPayload, { merge: true });
       batch.set(peerFriendRef, peerFriendPayload, { merge: true });
+      batch.set(myCanonicalFriendRef, myFriendPayload, { merge: true });
+      batch.set(peerCanonicalFriendRef, peerFriendPayload, { merge: true });
       batch.set(
         doc(db, 'users', currentUserId),
         { friends: arrayUnion(friendId), updatedAt: serverTimestamp() },
@@ -4636,75 +4891,35 @@ export async function acceptFriendRequestInDB(
       );
 
       candidateReqIds.forEach((id) => {
-        batch.set(
-          doc(db!, 'friendRequests', id),
-          {
-            id,
-            fromId: friendId,
-            toId: currentUserId,
-            senderId: friendId,
-            receiverId: currentUserId,
-            status: 'accepted',
-            respondedAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        );
+        batch.delete(doc(db!, 'friendRequests', id));
+        batch.delete(doc(db!, 'friendRequests', currentUserId, 'requests', id));
       });
 
       reverseReqIds.forEach((revId) => {
-        batch.set(
-          doc(db!, 'friendRequests', revId),
-          {
-            status: 'accepted',
-            respondedAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        );
+        batch.delete(doc(db!, 'friendRequests', revId));
+        batch.delete(doc(db!, 'friendRequests', friendId, 'requests', revId));
       });
 
       await batch.commit();
       firestoreCommitted = true;
     } catch (batchErr) {
-      // Fallback: recover network and write documents individually so one secondary doc never blocks acceptance
+      // Fallback: recover network and execute per-doc writes/deletes individually
       await recoverFirebaseNetwork().catch(() => {});
-      const reqPromises: Promise<void>[] = [];
+      const reqDeletePromises: Promise<void>[] = [];
       candidateReqIds.forEach((id) => {
-        reqPromises.push(
-          setDoc(
-            doc(db!, 'friendRequests', id),
-            {
-              id,
-              fromId: friendId,
-              toId: currentUserId,
-              senderId: friendId,
-              receiverId: currentUserId,
-              status: 'accepted',
-              respondedAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            },
-            { merge: true }
-          )
-        );
+        reqDeletePromises.push(deleteDoc(doc(db!, 'friendRequests', id)));
+        reqDeletePromises.push(deleteDoc(doc(db!, 'friendRequests', currentUserId, 'requests', id)));
       });
       reverseReqIds.forEach((revId) => {
-        reqPromises.push(
-          setDoc(
-            doc(db!, 'friendRequests', revId),
-            {
-              status: 'accepted',
-              respondedAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            },
-            { merge: true }
-          )
-        );
+        reqDeletePromises.push(deleteDoc(doc(db!, 'friendRequests', revId)));
+        reqDeletePromises.push(deleteDoc(doc(db!, 'friendRequests', friendId, 'requests', revId)));
       });
 
       const [myRes, peerRes] = await Promise.allSettled([
         setDoc(myFriendRef, myFriendPayload, { merge: true }),
         setDoc(peerFriendRef, peerFriendPayload, { merge: true }),
+        setDoc(myCanonicalFriendRef, myFriendPayload, { merge: true }),
+        setDoc(peerCanonicalFriendRef, peerFriendPayload, { merge: true }),
         setDoc(
           doc(db!, 'users', currentUserId),
           { friends: arrayUnion(friendId), updatedAt: serverTimestamp() },
@@ -4715,13 +4930,12 @@ export async function acceptFriendRequestInDB(
           { friends: arrayUnion(currentUserId), updatedAt: serverTimestamp() },
           { merge: true }
         ),
-        ...reqPromises
+        ...reqDeletePromises
       ]);
 
       if (myRes.status === 'fulfilled' || peerRes.status === 'fulfilled') {
         firestoreCommitted = true;
       } else if (isTransientAcceptErr(batchErr) || isTransientAcceptErr(myRes.reason) || isTransientAcceptErr(peerRes.reason)) {
-        // Offline / transient backend unavailability: Firestore offline queue retains pending writes and retries when online
         firestoreCommitted = true;
         handleFirestoreError(batchErr, OperationType.WRITE, `friendRequests/accept/${friendId}`);
       } else {
@@ -4752,17 +4966,25 @@ export async function acceptFriendRequestInDB(
     } catch {}
   }
 
-  // Dual-mirror accepted friend entries to RTDB `users/{uid}/friends/{fid}` & remove RTDB pending request
+  // Dual-mirror accepted friend entries to RTDB (`friends/{uid}/{fid}` + `users/{uid}/friends/{fid}`) & DELETE RTDB pending requests
   if (rtdb) {
-    set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), currentFriendRecord).catch(() => {});
-    set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), peerFriendRecord).catch(() => {});
-    set(ref(rtdb, `friend_requests/${currentUserId}/freq_${friendId}_${currentUserId}`), null).catch(() => {});
-    if (requestId) {
-      set(ref(rtdb, `friend_requests/${currentUserId}/${requestId}`), null).catch(() => {});
-    }
-    set(ref(rtdb, `friend_requests/${friendId}/freq_${currentUserId}_${friendId}`), null).catch(() => {});
-    set(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), null).catch(() => {});
-    set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null).catch(() => {});
+    const rtdbDeletes: Promise<unknown>[] = [
+      set(ref(rtdb, `friends/${currentUserId}/${friendId}`), currentFriendRecord),
+      set(ref(rtdb, `friends/${friendId}/${currentUserId}`), peerFriendRecord),
+      set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), currentFriendRecord),
+      set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), peerFriendRecord),
+      set(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), null),
+      set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null),
+    ];
+    candidateReqIds.forEach((id) => {
+      rtdbDeletes.push(set(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), null));
+      rtdbDeletes.push(set(ref(rtdb!, `friend_requests/${currentUserId}/${id}`), null));
+    });
+    reverseReqIds.forEach((revId) => {
+      rtdbDeletes.push(set(ref(rtdb!, `friendRequests/${friendId}/${revId}`), null));
+      rtdbDeletes.push(set(ref(rtdb!, `friend_requests/${friendId}/${revId}`), null));
+    });
+    Promise.allSettled(rtdbDeletes).catch(() => {});
   }
 
   const effectiveReqId = requestId || `freq_${friendId}_${currentUserId}`;
@@ -4810,7 +5032,7 @@ export async function acceptFriendRequestInDB(
     );
   }
 
-  // 2. Commit local cache updates ONLY after Firestore succeeded (or queued offline safely)
+  // 2. Commit local cache updates cleanly
   try {
     const localKey = `user_friends_${currentUserId}`;
     const raw = localStorage.getItem(localKey);
@@ -4824,7 +5046,7 @@ export async function acceptFriendRequestInDB(
     if (reqRaw) {
       const reqList: FriendRequest[] = JSON.parse(reqRaw);
       const filteredReqs = reqList.filter(
-        r => r.senderId !== friendId && r.fromId !== friendId && r.id !== requestId
+        r => r.senderId !== friendId && r.fromId !== friendId && r.fromUid !== friendId && r.id !== requestId
       );
       localStorage.setItem(reqKey, JSON.stringify(filteredReqs));
     }
@@ -4879,7 +5101,7 @@ export async function declineFriendRequestInDB(
     if (raw) {
       const list: FriendRequest[] = JSON.parse(raw);
       const filtered = list.filter(
-        r => r.id !== requestId && r.senderId !== senderId && r.fromId !== senderId
+        r => r.id !== requestId && r.senderId !== senderId && r.fromId !== senderId && r.fromUid !== senderId
       );
       localStorage.setItem(key, JSON.stringify(filtered));
     }
@@ -4905,20 +5127,25 @@ export async function declineFriendRequestInDB(
     );
   } catch {}
 
+  const candidateReqIds = new Set<string>();
+  if (requestId) candidateReqIds.add(requestId);
+  if (senderId) {
+    candidateReqIds.add(`freq_${senderId}_${currentUserId}`);
+    const trackedIds = activePendingReqIdsByPair.get(`${senderId}_${currentUserId}`);
+    if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
+  }
+
   if (db) {
     try {
-      const candidateReqIds = new Set<string>();
-      if (requestId) candidateReqIds.add(requestId);
       if (senderId) {
-        candidateReqIds.add(`freq_${senderId}_${currentUserId}`);
-        const trackedIds = activePendingReqIdsByPair.get(`${senderId}_${currentUserId}`);
-        if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
         try {
-          const [byTo, byReceiver] = await Promise.all([
+          const [byTo, byToUid, byReceiver] = await Promise.all([
             getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', senderId))),
+            getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', currentUserId), where('fromUid', '==', senderId))),
             getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', senderId))),
           ]);
           byTo.docs.forEach((d) => candidateReqIds.add(d.id));
+          byToUid.docs.forEach((d) => candidateReqIds.add(d.id));
           byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
         } catch {}
       }
@@ -4930,15 +5157,8 @@ export async function declineFriendRequestInDB(
       }
       const batch = writeBatch(db);
       candidateReqIds.forEach((id) => {
-        batch.set(
-          doc(db!, 'friendRequests', id),
-          {
-            status: 'declined',
-            respondedAt: serverTimestamp(),
-            respondedAtMs: now,
-          },
-          { merge: true }
-        );
+        batch.delete(doc(db!, 'friendRequests', id));
+        batch.delete(doc(db!, 'friendRequests', currentUserId, 'requests', id));
       });
       await batch.commit();
       if (senderId) {
@@ -4951,11 +5171,11 @@ export async function declineFriendRequestInDB(
   }
 
   if (rtdb) {
-    if (requestId) {
-      set(ref(rtdb, `friend_requests/${currentUserId}/${requestId}`), null).catch(() => {});
-    }
+    candidateReqIds.forEach((id) => {
+      set(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), null).catch(() => {});
+      set(ref(rtdb!, `friend_requests/${currentUserId}/${id}`), null).catch(() => {});
+    });
     if (senderId) {
-      set(ref(rtdb, `friend_requests/${currentUserId}/freq_${senderId}_${currentUserId}`), null).catch(() => {});
       set(ref(rtdb, `users/${senderId}/outgoing_friend_requests/${currentUserId}`), null).catch(() => {});
     }
   }
@@ -5174,8 +5394,10 @@ export function subscribeToFriendsList(
     };
 
     let currentFriendsMap: { [id: string]: Friend } = {};
-    let fsFriendsMap: { [id: string]: Friend } = {};
-    let rtdbFriendsMap: { [id: string]: Friend } = {};
+    let fsLegacyFriendsMap: { [id: string]: Friend } = {};
+    let fsCanonicalFriendsMap: { [id: string]: Friend } = {};
+    let rtdbLegacyFriendsMap: { [id: string]: Friend } = {};
+    let rtdbCanonicalFriendsMap: { [id: string]: Friend } = {};
     let apiFriendsMap: { [id: string]: Friend } = {};
     const recentlyRemovedFriendIds = new Map<string, number>();
     let hasFsServerFriends = false;
@@ -5214,8 +5436,10 @@ export function subscribeToFriendsList(
 
     const rebuildCurrentFriendsMap = () => {
       const next: { [id: string]: Friend } = {};
+      const fsCombined: { [id: string]: Friend } = { ...fsLegacyFriendsMap, ...fsCanonicalFriendsMap };
+      const rtdbCombined: { [id: string]: Friend } = { ...rtdbLegacyFriendsMap, ...rtdbCanonicalFriendsMap };
       if (hasFsServerFriends) {
-        Object.entries(fsFriendsMap).forEach(([id, f]) => {
+        Object.entries(fsCombined).forEach(([id, f]) => {
           if (!isRecentlyRemoved(id, Number(f.addedAt))) next[id] = f;
         });
         Object.entries(apiFriendsMap).forEach(([id, f]) => {
@@ -5223,7 +5447,7 @@ export function subscribeToFriendsList(
             next[id] = f;
           }
         });
-        Object.entries(rtdbFriendsMap).forEach(([id, f]) => {
+        Object.entries(rtdbCombined).forEach(([id, f]) => {
           if (!next[id] && !isRecentlyRemoved(id, Number(f.addedAt)) && (Number(f.addedAt) || 0) >= lastFsFriendsSyncAt - 4000) {
             next[id] = f;
           }
@@ -5235,10 +5459,10 @@ export function subscribeToFriendsList(
         Object.entries(apiFriendsMap).forEach(([id, f]) => {
           if (!isRecentlyRemoved(id, Number(f.addedAt))) next[id] = f;
         });
-        Object.entries(rtdbFriendsMap).forEach(([id, f]) => {
+        Object.entries(rtdbCombined).forEach(([id, f]) => {
           if (!isRecentlyRemoved(id, Number(f.addedAt))) next[id] = f;
         });
-        Object.entries(fsFriendsMap).forEach(([id, f]) => {
+        Object.entries(fsCombined).forEach(([id, f]) => {
           if (!isRecentlyRemoved(id, Number(f.addedAt))) next[id] = f;
         });
       }
@@ -5306,50 +5530,61 @@ export function subscribeToFriendsList(
     fetchFriendsFromRest();
 
     let unsubFirestore: (() => void) | null = null;
+    let unsubFirestoreCanonical: (() => void) | null = null;
+    let unsubRtdbCanonicalFriends: (() => void) | null = null;
     let unsubRtdbFriends: (() => void) | null = null;
     let unsubFsPresence: (() => void) | null = null;
     let unsubRtdbPresence: (() => void) | null = null;
+
+    const parseFirestoreFriendsSnap = (snapshot: any, target: { [id: string]: Friend }, reportErr: boolean) => {
+      if (snapshot.metadata?.fromCache && snapshot.empty && Object.keys(currentFriendsMap).length > 0) {
+        return;
+      }
+      const nextMap: { [id: string]: Friend } = {};
+      snapshot.docs.forEach((docSnap: any) => {
+        const data = docSnap.data();
+        const fId = docSnap.id;
+        nextMap[fId] = {
+          id: fId,
+          friendId: fId,
+          name: data.name || 'صديق',
+          avatar: data.avatar || '',
+          countryFlag: data.countryFlag || '🇪🇬',
+          role: data.role || 'عضو مميز',
+          vipBadge: data.vipBadge || '',
+          bio: data.bio || '',
+          status: data.status,
+          addedAt: data.addedAt || getServerNowMs()
+        };
+      });
+      Object.keys(target).forEach((k) => delete target[k]);
+      Object.assign(target, nextMap);
+      if (reportErr && !snapshot.metadata?.fromCache) {
+        hasFsServerFriends = true;
+        lastFsFriendsSyncAt = getServerNowMs();
+      }
+      rebuildCurrentFriendsMap();
+      try {
+        localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
+      } catch {}
+      emitUpdatedFriends();
+    };
 
     if (db) {
       try {
         const friendsCol = collection(db, 'users', currentUserId, 'friends');
         unsubFirestore = onSnapshot(
           friendsCol,
-          (snapshot) => {
-            if (snapshot.metadata?.fromCache && snapshot.empty && Object.keys(currentFriendsMap).length > 0) {
-              return;
-            }
-            const nextMap: { [id: string]: Friend } = {};
-            snapshot.docs.forEach((docSnap) => {
-              const data = docSnap.data();
-              const fId = docSnap.id;
-              nextMap[fId] = {
-                id: fId,
-                friendId: fId,
-                name: data.name || 'صديق',
-                avatar: data.avatar || '',
-                countryFlag: data.countryFlag || '🇪🇬',
-                role: data.role || 'عضو مميز',
-                vipBadge: data.vipBadge || '',
-                bio: data.bio || '',
-                status: data.status,
-                addedAt: data.addedAt || getServerNowMs()
-              };
-            });
-            fsFriendsMap = nextMap;
-            if (!snapshot.metadata?.fromCache) {
-              hasFsServerFriends = true;
-              lastFsFriendsSyncAt = getServerNowMs();
-            }
-            rebuildCurrentFriendsMap();
-            try {
-              localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
-            } catch {}
-            emitUpdatedFriends();
-          },
+          (snapshot) => parseFirestoreFriendsSnap(snapshot, fsLegacyFriendsMap, true),
           (err) => {
             handleFirestoreError(err, OperationType.LIST, `users/${currentUserId}/friends`);
           }
+        );
+
+        unsubFirestoreCanonical = onSnapshot(
+          collection(db, 'friends', currentUserId, 'items'),
+          (snapshot) => parseFirestoreFriendsSnap(snapshot, fsCanonicalFriendsMap, false),
+          () => {}
         );
 
         unsubFsPresence = onSnapshot(
@@ -5380,37 +5615,47 @@ export function subscribeToFriendsList(
       } catch {}
     }
 
+    const parseRtdbFriendsSnap = (snap: any, target: { [id: string]: Friend }) => {
+      const val = snap.val();
+      const nextRtdb: { [id: string]: Friend } = {};
+      if (val && typeof val === 'object') {
+        Object.entries(val).forEach(([fId, data]: [string, any]) => {
+          if (!data || typeof data !== 'object') return;
+          nextRtdb[fId] = {
+            id: fId,
+            friendId: fId,
+            name: data.name || 'صديق',
+            avatar: data.avatar || '',
+            countryFlag: data.countryFlag || '🇪🇬',
+            role: data.role || 'عضو مميز',
+            vipBadge: data.vipBadge || '',
+            bio: data.bio || '',
+            status: data.status,
+            addedAt: Number(data.addedAt) || getServerNowMs(),
+          };
+        });
+      }
+      Object.keys(target).forEach((k) => delete target[k]);
+      Object.assign(target, nextRtdb);
+      rebuildCurrentFriendsMap();
+      try {
+        localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
+      } catch {}
+      emitUpdatedFriends();
+    };
+
     if (rtdb) {
+      try {
+        unsubRtdbCanonicalFriends = onValue(
+          ref(rtdb, `friends/${currentUserId}`),
+          (snap) => parseRtdbFriendsSnap(snap, rtdbCanonicalFriendsMap),
+          () => {}
+        );
+      } catch {}
       try {
         unsubRtdbFriends = onValue(
           ref(rtdb, `users/${currentUserId}/friends`),
-          (snap) => {
-            const val = snap.val();
-            const nextRtdb: { [id: string]: Friend } = {};
-            if (val && typeof val === 'object') {
-              Object.entries(val).forEach(([fId, data]: [string, any]) => {
-                if (!data || typeof data !== 'object') return;
-                nextRtdb[fId] = {
-                  id: fId,
-                  friendId: fId,
-                  name: data.name || 'صديق',
-                  avatar: data.avatar || '',
-                  countryFlag: data.countryFlag || '🇪🇬',
-                  role: data.role || 'عضو مميز',
-                  vipBadge: data.vipBadge || '',
-                  bio: data.bio || '',
-                  status: data.status,
-                  addedAt: Number(data.addedAt) || getServerNowMs(),
-                };
-              });
-            }
-            rtdbFriendsMap = nextRtdb;
-            rebuildCurrentFriendsMap();
-            try {
-              localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
-            } catch {}
-            emitUpdatedFriends();
-          },
+          (snap) => parseRtdbFriendsSnap(snap, rtdbLegacyFriendsMap),
           () => {}
         );
       } catch {}
@@ -5440,8 +5685,10 @@ export function subscribeToFriendsList(
       if (!fid) return;
       recentlyRemovedFriendIds.set(fid, Date.now());
       delete currentFriendsMap[fid];
-      delete fsFriendsMap[fid];
-      delete rtdbFriendsMap[fid];
+      delete fsLegacyFriendsMap[fid];
+      delete fsCanonicalFriendsMap[fid];
+      delete rtdbLegacyFriendsMap[fid];
+      delete rtdbCanonicalFriendsMap[fid];
       delete apiFriendsMap[fid];
       try {
         localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
@@ -5455,6 +5702,30 @@ export function subscribeToFriendsList(
           applyRemovedFriend(ev.friendId);
         } else if (ev.friendId === currentUserId && ev.userId) {
           applyRemovedFriend(ev.userId);
+        }
+      } else if (ev.type === 'FRIEND_ACCEPTED' && (ev.userId === currentUserId || ev.friendId === currentUserId)) {
+        const fid = ev.userId === currentUserId ? ev.friendId : ev.userId;
+        if (fid) {
+          recentlyRemovedFriendIds.delete(fid);
+          if (!apiFriendsMap[fid] && !fsCanonicalFriendsMap[fid] && !fsLegacyFriendsMap[fid]) {
+            apiFriendsMap[fid] = {
+              id: fid,
+              friendId: fid,
+              name: ev.friendName || 'صديق',
+              avatar: ev.friendAvatar || '',
+              countryFlag: '🇪🇬',
+              role: 'عضو مميز',
+              vipBadge: '',
+              bio: '',
+              addedAt: getServerNowMs(),
+            };
+          }
+          rebuildCurrentFriendsMap();
+          try {
+            localStorage.setItem(localKey, JSON.stringify(Object.values(currentFriendsMap)));
+          } catch {}
+          emitUpdatedFriends();
+          fetchFriendsFromRest();
         }
       } else if (ev.type === 'FRIENDS_LIST_UPDATED' && ev.userId === currentUserId && Array.isArray(ev.friends)) {
         const nextApi: { [id: string]: Friend } = {};
@@ -5529,6 +5800,8 @@ export function subscribeToFriendsList(
 
     sharedEntry.cleanup = () => {
       if (unsubFirestore) unsubFirestore();
+      if (unsubFirestoreCanonical) unsubFirestoreCanonical();
+      if (unsubRtdbCanonicalFriends) unsubRtdbCanonicalFriends();
       if (unsubRtdbFriends) unsubRtdbFriends();
       if (unsubFsPresence) unsubFsPresence();
       if (unsubRtdbPresence) unsubRtdbPresence();
@@ -5583,9 +5856,22 @@ export async function removeFriendInDB(currentUserId: string, friendId: string):
     }
   } catch {}
 
+  const reqIdA = `freq_${friendId}_${currentUserId}`;
+  const reqIdB = `freq_${currentUserId}_${friendId}`;
+
   if (rtdb) {
-    remove(ref(rtdb, `users/${currentUserId}/friends/${friendId}`)).catch(() => {});
-    remove(ref(rtdb, `users/${friendId}/friends/${currentUserId}`)).catch(() => {});
+    Promise.allSettled([
+      remove(ref(rtdb, `friends/${currentUserId}/${friendId}`)),
+      remove(ref(rtdb, `friends/${friendId}/${currentUserId}`)),
+      remove(ref(rtdb, `users/${currentUserId}/friends/${friendId}`)),
+      remove(ref(rtdb, `users/${friendId}/friends/${currentUserId}`)),
+      set(ref(rtdb, `friendRequests/${currentUserId}/${reqIdA}`), null),
+      set(ref(rtdb, `friendRequests/${friendId}/${reqIdB}`), null),
+      set(ref(rtdb, `friend_requests/${currentUserId}/${reqIdA}`), null),
+      set(ref(rtdb, `friend_requests/${friendId}/${reqIdB}`), null),
+      set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null),
+      set(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), null),
+    ]).catch(() => {});
   }
 
   if (db) {
@@ -5593,6 +5879,8 @@ export async function removeFriendInDB(currentUserId: string, friendId: string):
       const batch = writeBatch(db);
       batch.delete(doc(db, 'users', currentUserId, 'friends', friendId));
       batch.delete(doc(db, 'users', friendId, 'friends', currentUserId));
+      batch.delete(doc(db, 'friends', currentUserId, 'items', friendId));
+      batch.delete(doc(db, 'friends', friendId, 'items', currentUserId));
       batch.set(
         doc(db, 'users', currentUserId),
         { friends: arrayRemove(friendId), updatedAt: serverTimestamp() },
@@ -5603,16 +5891,10 @@ export async function removeFriendInDB(currentUserId: string, friendId: string):
         { friends: arrayRemove(currentUserId), updatedAt: serverTimestamp() },
         { merge: true }
       );
-      batch.set(
-        doc(db, 'friendRequests', `freq_${friendId}_${currentUserId}`),
-        { status: 'removed', updatedAt: serverTimestamp() },
-        { merge: true }
-      );
-      batch.set(
-        doc(db, 'friendRequests', `freq_${currentUserId}_${friendId}`),
-        { status: 'removed', updatedAt: serverTimestamp() },
-        { merge: true }
-      );
+      batch.delete(doc(db, 'friendRequests', reqIdA));
+      batch.delete(doc(db, 'friendRequests', reqIdB));
+      batch.delete(doc(db, 'friendRequests', currentUserId, 'requests', reqIdA));
+      batch.delete(doc(db, 'friendRequests', friendId, 'requests', reqIdB));
       await batch.commit();
     } catch (e) {
       handleFirestoreError(e, OperationType.DELETE, `users/${currentUserId}/friends/${friendId}`);
@@ -6246,6 +6528,7 @@ export function subscribeToDirectMessages(
   const deletedStorageKey = `shat_masr_deleted_dm_msgs_${convId}`;
   const localMsgsMap = new Map<string, Message>();
   const wsMsgsMap = new Map<string, Message>();
+  const rtdbLegacyMsgsMap = new Map<string, Message>();
   const rtdbMsgsMap = new Map<string, Message>();
   const fsMsgsMap = new Map<string, Message>();
   const tempIdToRealId = new Map<string, string>();
@@ -6257,7 +6540,7 @@ export function subscribeToDirectMessages(
   const emit = (meta: { fromFirestore: boolean; fromCache: boolean } = { fromFirestore: false, fromCache: false }) => {
     if (disposed) return;
     const merged = new Map<string, Message>();
-    [localMsgsMap, wsMsgsMap, rtdbMsgsMap].forEach((sourceMap) => {
+    [localMsgsMap, wsMsgsMap, rtdbLegacyMsgsMap, rtdbMsgsMap].forEach((sourceMap) => {
       sourceMap.forEach((m, id) => {
         if (!m || !id || deletedIds.has(id)) return;
         const clientKey = m.tempId || m.clientId;
@@ -6279,7 +6562,7 @@ export function subscribeToDirectMessages(
 
     const rawList = Array.from(merged.values())
       .filter((m) => !isMsgExpired(m, DM_MESSAGE_TTL_MS))
-      .sort((a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0));
+      .sort((a, b) => (a.timestamp || a.createdAt || 0) - (b.timestamp || b.createdAt || 0));
     const displayList = rawList.map((m) => applyCachedMessageDecryption(m, scopeId));
 
     try {
@@ -6340,55 +6623,58 @@ export function subscribeToDirectMessages(
   };
   seedDmFromRest();
 
-  // 1a. Real-time Firebase RTDB listener on `direct_messages/{convId}` (instant cross-phone fallback even without WS)
+  // 1a. Real-time Firebase RTDB listener on unified `privateChats/{convId}/messages` (+ legacy `direct_messages/{convId}` read-only fallback)
   let rtdbUnsub: (() => void) | null = null;
+  let rtdbLegacyUnsub: (() => void) | null = null;
+  const parseRtdbDmSnap = (snap: any, targetMap: Map<string, Message>) => {
+    const val = snap.val();
+    targetMap.clear();
+    if (val && typeof val === 'object') {
+      Object.entries(val).forEach(([msgId, raw]: [string, any]) => {
+        if (!raw || typeof raw !== 'object') return;
+        const id = String(raw.id || msgId);
+        if (!id || deletedIds.has(id)) return;
+        const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+        const normalized: Message = {
+          ...raw,
+          id,
+          tempId: raw.tempId || raw.clientId || id,
+          clientId: raw.clientId || raw.tempId || id,
+          isPrivate: true,
+          senderId: String(raw.senderId || ''),
+          recipientId: String(raw.recipientId || ''),
+          content: String(raw.content || raw.text || ''),
+          text: String(raw.text || raw.content || ''),
+          createdAt: ts,
+          timestamp: ts,
+          status: raw.read === true ? 'seen' : (raw.status || 'sent'),
+        };
+        if (isMsgExpired(normalized, DM_MESSAGE_TTL_MS)) return;
+        if (normalized.tempId) {
+          tempIdToRealId.set(normalized.tempId, id);
+          localMsgsMap.delete(normalized.tempId);
+        }
+        if (normalized.clientId && normalized.clientId !== normalized.tempId) {
+          tempIdToRealId.set(normalized.clientId, id);
+          localMsgsMap.delete(normalized.clientId);
+        }
+        if (normalized.senderId !== userId1 && normalized.status === 'sent') {
+          acknowledgePrivateMessageDelivered(convId, id).catch(() => {});
+        }
+        targetMap.set(id, normalized);
+      });
+    }
+    emit();
+  };
+
   if (rtdb) {
     try {
-      const dmRtdbQ = rtdbQuery(ref(rtdb, `direct_messages/${convId}`), orderByChild('timestamp'), limitToLast(initialLimit));
-      rtdbUnsub = onValue(
-        dmRtdbQ,
-        (snap) => {
-          const val = snap.val();
-          rtdbMsgsMap.clear();
-          if (val && typeof val === 'object') {
-            Object.entries(val).forEach(([msgId, raw]: [string, any]) => {
-              if (!raw || typeof raw !== 'object') return;
-              const id = String(raw.id || msgId);
-              if (!id || deletedIds.has(id)) return;
-              const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt) ?? Date.now();
-              const normalized: Message = {
-                ...raw,
-                id,
-                tempId: raw.tempId || raw.clientId || id,
-                clientId: raw.clientId || raw.tempId || id,
-                isPrivate: true,
-                senderId: String(raw.senderId || ''),
-                recipientId: String(raw.recipientId || ''),
-                content: String(raw.content || raw.text || ''),
-                text: String(raw.text || raw.content || ''),
-                createdAt: ts,
-                timestamp: ts,
-                status: raw.read === true ? 'seen' : (raw.status || 'sent'),
-              };
-              if (isMsgExpired(normalized, DM_MESSAGE_TTL_MS)) return;
-              if (normalized.tempId) {
-                tempIdToRealId.set(normalized.tempId, id);
-                localMsgsMap.delete(normalized.tempId);
-              }
-              if (normalized.clientId && normalized.clientId !== normalized.tempId) {
-                tempIdToRealId.set(normalized.clientId, id);
-                localMsgsMap.delete(normalized.clientId);
-              }
-              if (normalized.senderId !== userId1 && normalized.status === 'sent') {
-                acknowledgePrivateMessageDelivered(convId, id).catch(() => {});
-              }
-              rtdbMsgsMap.set(id, normalized);
-            });
-          }
-          emit();
-        },
-        () => {}
-      );
+      const dmRtdbQ = rtdbQuery(ref(rtdb, `privateChats/${convId}/messages`), orderByChild('timestamp'), limitToLast(initialLimit));
+      rtdbUnsub = onValue(dmRtdbQ, (snap) => parseRtdbDmSnap(snap, rtdbMsgsMap), () => {});
+    } catch {}
+    try {
+      const legacyRtdbQ = rtdbQuery(ref(rtdb, `direct_messages/${convId}`), orderByChild('timestamp'), limitToLast(initialLimit));
+      rtdbLegacyUnsub = onValue(legacyRtdbQ, (snap) => parseRtdbDmSnap(snap, rtdbLegacyMsgsMap), () => {});
     } catch {}
   }
 
@@ -6525,6 +6811,7 @@ export function subscribeToDirectMessages(
     persistDeletedIdStorage(deletedStorageKey, targetId);
     localMsgsMap.delete(targetId);
     wsMsgsMap.delete(targetId);
+    rtdbLegacyMsgsMap.delete(targetId);
     rtdbMsgsMap.delete(targetId);
     fsMsgsMap.delete(targetId);
     emit();
@@ -6549,7 +6836,7 @@ export function subscribeToDirectMessages(
         localMsgsMap.set(e.data.message.id, e.data.message);
       } else if (e.data.type === 'DIRECT_MESSAGE_READ_UPDATE' && Array.isArray(e.data.messageIds)) {
         e.data.messageIds.forEach((id: string) => {
-          [localMsgsMap, wsMsgsMap, rtdbMsgsMap, fsMsgsMap].forEach((map) => {
+          [localMsgsMap, wsMsgsMap, rtdbLegacyMsgsMap, rtdbMsgsMap, fsMsgsMap].forEach((map) => {
             const existing = map.get(id);
             if (existing) map.set(id, { ...existing, status: 'seen' });
           });
@@ -6584,6 +6871,7 @@ export function subscribeToDirectMessages(
     unsubReconnectDm();
     unsubReadSocket();
     if (rtdbUnsub) rtdbUnsub();
+    if (rtdbLegacyUnsub) rtdbLegacyUnsub();
     if (firestoreUnsub) firestoreUnsub();
     liveChatBus?.removeEventListener('message', handleBroadcast);
     if (typeof window !== 'undefined') {
@@ -6675,6 +6963,7 @@ export async function acknowledgePrivateMessageDelivered(
     if (first) acknowledgedDeliveredDmIds.delete(first);
   }
   if (rtdb) {
+    update(ref(rtdb, `privateChats/${convId}/messages/${messageId}`), { status: 'delivered' }).catch(() => {});
     update(ref(rtdb, `direct_messages/${convId}/${messageId}`), { status: 'delivered' }).catch(() => {});
   }
   if (db) {
@@ -6727,9 +7016,15 @@ export async function markDirectMessagesAsRead(
     convId,
     messageIds: unreadIds
   });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
+      detail: { type: 'DIRECT_MESSAGE_READ_UPDATE', convId, messageIds: unreadIds }
+    }));
+  }
 
   if (rtdb) {
     unreadIds.forEach((id) => {
+      update(ref(rtdb!, `privateChats/${convId}/messages/${id}`), { status: 'seen', read: true }).catch(() => {});
       update(ref(rtdb!, `direct_messages/${convId}/${id}`), { status: 'seen', read: true }).catch(() => {});
     });
     update(ref(rtdb, `user_direct_chats/${currentUserId}/${convId}`), {
@@ -6875,6 +7170,14 @@ export async function sendDirectMessage(
   liveChatBus?.postMessage({
     type: 'DIRECT_CHATS_UPDATED'
   });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
+      detail: { type: 'DIRECT_MESSAGE_UPDATE', convId, message: newMsg }
+    }));
+    window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
+      detail: { type: 'DIRECT_CHATS_UPDATED', convId, message: newMsg }
+    }));
+  }
 
   // Encrypt direct message text & preview via AES-256-GCM before storing in RTDB & Firestore
   const scopeId = `dm:${convId}`;
@@ -6919,23 +7222,28 @@ export async function sendDirectMessage(
     }),
   }).catch(() => {});
 
-  // 2. Dual-write encrypted payload to Firebase RTDB (`direct_messages/{convId}` + `user_direct_chats/{uid}`) for 0ms cross-phone live delivery
+  // 2. Write encrypted payload to unified RTDB `privateChats/{convId}/messages/{id}` + `user_direct_chats/{uid}` for 0ms cross-device delivery
   let rtdbSucceeded = false;
   if (rtdb) {
+    const rtdbMsgPayload = {
+      ...cleanEncryptedDbPayload,
+      id: newMsg.id,
+      chatId: convId,
+      tempId,
+      clientId: tempId,
+      senderId: String(newMsg.senderId),
+      recipientId: String(userId2),
+      text: encContent.slice(0, 4000),
+      content: encContent.slice(0, 4000),
+      timestamp: now,
+      createdAt: now,
+      status: 'sent',
+    };
     try {
-      await set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), {
-        ...cleanEncryptedDbPayload,
-        id: newMsg.id,
-        senderId: String(newMsg.senderId),
-        recipientId: String(userId2),
-        text: encContent.slice(0, 4000),
-        content: encContent.slice(0, 4000),
-        timestamp: now,
-        createdAt: now,
-        status: 'sent',
-      });
+      await set(ref(rtdb, `privateChats/${convId}/messages/${newMsg.id}`), rtdbMsgPayload);
       rtdbSucceeded = true;
     } catch {}
+    set(ref(rtdb, `direct_messages/${convId}/${newMsg.id}`), rtdbMsgPayload).catch(() => {});
 
     rtdbRunTransaction(ref(rtdb, `user_direct_chats/${userId2}/${convId}/unreadCount`), (cur) => (Number(cur) || 0) + 1)
       .catch(() => {});
@@ -7140,7 +7448,9 @@ export function subscribeToUnreadMessagesCount(
   const fsRecordsBySender = new Map<string, UnreadMessageRecord>();
   const fsAllChatsByConv = new Map<string, { unreadCount: number; lastMessageId?: string; lastTimestamp: number }>();
   const rtdbRecordsBySender = new Map<string, UnreadMessageRecord>();
+  const rtdbDirectConvRecords = new Map<string, UnreadMessageRecord>();
   const socketRecordsBySender = new Map<string, UnreadMessageRecord>();
+  const perConvRtdbUnsubs = new Map<string, () => void>();
   let disposed = false;
 
   const emitCombined = () => {
@@ -7167,6 +7477,26 @@ export function subscribeToUnreadMessagesCount(
         rtdbRec.lastTimestamp > fsChat.lastTimestamp - 2000
       ) {
         combined.set(senderId, rtdbRec);
+      }
+    });
+    rtdbDirectConvRecords.forEach((msgRec, senderId) => {
+      const convId = getConversationId(currentUserId, senderId);
+      const fsChat = fsAllChatsByConv.get(convId);
+      const existing = combined.get(senderId);
+      if (existing) {
+        if (msgRec.lastTimestamp > existing.lastTimestamp) {
+          combined.set(senderId, {
+            ...existing,
+            ...msgRec,
+            count: Math.max(existing.count, msgRec.count),
+          });
+        }
+      } else if (
+        !fsChat ||
+        (msgRec.lastMessageId && fsChat.lastMessageId !== msgRec.lastMessageId) ||
+        msgRec.lastTimestamp > fsChat.lastTimestamp + 500
+      ) {
+        combined.set(senderId, msgRec);
       }
     });
     socketRecordsBySender.forEach((sockRec, senderId) => {
@@ -7213,6 +7543,80 @@ export function subscribeToUnreadMessagesCount(
     }
   };
 
+  const ensureRtdbConvWatcher = (convId: string) => {
+    if (!rtdb || disposed || !convId || perConvRtdbUnsubs.has(convId)) return;
+    if (perConvRtdbUnsubs.size >= 40) return;
+    try {
+      const convQ = rtdbQuery(ref(rtdb, `privateChats/${convId}/messages`), orderByChild('timestamp'), limitToLast(1));
+      const unsub = onValue(
+        convQ,
+        (snap) => {
+          const val = snap.val();
+          if (!val || typeof val !== 'object') return;
+          const entries = Object.entries(val);
+          if (entries.length === 0) return;
+          const [msgId, raw]: [string, any] = entries[entries.length - 1];
+          if (!raw || typeof raw !== 'object') return;
+          const senderId = String(raw.senderId || '');
+          if (!senderId || senderId === currentUserId) {
+            const peerId = convId.split('_').find((p) => p && p !== currentUserId);
+            if (peerId && rtdbDirectConvRecords.delete(peerId)) {
+              emitCombined();
+            }
+            return;
+          }
+          if (raw.read === true || raw.status === 'seen' || raw.status === 'read') {
+            if (rtdbDirectConvRecords.delete(senderId)) {
+              emitCombined();
+            }
+            return;
+          }
+          const resolvedId = String(raw.id || msgId);
+          const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+          if (raw.status === 'sent') {
+            acknowledgePrivateMessageDelivered(convId, resolvedId).catch(() => {});
+          }
+          const prev = rtdbDirectConvRecords.get(senderId);
+          if (prev?.lastMessageId === resolvedId) return;
+          rtdbDirectConvRecords.set(senderId, {
+            senderId,
+            senderName: raw.senderName || prev?.senderName || 'عضو شات مصر',
+            senderAvatar: raw.senderAvatar || prev?.senderAvatar || '',
+            count: (prev?.count || 0) + 1,
+            lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
+            lastMessageId: resolvedId,
+            lastSenderId: senderId,
+            lastTimestamp: ts,
+          });
+          emitCombined();
+        },
+        () => {}
+      );
+      perConvRtdbUnsubs.set(convId, unsub);
+    } catch {}
+  };
+
+  try {
+    const rawRecents = localStorage.getItem(`recent_direct_chats_${currentUserId}`);
+    if (rawRecents) {
+      const parsed = JSON.parse(rawRecents);
+      if (Array.isArray(parsed)) {
+        parsed.slice(0, 25).forEach((c: any) => {
+          if (c?.chatId) ensureRtdbConvWatcher(String(c.chatId));
+        });
+      }
+    }
+  } catch {}
+
+  const unsubFriendsWatchers = subscribeToFriendsList(currentUserId, (friends) => {
+    friends.slice(0, 25).forEach((f) => {
+      const fid = f.friendId || f.id;
+      if (fid && fid !== currentUserId) {
+        ensureRtdbConvWatcher(getConversationId(currentUserId, fid));
+      }
+    });
+  });
+
   let unsubPrivate: (() => void) | null = null;
   if (db) {
     unsubPrivate = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
@@ -7226,6 +7630,7 @@ export function subscribeToUnreadMessagesCount(
       fsAllChatsByConv.clear();
       docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
         const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+        ensureRtdbConvWatcher(docSnap.id);
         const participants: string[] = Array.isArray(data.participants)
           ? data.participants
           : docSnap.id.includes('_')
@@ -7279,6 +7684,7 @@ export function subscribeToUnreadMessagesCount(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([convId, data]: [string, any]) => {
               if (!data || typeof data !== 'object') return;
+              ensureRtdbConvWatcher(convId);
               const peerId = String(
                 data.peerId ||
                   convId.split('_').find((p) => p && p !== currentUserId) ||
@@ -7315,6 +7721,7 @@ export function subscribeToUnreadMessagesCount(
       msg.recipientId === currentUserId ||
       (convId && convId.split('_').includes(currentUserId));
     if (!isForMe) return;
+    ensureRtdbConvWatcher(convId || getConversationId(currentUserId, msg.senderId));
     const prev = socketRecordsBySender.get(msg.senderId);
     if (prev?.lastMessageId === msg.id) return;
     socketRecordsBySender.set(msg.senderId, {
@@ -7336,6 +7743,7 @@ export function subscribeToUnreadMessagesCount(
     if (peerId) {
       socketRecordsBySender.delete(peerId);
       rtdbRecordsBySender.delete(peerId);
+      rtdbDirectConvRecords.delete(peerId);
       fsRecordsBySender.delete(peerId);
       emitCombined();
     }
@@ -7361,6 +7769,9 @@ export function subscribeToUnreadMessagesCount(
     disposed = true;
     if (unsubPrivate) unsubPrivate();
     if (unsubRtdbChats) unsubRtdbChats();
+    unsubFriendsWatchers();
+    perConvRtdbUnsubs.forEach((unsub) => unsub());
+    perConvRtdbUnsubs.clear();
     unsubSocketDm();
     liveChatBus?.removeEventListener('message', handleUnreadBus);
     if (typeof window !== 'undefined') {
@@ -7381,13 +7792,15 @@ export function subscribeToUserRecentDirectChats(
   const localMap = new Map<string, any>();
   const socketMap = new Map<string, any>();
   const rtdbMap = new Map<string, any>();
+  const rtdbMsgMap = new Map<string, any>();
   const privateFsMap = new Map<string, any>();
+  const perConvRtdbUnsubs = new Map<string, () => void>();
   let disposed = false;
 
   const emit = () => {
     if (disposed) return;
     const merged = new Map<string, any>();
-    [localMap, socketMap, rtdbMap, privateFsMap].forEach((source) => {
+    [localMap, socketMap, rtdbMap, rtdbMsgMap, privateFsMap].forEach((source) => {
       source.forEach((chat, chatId) => {
         if (!chat || !chat.peerId || chat.peerId === 'null') return;
         const prev = merged.get(chatId);
@@ -7398,7 +7811,8 @@ export function subscribeToUserRecentDirectChats(
           if (fsEntry && isAuthoritativeFs) {
             const wsEntry = socketMap.get(chatId);
             const rtEntry = rtdbMap.get(chatId);
-            const fresherRemote = [wsEntry, rtEntry].find(
+            const rtMsgEntry = rtdbMsgMap.get(chatId);
+            const fresherRemote = [wsEntry, rtEntry, rtMsgEntry].find(
               (cand) =>
                 cand &&
                 cand.lastSenderId !== currentUserId &&
@@ -7452,14 +7866,66 @@ export function subscribeToUserRecentDirectChats(
     }
   };
 
+  const ensureRecentRtdbWatcher = (convId: string) => {
+    if (!rtdb || disposed || !convId || perConvRtdbUnsubs.has(convId)) return;
+    if (perConvRtdbUnsubs.size >= 40) return;
+    try {
+      const convQ = rtdbQuery(ref(rtdb, `privateChats/${convId}/messages`), orderByChild('timestamp'), limitToLast(1));
+      const unsub = onValue(
+        convQ,
+        (snap) => {
+          const val = snap.val();
+          if (!val || typeof val !== 'object') return;
+          const entries = Object.entries(val);
+          if (entries.length === 0) return;
+          const [msgId, raw]: [string, any] = entries[entries.length - 1];
+          if (!raw || typeof raw !== 'object') return;
+          const peerId = convId.split('_').find((p) => p && p !== currentUserId) || '';
+          if (!peerId || peerId === 'null') return;
+          const isFromPeer = raw.senderId && raw.senderId !== currentUserId;
+          const isRead = raw.read === true || raw.status === 'seen' || raw.status === 'read';
+          const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+          const prev = rtdbMsgMap.get(convId);
+          rtdbMsgMap.set(convId, {
+            chatId: convId,
+            peerId,
+            peerName: (isFromPeer ? raw.senderName : raw.recipientName) || prev?.peerName || 'عضو شات مصر',
+            peerAvatar: (isFromPeer ? raw.senderAvatar : raw.recipientAvatar) || prev?.peerAvatar || '',
+            lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
+            lastMessageId: String(raw.id || msgId),
+            lastSenderId: raw.senderId,
+            lastSenderName: raw.senderName,
+            lastTimestamp: ts,
+            unreadCount: isFromPeer && !isRead ? Math.max(1, prev?.unreadCount || 0) : 0,
+          });
+          emit();
+        },
+        () => {}
+      );
+      perConvRtdbUnsubs.set(convId, unsub);
+    } catch {}
+  };
+
   try {
     const raw = localStorage.getItem(localKey);
     const parsed = raw ? JSON.parse(raw) : [];
     parsed.forEach((c: any) => {
-      if (c && c.chatId && c.peerId && c.peerId !== 'null') localMap.set(c.chatId, c);
+      if (c && c.chatId && c.peerId && c.peerId !== 'null') {
+        localMap.set(c.chatId, c);
+        ensureRecentRtdbWatcher(String(c.chatId));
+      }
     });
   } catch {}
   emit();
+
+  const unsubFriendsRecent = subscribeToFriendsList(currentUserId, (friends) => {
+    friends.slice(0, 25).forEach((f) => {
+      const fid = f.friendId || f.id;
+      if (fid && fid !== currentUserId) {
+        ensureRecentRtdbWatcher(getConversationId(currentUserId, fid));
+      }
+    });
+  });
 
   // Seed recent threads from Express REST store so private inbox loads even during cold start or quota backoff
   fetch(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
@@ -7468,6 +7934,7 @@ export function subscribeToUserRecentDirectChats(
       if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
         res.chats.forEach((c: any) => {
           if (c?.chatId && c?.peerId && c.peerId !== 'null' && !privateFsMap.has(c.chatId)) {
+            ensureRecentRtdbWatcher(String(c.chatId));
             socketMap.set(c.chatId, { ...c, ...socketMap.get(c.chatId) });
           }
         });
@@ -7483,6 +7950,7 @@ export function subscribeToUserRecentDirectChats(
     privateFsMap.clear();
     docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
       const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
+      ensureRecentRtdbWatcher(docSnap.id);
       const rawParticipants: any[] = Array.isArray(data.participants)
         ? data.participants
         : docSnap.id.split('_');
@@ -7525,6 +7993,7 @@ export function subscribeToUserRecentDirectChats(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([convId, data]: [string, any]) => {
               if (!data || typeof data !== 'object') return;
+              ensureRecentRtdbWatcher(convId);
               const peerId = String(
                 data.peerId ||
                   convId.split('_').find((p) => p && p !== currentUserId) ||
@@ -7556,6 +8025,7 @@ export function subscribeToUserRecentDirectChats(
     const isPeer = msg.senderId !== currentUserId;
     const peerId = isPeer ? msg.senderId : msg.recipientId;
     if (!peerId) return;
+    ensureRecentRtdbWatcher(convId);
     socketMap.set(convId, {
       chatId: convId,
       peerId,
@@ -7573,7 +8043,7 @@ export function subscribeToUserRecentDirectChats(
   const applyUnreadZero = (convId?: string, zeroUserId?: string) => {
     if (!convId || zeroUserId !== currentUserId) return;
     let changed = false;
-    [localMap, socketMap, rtdbMap, privateFsMap].forEach((m) => {
+    [localMap, socketMap, rtdbMap, rtdbMsgMap, privateFsMap].forEach((m) => {
       const existing = m.get(convId);
       if (existing && (existing.unreadCount || 0) > 0) {
         m.set(convId, { ...existing, unreadCount: 0 });
@@ -7603,6 +8073,9 @@ export function subscribeToUserRecentDirectChats(
     disposed = true;
     if (unsubFirestore) unsubFirestore();
     if (unsubRtdbRecent) unsubRtdbRecent();
+    unsubFriendsRecent();
+    perConvRtdbUnsubs.forEach((unsub) => unsub());
+    perConvRtdbUnsubs.clear();
     unsubSocket();
     liveChatBus?.removeEventListener('message', handleRecentBus);
     if (typeof window !== 'undefined') {
@@ -8220,6 +8693,7 @@ export async function deleteDirectMessage(
   }
 
   if (rtdb) {
+    remove(ref(rtdb, `privateChats/${convId}/messages/${messageId}`)).catch(() => {});
     remove(ref(rtdb, `direct_messages/${convId}/${messageId}`)).catch(() => {});
   }
   if (db) {

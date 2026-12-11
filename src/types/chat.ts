@@ -125,10 +125,14 @@ export interface FriendRequest {
   senderName: string;
   senderAvatar: string;
   receiverId: string;
+  fromUid?: string;
   fromId?: string;
   fromName?: string;
+  fromPhoto?: string;
   fromAvatar?: string;
+  toUid?: string;
   toId?: string;
+  timestamp?: number;
   createdAt: number;
   status: 'pending' | 'accepted' | 'declined';
 }

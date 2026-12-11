@@ -70,8 +70,8 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
             </div>
           ) : (
             requests.map((req) => {
-              const displayName = (req.senderName || req.fromName || 'عضو شات مصر').trim();
-              const displayAvatar = req.senderAvatar || req.fromAvatar || '';
+              const displayName = (req.fromName || req.senderName || 'عضو شات مصر').trim();
+              const displayAvatar = req.fromPhoto || req.senderAvatar || req.fromAvatar || '';
               return (
               <div 
                 key={req.id}
@@ -94,7 +94,7 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
                     <h4 className="text-xs font-black text-slate-900 dark:text-white break-words whitespace-normal leading-snug">{displayName}</h4>
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
                       <Clock className="w-2.5 h-2.5 shrink-0" />
-                      <span>{formatArabicDateTime(req.createdAt)}</span>
+                      <span>{formatArabicDateTime(req.timestamp || req.createdAt)}</span>
                     </span>
                   </div>
                 </div>
@@ -108,7 +108,7 @@ export const FriendRequestsModal: React.FC<FriendRequestsModalProps> = ({
                     <span>قبول</span>
                   </button>
                   <button
-                    onClick={() => onDecline(req.id, req.senderId || req.fromId)}
+                    onClick={() => onDecline(req.id, req.fromUid || req.senderId || req.fromId)}
                     className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                     title="رفض الطلب"
                   >

@@ -164,6 +164,7 @@ import {
   claimDailyLoginStreakReward,
 } from './services/freeTrialService';
 import { isUserTrulyOnline, getServerNowMs, resolveTimestampMs } from './utils/presenceStatus';
+import { decryptChatText, isEncryptedPayload } from './utils/messageCrypto';
 import { formatArabicDateTime, getVipDurationInfo } from './utils/dateFormat';
 
 function isNewerVersion(remote: string, local: string): boolean {
@@ -326,6 +327,7 @@ export default function App() {
   });
   const processedUnreadDmIdsRef = useRef<Set<string>>(new Set());
   const processedBannerDmIdsRef = useRef<Set<string>>(new Set());
+  const processedBrowserNotifDmIdsRef = useRef<Set<string>>(new Set());
   const recentlyClearedPeerRef = useRef<Map<string, number>>(new Map());
   const recentlyClearedAllAtRef = useRef<number>(0);
 
@@ -555,6 +557,10 @@ export default function App() {
   const [pendingFriendRequests, setPendingFriendRequests] = useState<FriendRequest[]>([]);
   const [seenFriendRequestIds, setSeenFriendRequestIds] = useState<Set<string>>(() => new Set());
   const [isFriendRequestsOpen, setIsFriendRequestsOpen] = useState(false);
+  const isFriendRequestsOpenRef = useRef(isFriendRequestsOpen);
+  isFriendRequestsOpenRef.current = isFriendRequestsOpen;
+  const processedBrowserNotifFreqIdsRef = useRef<Set<string>>(new Set());
+  const seenFriendAcceptKeysRef = useRef<Set<string>>(new Set());
 
   const unreadFriendRequestsCount = useMemo(
     () => pendingFriendRequests.length,
@@ -1884,6 +1890,41 @@ export default function App() {
     activePrivatePeerIdRef.current = peerId;
   }, []);
 
+  const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
+    dismissDmBanner(undefined, toastItem.senderId);
+    clearUnreadForSender(toastItem.senderId);
+    const existing = globalOnlineUsersRef.current.find(u => u.id === toastItem.senderId);
+    const peer: User = existing || {
+      id: toastItem.senderId,
+      name: toastItem.senderName,
+      username: toastItem.senderName.toLowerCase().replace(/\s+/g, '_'),
+      avatar: toastItem.senderAvatar,
+      bio: 'عضو في شات مصر',
+      country: 'مصر',
+      countryFlag: '🇪🇬',
+      role: 'member',
+      coins: 100,
+      earningsEgp: 0,
+      earningsUsd: 0,
+      vipBadge: '',
+      frameStyle: 'border-slate-700',
+      profileWallpaper: '',
+      fontPreference: 'cairo',
+      isOnline: true,
+      status: 'online',
+      joinedAt: new Date().toISOString(),
+      gender: 'male',
+      level: 1,
+      likesReceived: 0,
+      giftsReceivedCount: 0,
+      badges: []
+    };
+    setTargetChatUser(peer);
+    setIsInsidePrivateChat(true);
+    setIsPrivateChatDrawerOpen(true);
+    sounds.playMessageReceived();
+  }, [clearUnreadForSender, dismissDmBanner]);
+
   // Listen for real-time incoming direct messages across the entire app (supports registered users & online guests via ID/sessionId)
   useEffect(() => {
     const getConvId = (u1: string, u2: string) => [u1, u2].sort().join('_');
@@ -1897,8 +1938,9 @@ export default function App() {
         (!!me.sessionId && (rawMsg.recipientId === me.sessionId || rawMsg.receiverId === me.sessionId));
 
       if (rawMsg.senderId !== me.id && isForMe) {
+        const convId = getConvId(me.id, rawMsg.senderId);
         if (rawMsg.id && rawMsg.senderId) {
-          acknowledgePrivateMessageDelivered(getConvId(me.id, rawMsg.senderId), rawMsg.id).catch(() => {});
+          acknowledgePrivateMessageDelivered(convId, rawMsg.id).catch(() => {});
         }
         const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
         const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
@@ -1918,13 +1960,12 @@ export default function App() {
             : rawMsg.type === 'video'
             ? '🎥 مقطع فيديو'
             : String(rawMsg.content || rawMsg.text || '').trim();
-        const msgPreview =
-          !rawPreviewCandidate ||
+        const isCipher =
+          isEncryptedPayload(rawPreviewCandidate) ||
           rawPreviewCandidate.startsWith('ENC:') ||
           rawPreviewCandidate.startsWith('enc:') ||
-          rawPreviewCandidate.startsWith('{')
-            ? 'رسالة جديدة'
-            : rawPreviewCandidate;
+          rawPreviewCandidate.startsWith('{');
+        const msgPreview = !rawPreviewCandidate || isCipher ? 'رسالة جديدة' : rawPreviewCandidate;
 
         // Track per-sender unread incoming message count (deduplicated across WebSocket + BroadcastChannel)
         const dmDedupKey = rawMsg.id || `${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}_${rawMsg.content || ''}`;
@@ -1955,7 +1996,6 @@ export default function App() {
 
         // Persist incoming DM locally so visitors/members see it immediately when opening PrivateChatView
         try {
-          const convId = getConvId(me.id, rawMsg.senderId);
           const localKey = `direct_messages_${convId}`;
           const saved = localStorage.getItem(localKey);
           const list: any[] = saved ? JSON.parse(saved) : [];
@@ -1976,7 +2016,7 @@ export default function App() {
               peerId: rawMsg.senderId,
               peerName: rawMsg.senderName || 'عضو شات مصر',
               peerAvatar: rawMsg.senderAvatar || '',
-              lastMessage: rawMsg.content || rawMsg.text || 'رسالة جديدة',
+              lastMessage: isCipher ? msgPreview : (rawMsg.content || rawMsg.text || msgPreview),
               lastTimestamp: rawMsg.timestamp || Date.now(),
               unreadCount: isViewingThisSender ? 0 : 1,
               isOnline: true
@@ -2043,9 +2083,14 @@ export default function App() {
               senderAvatar: toastPayload.senderAvatar,
               preview: safeDmPreview,
             });
-            if (typeof document !== 'undefined' && document.hidden) {
+            if (!processedBrowserNotifDmIdsRef.current.has(bannerId)) {
+              processedBrowserNotifDmIdsRef.current.add(bannerId);
+              if (processedBrowserNotifDmIdsRef.current.size > 500) {
+                const firstKey = processedBrowserNotifDmIdsRef.current.values().next().value;
+                if (firstKey) processedBrowserNotifDmIdsRef.current.delete(firstKey);
+              }
               triggerExternalBrowserNotification(
-                `أرسل إليك ${toastPayload.senderName} رسالة خاصة`,
+                `رسالة خاصة من ${toastPayload.senderName}`,
                 safeDmPreview,
                 { senderId: rawMsg.senderId },
                 () => handleOpenIncomingChat(toastPayload)
@@ -2053,13 +2098,44 @@ export default function App() {
             }
           }
         }
+
+        // Async decrypt preview if encrypted payload arrived over WebSocket or storage
+        if (isCipher && isEncryptedPayload(rawPreviewCandidate)) {
+          decryptChatText(rawPreviewCandidate, `dm:${convId}`)
+            .then((plain) => {
+              if (!plain || plain === rawPreviewCandidate || isEncryptedPayload(plain)) return;
+              const cleanPlain = plain.trim().slice(0, 90);
+              if (!cleanPlain) return;
+              const bannerId = rawMsg.id || `dm_${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}`;
+              setUnreadSendersMap((prev) => {
+                const cur = prev[rawMsg.senderId];
+                if (!cur) return prev;
+                return { ...prev, [rawMsg.senderId]: { ...cur, lastMessage: cleanPlain } };
+              });
+              setDmBannerList((prev) =>
+                prev.map((item) => (item.id === bannerId ? { ...item, preview: cleanPlain } : item))
+              );
+              try {
+                const recentKey = `recent_direct_chats_${me.id}`;
+                const savedRecent = localStorage.getItem(recentKey);
+                if (savedRecent) {
+                  const recents: any[] = JSON.parse(savedRecent);
+                  const updated = recents.map((c) =>
+                    c.chatId === convId ? { ...c, lastMessage: cleanPlain } : c
+                  );
+                  localStorage.setItem(recentKey, JSON.stringify(updated));
+                }
+              } catch {}
+            })
+            .catch(() => {});
+        }
       }
     };
 
     // 1. WebSocket direct message listener
     const unsubDm = realtimeSocket.subscribeToGlobalDirectMessages(handleIncomingDm);
 
-    // 2. Real-time Firestore + RTDB Unread Counter listener (users/{uid}/recent_chats)
+    // 2. Real-time Firestore + RTDB Unread Counter listener (privateChats + user_direct_chats)
     let unreadDbBaselineLoaded = false;
     const unsubDbUnread = isProfileReady && currentUser.id
       ? subscribeToUnreadMessagesCount(currentUser.id, (records) => {
@@ -2094,7 +2170,7 @@ export default function App() {
                 lastTimestamp: Math.max(rec.lastTimestamp || 0, prevEntry?.lastTimestamp || 0)
               };
 
-              // Sound cue + top banner when a brand-new message arrives via RTDB/Firestore sync
+              // Sound cue + top banner + browser notification when a brand-new message arrives via RTDB/Firestore sync
               const msgIdKey = rec.lastMessageId || `dm_db_${rec.senderId}_${rec.lastTimestamp || 0}`;
               const ageMs = Math.abs(serverNow - (rec.lastTimestamp || 0));
               const isFreshMsg = !rec.lastTimestamp || ageMs < 120000;
@@ -2110,14 +2186,31 @@ export default function App() {
                 processedBannerDmIdsRef.current.add(msgIdKey);
                 const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
                 if (dmNotifsEnabled) {
+                  const senderDisplayName = rec.senderName || prevEntry?.senderName || 'عضو شات مصر';
+                  const senderAvatarUrl = rec.senderAvatar || prevEntry?.senderAvatar || '';
+                  const safePreview = (rec.lastMessage || prevEntry?.lastMessage || 'رسالة جديدة').trim().slice(0, 90);
                   sounds.playPrivateMessageReceived();
                   pushDmBanner({
                     id: msgIdKey,
                     senderId: rec.senderId,
-                    senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
-                    senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
-                    preview: (rec.lastMessage || prevEntry?.lastMessage || 'رسالة جديدة').trim().slice(0, 90),
+                    senderName: senderDisplayName,
+                    senderAvatar: senderAvatarUrl,
+                    preview: safePreview,
                   });
+                  if (!processedBrowserNotifDmIdsRef.current.has(msgIdKey)) {
+                    processedBrowserNotifDmIdsRef.current.add(msgIdKey);
+                    triggerExternalBrowserNotification(
+                      `رسالة خاصة من ${senderDisplayName}`,
+                      safePreview,
+                      { senderId: rec.senderId },
+                      () =>
+                        handleOpenIncomingChat({
+                          senderId: rec.senderId,
+                          senderName: senderDisplayName,
+                          senderAvatar: senderAvatarUrl,
+                        })
+                    );
+                  }
                 }
               } else if (!unreadDbBaselineLoaded && msgIdKey) {
                 processedUnreadDmIdsRef.current.add(msgIdKey);
@@ -2158,7 +2251,7 @@ export default function App() {
       unsubDbUnread();
       bus?.close();
     };
-  }, [currentUser.id, currentUser.sessionId, isProfileReady]);
+  }, [currentUser.id, currentUser.sessionId, isProfileReady, handleOpenIncomingChat, pushDmBanner]);
 
   // Initialize External Push Notifications (FCM / Service Worker / Browser Deep-Link) & save token per user
   useEffect(() => {
@@ -2169,7 +2262,11 @@ export default function App() {
         }
       },
       (data) => {
-        if (data?.senderId) {
+        if (data?.openFriendRequests) {
+          closeAllModals();
+          setIsLudoFullWindowOpen(false);
+          setIsFriendRequestsOpen(true);
+        } else if (data?.senderId) {
           const found = globalOnlineUsersRef.current.find(u => u.id === data.senderId);
           handleOpenIncomingChat({
             senderId: data.senderId,
@@ -2196,42 +2293,7 @@ export default function App() {
       },
       isProfileReady && currentUser?.id ? currentUser.id : undefined
     );
-  }, [isProfileReady, currentUser?.id, reconcileEpoch]);
-
-  const handleOpenIncomingChat = useCallback((toastItem: { senderId: string; senderName: string; senderAvatar: string }) => {
-    dismissDmBanner(undefined, toastItem.senderId);
-    clearUnreadForSender(toastItem.senderId);
-    const existing = globalOnlineUsersRef.current.find(u => u.id === toastItem.senderId);
-    const peer: User = existing || {
-      id: toastItem.senderId,
-      name: toastItem.senderName,
-      username: toastItem.senderName.toLowerCase().replace(/\s+/g, '_'),
-      avatar: toastItem.senderAvatar,
-      bio: 'عضو في شات مصر',
-      country: 'مصر',
-      countryFlag: '🇪🇬',
-      role: 'member',
-      coins: 100,
-      earningsEgp: 0,
-      earningsUsd: 0,
-      vipBadge: '',
-      frameStyle: 'border-slate-700',
-      profileWallpaper: '',
-      fontPreference: 'cairo',
-      isOnline: true,
-      status: 'online',
-      joinedAt: new Date().toISOString(),
-      gender: 'male',
-      level: 1,
-      likesReceived: 0,
-      giftsReceivedCount: 0,
-      badges: []
-    };
-    setTargetChatUser(peer);
-    setIsInsidePrivateChat(true);
-    setIsPrivateChatDrawerOpen(true);
-    sounds.playMessageReceived();
-  }, [clearUnreadForSender, dismissDmBanner]);
+  }, [isProfileReady, currentUser?.id, reconcileEpoch, handleOpenIncomingChat]);
 
   // Persist Rooms Changes
   useEffect(() => {
@@ -2244,11 +2306,14 @@ export default function App() {
     const unsub = subscribeToFriendRequests(currentUser.id, (reqs) => {
       const pending = reqs
         .filter(r => r.status === 'pending')
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
       setPendingFriendRequests(pending);
       const pendingIds = new Set(pending.map((r) => r.id));
       Array.from(seenFriendBannerIdsRef.current).forEach((seenId) => {
         if (!pendingIds.has(seenId)) seenFriendBannerIdsRef.current.delete(seenId);
+      });
+      Array.from(processedBrowserNotifFreqIdsRef.current).forEach((seenId) => {
+        if (!pendingIds.has(seenId)) processedBrowserNotifFreqIdsRef.current.delete(seenId);
       });
       if (pending.length > 0) {
         const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(r.id));
@@ -2260,11 +2325,18 @@ export default function App() {
             return newest;
           });
           sounds.playFriendRequest();
-          if (typeof document !== 'undefined' && document.hidden) {
+          const senderDisplayName = newest.fromName || newest.senderName || 'عضو شات مصر';
+          if (!isFriendRequestsOpenRef.current && !processedBrowserNotifFreqIdsRef.current.has(newest.id)) {
+            processedBrowserNotifFreqIdsRef.current.add(newest.id);
             triggerExternalBrowserNotification(
-              `طلب صداقة جديد من ${newest.senderName || newest.fromName || 'عضو شات مصر'}`,
-              'اضغط لقبول أو رفض طلب الصداقة',
-              { senderId: newest.senderId || newest.fromId }
+              `طلب صداقة جديد من ${senderDisplayName}`,
+              'اضغط لفتح طلبات الصداقة والقبول أو الرفض',
+              { openFriendRequests: true, requestId: newest.id },
+              () => {
+                closeAllModals();
+                setIsLudoFullWindowOpen(false);
+                setIsFriendRequestsOpen(true);
+              }
             );
           }
         }
@@ -2279,13 +2351,84 @@ export default function App() {
   }, [currentUser.id, isProfileReady, reconcileEpoch]);
 
   useEffect(() => {
-    if (!isProfileReady || !currentUser.id || typeof window === 'undefined') return;
-    const onLocalAccept = () => {
+    if (!isProfileReady || !currentUser.id) return;
+    const recordAndNotifyAccept = (
+      friendId: string,
+      friendName: string,
+      friendAvatar: string,
+      dedupBaseTs: number
+    ) => {
+      if (!friendId || friendId === currentUser.id) return;
+      const bucket = Math.floor((dedupBaseTs || Date.now()) / 8000);
+      const dedupKey = `${friendId}_${bucket}`;
+      if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
+      seenFriendAcceptKeysRef.current.add(dedupKey);
       sounds.playFriendAccept();
+      pushLiveAlertBanner({
+        id: `friend-acc-${friendId}-${bucket}`,
+        senderId: friendId,
+        senderName: friendName || 'صديق جديد',
+        senderAvatar: friendAvatar || '',
+        preview: `تم تأكيد الصداقة مع ${friendName || 'صديقك'}! أصبحتما أصدقاء الآن 🎉`,
+        typeBadge: 'الآن • صداقة جديدة 🤝',
+        primaryLabel: 'مراسلة',
+        onPrimary: () => {
+          handleOpenIncomingChat({
+            senderId: friendId,
+            senderName: friendName || 'صديقك',
+            senderAvatar: friendAvatar || '',
+          });
+        },
+      });
+      if (typeof document !== 'undefined' && document.hidden) {
+        triggerExternalBrowserNotification(
+          `تم تأكيد الصداقة مع ${friendName || 'صديقك'} 🤝`,
+          'اضغط لبدء المحادثة الخاصة الآن',
+          { senderId: friendId },
+          () => {
+            handleOpenIncomingChat({
+              senderId: friendId,
+              senderName: friendName || 'صديقك',
+              senderAvatar: friendAvatar || '',
+            });
+          }
+        );
+      }
     };
-    window.addEventListener('shatmasr:friend_accepted_local', onLocalAccept);
-    return () => window.removeEventListener('shatmasr:friend_accepted_local', onLocalAccept);
-  }, [currentUser.id, isProfileReady]);
+
+    const onLocalAccept = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail?.friendId) {
+        recordAndNotifyAccept(
+          String(detail.friendId),
+          String(detail.friendName || 'صديق جديد'),
+          String(detail.friendAvatar || ''),
+          Date.now()
+        );
+      } else {
+        sounds.playFriendAccept();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('shatmasr:friend_accepted_local', onLocalAccept);
+    }
+    const unsubWsFriendAccept = realtimeSocket.subscribeToFriendEvents((ev) => {
+      if (ev.type === 'FRIEND_ACCEPTED' && ev.userId === currentUser.id && ev.friendId) {
+        recordAndNotifyAccept(
+          String(ev.friendId),
+          String(ev.friendName || 'صديق جديد'),
+          String(ev.friendAvatar || ''),
+          Date.now()
+        );
+      }
+    });
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('shatmasr:friend_accepted_local', onLocalAccept);
+      }
+      unsubWsFriendAccept();
+    };
+  }, [currentUser.id, isProfileReady, handleOpenIncomingChat, pushLiveAlertBanner]);
 
   // Dedicated onSnapshot listener: Real-time Room Invitations (works inside active room & anywhere)
   useEffect(() => {
@@ -2476,9 +2619,22 @@ export default function App() {
               item.kind === 'admin_kick' ||
               item.kind === 'admin_coins';
 
+            const acceptFriendId = isFriendAcceptKind ? (item.actorId || item.refId || '') : '';
+            const acceptDedupKey = acceptFriendId
+              ? `${acceptFriendId}_${Math.floor((item.createdAt || Date.now()) / 8000)}`
+              : '';
+            const alreadyAlertedFriendAccept = Boolean(
+              isFriendAcceptKind && acceptDedupKey && seenFriendAcceptKeysRef.current.has(acceptDedupKey)
+            );
+            if (isFriendAcceptKind && acceptDedupKey) {
+              seenFriendAcceptKeysRef.current.add(acceptDedupKey);
+            }
+
             const alreadyAlertedViaFeed =
               (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
-              (isStoryPostKind && item.refId && seenLiveStoryIdsRef.current.has(item.refId));
+              (isStoryPostKind && item.refId && seenLiveStoryIdsRef.current.has(item.refId)) ||
+              (item.kind === 'friend_request' && item.refId && seenFriendBannerIdsRef.current.has(item.refId)) ||
+              alreadyAlertedFriendAccept;
 
             if (!alreadyAlertedViaFeed) {
               if (isLikeKind) {
@@ -2547,7 +2703,7 @@ export default function App() {
                   }
                 },
               });
-            } else if (isFriendAcceptKind) {
+            } else if (!alreadyAlertedFriendAccept && isFriendAcceptKind) {
               const friendId = item.actorId || item.refId || '';
               pushLiveAlertBanner({
                 id: `notif-${item.id}`,
@@ -2629,32 +2785,57 @@ export default function App() {
               });
             }
 
-            if (typeof document !== 'undefined' && document.hidden) {
-              triggerExternalBrowserNotification(
-                item.kind === 'friend_request'
-                  ? 'طلب صداقة جديد'
-                  : isFriendAcceptKind
-                  ? `قبل ${item.actorName || 'صديقك'} طلب صداقتك`
-                  : isPromotionKind
-                  ? 'مبروك! ترقية حسابك في شات مصر'
-                  : isBroadcastKind
-                  ? 'تعميم عام من إدارة شات مصر'
-                  : isAdminNoticeKind
-                  ? 'تنبيه إداري من شات مصر'
-                  : isRoomReplyKind
-                  ? `رد/إشارة من ${item.actorName || 'عضو'} في الغرفة`
-                  : isRoomCreatedKind
-                  ? `أنشأ ${item.actorName || 'صديقك'} غرفة جديدة`
-                  : isStoryPostKind
-                  ? 'قصة جديدة من صديق'
-                  : isForumPostKind
-                  ? 'منشور جديد من صديق'
-                  : isStoryInteractKind
-                  ? 'إشعار جديد على قصتك'
-                  : 'إشعار جديد في المنتدى',
-                item.message,
-                { openForum: isForumInteractKind || isForumPostKind }
-              );
+            if (typeof document !== 'undefined' && document.hidden && !alreadyAlertedViaFeed) {
+              if (item.kind === 'friend_request') {
+                if (!item.refId || !processedBrowserNotifFreqIdsRef.current.has(item.refId)) {
+                  if (item.refId) processedBrowserNotifFreqIdsRef.current.add(item.refId);
+                  triggerExternalBrowserNotification(
+                    `طلب صداقة جديد من ${item.actorName || 'عضو شات مصر'}`,
+                    item.message,
+                    { openFriendRequests: true, requestId: item.refId },
+                    () => {
+                      closeAllModals();
+                      setIsLudoFullWindowOpen(false);
+                      setIsFriendRequestsOpen(true);
+                    }
+                  );
+                }
+              } else {
+                triggerExternalBrowserNotification(
+                  isFriendAcceptKind
+                    ? `قبل ${item.actorName || 'صديقك'} طلب صداقتك`
+                    : isPromotionKind
+                    ? 'مبروك! ترقية حسابك في شات مصر'
+                    : isBroadcastKind
+                    ? 'تعميم عام من إدارة شات مصر'
+                    : isAdminNoticeKind
+                    ? 'تنبيه إداري من شات مصر'
+                    : isRoomReplyKind
+                    ? `رد/إشارة من ${item.actorName || 'عضو'} في الغرفة`
+                    : isRoomCreatedKind
+                    ? `أنشأ ${item.actorName || 'صديقك'} غرفة جديدة`
+                    : isStoryPostKind
+                    ? 'قصة جديدة من صديق'
+                    : isForumPostKind
+                    ? 'منشور جديد من صديق'
+                    : isStoryInteractKind
+                    ? 'إشعار جديد على قصتك'
+                    : 'إشعار جديد في المنتدى',
+                  item.message,
+                  isFriendAcceptKind && acceptFriendId
+                    ? { senderId: acceptFriendId }
+                    : { openForum: isForumInteractKind || isForumPostKind },
+                  isFriendAcceptKind && acceptFriendId
+                    ? () => {
+                        handleOpenIncomingChat({
+                          senderId: acceptFriendId,
+                          senderName: item.actorName || 'صديقك',
+                          senderAvatar: item.actorAvatar || '',
+                        });
+                      }
+                    : undefined
+                );
+              }
             }
           }
         }
@@ -3996,6 +4177,35 @@ export default function App() {
   useEffect(() => {
     if (!isProfileReady || !currentUser?.id || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const chatWithId = (params.get('chatWith') || '').trim();
+    const openFreqParam = (params.get('friendRequests') || '').trim();
+    if (chatWithId) {
+      try {
+        params.delete('chatWith');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
+      } catch {}
+      const found = globalOnlineUsersRef.current.find((u) => u.id === chatWithId);
+      handleOpenIncomingChat({
+        senderId: chatWithId,
+        senderName: found?.name || 'عضو شات مصر',
+        senderAvatar: found?.avatar || '',
+      });
+      return;
+    }
+    if (openFreqParam === '1') {
+      try {
+        params.delete('friendRequests');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
+      } catch {}
+      closeAllModals();
+      setIsLudoFullWindowOpen(false);
+      setIsFriendRequestsOpen(true);
+      return;
+    }
     const deepMatchId = (params.get('ludoMatch') || '').trim();
     const deepHostId = (params.get('ludoHost') || '').trim();
     if (!deepMatchId || !deepHostId || handledDeepLinkLudoRef.current === deepMatchId) return;
@@ -4025,7 +4235,7 @@ export default function App() {
       }).catch(() => {});
     }
     toast.success('تم فتح طاولة اللودو مباشرة 🎲');
-  }, [isProfileReady, currentUser, closeAllModals]);
+  }, [isProfileReady, currentUser, closeAllModals, handleOpenIncomingChat]);
 
   const handleLogout = useCallback(() => {
     setIsLogoutModalOpen(true);
@@ -4313,6 +4523,8 @@ export default function App() {
     setPendingFriendRequests([]);
     setSeenFriendRequestIds(new Set());
     seenFriendBannerIdsRef.current.clear();
+    processedBrowserNotifFreqIdsRef.current.clear();
+    seenFriendAcceptKeysRef.current.clear();
     setFriendReqBanner(null);
     setDmBannerList([]);
     dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
@@ -4320,6 +4532,7 @@ export default function App() {
     setUnreadSendersMap({});
     processedUnreadDmIdsRef.current.clear();
     processedBannerDmIdsRef.current.clear();
+    processedBrowserNotifDmIdsRef.current.clear();
     recentlyClearedPeerRef.current.clear();
     seenNotifIdsRef.current.clear();
     seenLudoAcceptIdsRef.current.clear();
@@ -4518,6 +4731,8 @@ export default function App() {
       setPendingFriendRequests([]);
       setSeenFriendRequestIds(new Set());
       seenFriendBannerIdsRef.current.clear();
+      processedBrowserNotifFreqIdsRef.current.clear();
+      seenFriendAcceptKeysRef.current.clear();
       setFriendReqBanner(null);
       setDmBannerList([]);
       dmBannerTimersRef.current.forEach((t) => clearTimeout(t));
@@ -4525,6 +4740,7 @@ export default function App() {
       setUnreadSendersMap({});
       processedUnreadDmIdsRef.current.clear();
       processedBannerDmIdsRef.current.clear();
+      processedBrowserNotifDmIdsRef.current.clear();
       recentlyClearedPeerRef.current.clear();
       seenNotifIdsRef.current.clear();
       seenLudoAcceptIdsRef.current.clear();

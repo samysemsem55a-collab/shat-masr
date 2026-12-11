@@ -8,6 +8,8 @@ let fcmInitialized = false;
 
 export type NotificationDeepLink = {
   senderId?: string;
+  openFriendRequests?: boolean;
+  requestId?: string;
   roomId?: string;
   groupId?: string;
   openForum?: boolean;
@@ -185,6 +187,20 @@ export function triggerExternalBrowserNotification(
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
+  const notifTag = data?.senderId
+    ? `dm_${data.senderId}`
+    : data?.openFriendRequests
+    ? `freq_${data.requestId || 'incoming'}`
+    : data?.ludoMatchId
+    ? `ludo_${data.ludoMatchId}`
+    : data?.groupId
+    ? `group_${data.groupId}`
+    : data?.roomId
+    ? `room_${data.roomId}`
+    : data?.storyId
+    ? `story_${data.storyId}`
+    : 'shat_masr_alert';
+
   const showViaNotification = () => {
     try {
       const n = new Notification(title, {
@@ -193,17 +209,7 @@ export function triggerExternalBrowserNotification(
         badge: '/pwa-192x192.png',
         dir: 'rtl',
         lang: 'ar',
-        tag: data?.senderId
-          ? `dm_${data.senderId}`
-          : data?.ludoMatchId
-          ? `ludo_${data.ludoMatchId}`
-          : data?.groupId
-          ? `group_${data.groupId}`
-          : data?.roomId
-          ? `room_${data.roomId}`
-          : data?.storyId
-          ? `story_${data.storyId}`
-          : 'shat_masr_alert'
+        tag: notifTag,
       });
       n.onclick = () => {
         try {
@@ -225,17 +231,7 @@ export function triggerExternalBrowserNotification(
             badge: '/pwa-192x192.png',
             dir: 'rtl',
             lang: 'ar',
-            tag: data?.senderId
-              ? `dm_${data.senderId}`
-              : data?.ludoMatchId
-              ? `ludo_${data.ludoMatchId}`
-              : data?.groupId
-              ? `group_${data.groupId}`
-              : data?.roomId
-              ? `room_${data.roomId}`
-              : data?.storyId
-              ? `story_${data.storyId}`
-              : undefined,
+            tag: notifTag,
             data: data || {}
           }).catch(() => showViaNotification());
         } else {

@@ -494,7 +494,26 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           ) {
             sounds.playPrivateMessageReceived();
           }
-          return next;
+          const matchedKeys = new Set<string>();
+          next.forEach((m) => {
+            if (m.id) matchedKeys.add(m.id);
+            if (m.tempId) matchedKeys.add(m.tempId);
+            if (m.clientId) matchedKeys.add(m.clientId);
+          });
+          const nowMs = Date.now();
+          const retainedOptimistic = prev.filter((m) => {
+            const keys = [m.id, m.tempId, m.clientId].filter(Boolean) as string[];
+            if (keys.some((k) => matchedKeys.has(k))) return false;
+            if (m.uploadProgress !== undefined || m.status === 'pending_offline' || m.status === 'failed') {
+              return true;
+            }
+            const msgTs = Number(m.createdAt || m.timestamp || 0);
+            return m.senderId === currentUser.id && msgTs > 0 && nowMs - msgTs < 25000;
+          });
+          if (retainedOptimistic.length === 0) return next;
+          return [...next, ...retainedOptimistic].sort(
+            (a, b) => Number(a.timestamp || a.createdAt || 0) - Number(b.timestamp || b.createdAt || 0)
+          );
         });
 
         if (meta?.fromFirestore && !meta.fromCache) {
@@ -1365,11 +1384,14 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const sendVoiceMessagePayload = async (audioDataUrl: string, durationSec: number) => {
     if (!activeContact) return;
     sounds.playMessageSent();
-    const tempId = `dm_voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const now = Date.now();
+    const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const convId = getConversationId(currentUser.id, activeContact.id);
     const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
       id: tempId,
       tempId,
       clientId: tempId,
+      roomId: convId,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
@@ -1383,18 +1405,28 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       voiceUrl: audioDataUrl,
       audioDuration: durationSec,
       content: `تسجيل صوتي (${durationSec} ثانية) 🎙️`,
-      timestamp: Date.now(),
+      text: `تسجيل صوتي (${durationSec} ثانية) 🎙️`,
+      createdAt: now,
+      timestamp: now,
       status: 'sent'
     };
 
+    isNearBottomRef.current = true;
+    setMessages(prev => [...prev, newMsg as Message]);
+
     try {
       const sent = await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
-      setMessages(prev => {
-        if (prev.some(m => m.id === sent.id)) return prev;
-        return [...prev, sent];
-      });
+      setMessages(prev => prev.map(m => {
+        if (m.id === tempId || m.tempId === tempId) {
+          const rank: Record<string, number> = { failed: 0, pending_offline: 1, sent: 2, delivered: 3, seen: 4, read: 5 };
+          const keepStatus = (rank[m.status || 'sent'] || 0) > (rank[sent.status || 'sent'] || 0);
+          return keepStatus ? { ...sent, status: m.status } : sent;
+        }
+        return m;
+      }));
     } catch (err) {
       console.warn("Direct voice send error:", err);
+      setMessages(prev => prev.map(m => (m.id === tempId || m.tempId === tempId ? { ...m, status: 'failed' } : m)));
       toast.error('تعذر إرسال الرسالة الصوتية — يرجى التحقق من الاتصال');
     }
   };
@@ -1402,11 +1434,14 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
   const handleSendVoiceFallback = async () => {
     if (!activeContact) return;
     sounds.playMessageSent();
-    const tempId = `dm_voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const now = Date.now();
+    const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const convId = getConversationId(currentUser.id, activeContact.id);
     const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
       id: tempId,
       tempId,
       clientId: tempId,
+      roomId: convId,
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
@@ -1418,19 +1453,29 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       recipientSessionId: getActivePeerSessionId(),
       type: 'voice',
       content: 'رسالة صوتية خاصة 🎙️',
+      text: 'رسالة صوتية خاصة 🎙️',
       audioDuration: 4,
-      timestamp: Date.now(),
+      createdAt: now,
+      timestamp: now,
       status: 'sent'
     };
 
+    isNearBottomRef.current = true;
+    setMessages(prev => [...prev, newMsg as Message]);
+
     try {
       const sent = await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
-      setMessages(prev => {
-        if (prev.some(m => m.id === sent.id)) return prev;
-        return [...prev, sent];
-      });
+      setMessages(prev => prev.map(m => {
+        if (m.id === tempId || m.tempId === tempId) {
+          const rank: Record<string, number> = { failed: 0, pending_offline: 1, sent: 2, delivered: 3, seen: 4, read: 5 };
+          const keepStatus = (rank[m.status || 'sent'] || 0) > (rank[sent.status || 'sent'] || 0);
+          return keepStatus ? { ...sent, status: m.status } : sent;
+        }
+        return m;
+      }));
     } catch (err) {
       console.warn('Direct voice fallback error:', err);
+      setMessages(prev => prev.map(m => (m.id === tempId || m.tempId === tempId ? { ...m, status: 'failed' } : m)));
       toast.error('تعذر إرسال الرسالة الصوتية — يرجى التحقق من الاتصال');
     }
   };

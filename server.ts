@@ -1262,20 +1262,31 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'FRIEND_REQUEST': {
           const rawReq = payload?.request || payload;
-          if (rawReq && (rawReq.id || (rawReq.fromId && rawReq.toId))) {
-            const fromId = String(rawReq.fromId || rawReq.senderId || '');
-            const toId = String(rawReq.toId || rawReq.receiverId || '');
+          const fromId = String(rawReq?.fromUid || rawReq?.fromId || rawReq?.senderId || '');
+          const toId = String(rawReq?.toUid || rawReq?.toId || rawReq?.receiverId || '');
+          if (rawReq && (rawReq.id || (fromId && toId))) {
             const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
+            const fromName = String(rawReq.fromName || rawReq.senderName || 'عضو شات مصر');
+            const fromPhoto = String(rawReq.fromPhoto || rawReq.fromAvatar || rawReq.senderAvatar || '');
+            const ts = Number(rawReq.timestamp || rawReq.createdAtMs || rawReq.createdAt) || Date.now();
             const normalized = {
               ...rawReq,
               id: reqId,
+              fromUid: fromId,
               fromId,
               senderId: fromId,
+              fromName,
+              senderName: fromName,
+              fromPhoto,
+              fromAvatar: fromPhoto,
+              senderAvatar: fromPhoto,
+              toUid: toId,
               toId,
               receiverId: toId,
               status: rawReq.status || 'pending',
-              createdAtMs: Number(rawReq.createdAtMs) || Date.now(),
-              timestamp: Number(rawReq.timestamp) || Date.now()
+              createdAtMs: ts,
+              createdAt: ts,
+              timestamp: ts
             };
             friendRequestsStoreMap.set(reqId, normalized);
             persistFriendRequests();
@@ -2306,21 +2317,19 @@ function applyMutualFriendAccept(
   friendData?: any,
   currentUserData?: any
 ) {
-  // Update any matching friend requests between userId & friendId
+  // Delete any matching pending requests between userId & friendId so they never linger after acceptance
   const candidateIds = new Set<string>(
     [requestId, `freq_${friendId}_${userId}`, `freq_${userId}_${friendId}`].filter(Boolean)
   );
-  friendRequestsStoreMap.forEach((reqItem: any, key: string) => {
-    const f = reqItem?.fromId || reqItem?.senderId;
-    const t = reqItem?.toId || reqItem?.receiverId;
+  Array.from(friendRequestsStoreMap.entries()).forEach(([key, reqItem]: [string, any]) => {
+    const f = reqItem?.fromUid || reqItem?.fromId || reqItem?.senderId;
+    const t = reqItem?.toUid || reqItem?.toId || reqItem?.receiverId;
     if (
       candidateIds.has(key) ||
       (f === friendId && t === userId) ||
       (f === userId && t === friendId)
     ) {
-      reqItem.status = 'accepted';
-      reqItem.updatedAt = Date.now();
-      friendRequestsStoreMap.set(key, reqItem);
+      friendRequestsStoreMap.delete(key);
     }
   });
   persistFriendRequests();
@@ -2340,22 +2349,45 @@ function applyMutualFriendAccept(
   };
 
   if (userId && friendId && userId !== friendId) {
+    const friendEntryForUser = buildEntry(friendId, friendData);
+    const userEntryForPeer = buildEntry(userId, currentUserData);
+
     const userFriends = (friendsMapStore.get(userId) || []).filter((f: any) => (f.friendId || f.id) !== friendId);
-    userFriends.push(buildEntry(friendId, friendData));
+    userFriends.push(friendEntryForUser);
     friendsMapStore.set(userId, userFriends);
 
     const peerFriends = (friendsMapStore.get(friendId) || []).filter((f: any) => (f.friendId || f.id) !== userId);
-    peerFriends.push(buildEntry(userId, currentUserData));
+    peerFriends.push(userEntryForPeer);
     friendsMapStore.set(friendId, peerFriends);
 
     persistFriendsMap();
 
     const userPacket = { type: 'FRIENDS_LIST_UPDATED', userId, friends: userFriends, friendId };
     const peerPacket = { type: 'FRIENDS_LIST_UPDATED', userId: friendId, friends: peerFriends, friendId: userId };
+    const acceptForUser = {
+      type: 'FRIEND_ACCEPTED',
+      requestId,
+      userId,
+      friendId,
+      friendName: friendEntryForUser.name,
+      friendAvatar: friendEntryForUser.avatar,
+    };
+    const acceptForPeer = {
+      type: 'FRIEND_ACCEPTED',
+      requestId,
+      userId: friendId,
+      friendId: userId,
+      friendName: userEntryForPeer.name,
+      friendAvatar: userEntryForPeer.avatar,
+    };
+
     sendToUser(userId, userPacket);
     sendToUser(friendId, peerPacket);
+    sendToUser(userId, acceptForUser);
+    sendToUser(friendId, acceptForPeer);
     broadcastToAll(userPacket);
     broadcastToAll(peerPacket);
+    broadcastToAll(acceptForPeer);
   }
 
   const resolvedPacket = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status: 'accepted', userId, friendId };
@@ -2373,13 +2405,11 @@ function applyMutualFriendRemove(userId: string, friendId: string) {
   friendsMapStore.set(friendId, peerList);
   persistFriendsMap();
 
-  friendRequestsStoreMap.forEach((reqItem: any, key: string) => {
-    const f = reqItem?.fromId || reqItem?.senderId;
-    const t = reqItem?.toId || reqItem?.receiverId;
+  Array.from(friendRequestsStoreMap.entries()).forEach(([key, reqItem]: [string, any]) => {
+    const f = reqItem?.fromUid || reqItem?.fromId || reqItem?.senderId;
+    const t = reqItem?.toUid || reqItem?.toId || reqItem?.receiverId;
     if ((f === friendId && t === userId) || (f === userId && t === friendId)) {
-      reqItem.status = 'removed';
-      reqItem.updatedAt = Date.now();
-      friendRequestsStoreMap.set(key, reqItem);
+      friendRequestsStoreMap.delete(key);
     }
   });
   persistFriendRequests();
@@ -2758,29 +2788,40 @@ app.post('/api/direct-chats/send', (req: Request, res: Response) => {
 app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {
   const userId = req.params.userId;
   const reqs = Array.from(friendRequestsStoreMap.values())
-    .filter((r: any) => (r.toId === userId || r.receiverId === userId) && r.status === 'pending')
-    .sort((a: any, b: any) => (b.createdAtMs || b.timestamp || 0) - (a.createdAtMs || a.timestamp || 0));
+    .filter((r: any) => (r.toUid === userId || r.toId === userId || r.receiverId === userId) && r.status === 'pending')
+    .sort((a: any, b: any) => (b.timestamp || b.createdAtMs || b.createdAt || 0) - (a.timestamp || a.createdAtMs || a.createdAt || 0));
   res.json({ ok: true, requests: reqs });
 });
 
 app.post('/api/friend-requests/send', (req: Request, res: Response) => {
   const rawReq = req.body?.request || req.body;
-  if (!rawReq?.id && !(rawReq?.fromId && rawReq?.toId)) {
+  const fromId = String(rawReq?.fromUid || rawReq?.fromId || rawReq?.senderId || '');
+  const toId = String(rawReq?.toUid || rawReq?.toId || rawReq?.receiverId || '');
+  if (!rawReq?.id && !(fromId && toId)) {
     return res.status(400).json({ ok: false, error: 'Invalid request data' });
   }
-  const fromId = String(rawReq.fromId || rawReq.senderId || '');
-  const toId = String(rawReq.toId || rawReq.receiverId || '');
   const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
+  const fromName = String(rawReq.fromName || rawReq.senderName || 'عضو شات مصر');
+  const fromPhoto = String(rawReq.fromPhoto || rawReq.fromAvatar || rawReq.senderAvatar || '');
+  const ts = Number(rawReq.timestamp || rawReq.createdAtMs || rawReq.createdAt) || Date.now();
   const reqData = {
     ...rawReq,
     id: reqId,
+    fromUid: fromId,
     fromId,
     senderId: fromId,
+    fromName,
+    senderName: fromName,
+    fromPhoto,
+    fromAvatar: fromPhoto,
+    senderAvatar: fromPhoto,
+    toUid: toId,
     toId,
     receiverId: toId,
     status: rawReq.status || 'pending',
-    createdAtMs: Number(rawReq.createdAtMs) || Date.now(),
-    timestamp: Number(rawReq.timestamp) || Date.now(),
+    createdAtMs: ts,
+    createdAt: ts,
+    timestamp: ts,
   };
   friendRequestsStoreMap.set(reqId, reqData);
   persistFriendRequests();
@@ -2794,8 +2835,8 @@ app.post('/api/friend-requests/send', (req: Request, res: Response) => {
 app.post('/api/friend-requests/respond', (req: Request, res: Response) => {
   const { requestId, status, userId, friendId, friendData, currentUserData } = req.body || {};
   const existingReq = requestId ? friendRequestsStoreMap.get(requestId) : null;
-  const resolvedFriendId = String(friendId || friendData?.id || existingReq?.fromId || existingReq?.senderId || '');
-  const resolvedUserId = String(userId || existingReq?.toId || existingReq?.receiverId || '');
+  const resolvedFriendId = String(friendId || friendData?.id || existingReq?.fromUid || existingReq?.fromId || existingReq?.senderId || '');
+  const resolvedUserId = String(userId || existingReq?.toUid || existingReq?.toId || existingReq?.receiverId || '');
 
   if (status === 'accepted' && resolvedUserId && resolvedFriendId) {
     applyMutualFriendAccept(String(requestId || ''), resolvedUserId, resolvedFriendId, friendData, currentUserData);

@@ -84,11 +84,13 @@ service cloud.firestore {
     }
 
     function isValidChatMessage(data) {
-      return data.size() <= 52
+      return data.size() <= 64
         && isValidBoundedText(data, 'id', 200)
         && isValidBoundedText(data, 'tempId', 200)
-        && isValidBoundedText(data, 'text', 2500)
-        && isValidBoundedText(data, 'content', 2500)
+        && isValidBoundedText(data, 'clientId', 200)
+        && isValidBoundedText(data, 'chatId', 260)
+        && isValidBoundedText(data, 'text', 3500)
+        && isValidBoundedText(data, 'content', 3500)
         && isValidBoundedText(data, 'userId', 160)
         && isValidBoundedText(data, 'senderId', 160)
         && isValidBoundedText(data, 'recipientId', 160)
@@ -228,7 +230,7 @@ service cloud.firestore {
         allow get: if isValidId(userId) && isValidId(friendId);
         allow list: if isValidId(userId);
         allow create, update: if isValidId(userId) && isValidId(friendId)
-          && incoming().size() <= 32
+          && incoming().size() <= 36
           && isValidBoundedText(incoming(), 'name', 120)
           && isValidBoundedText(incoming(), 'friendId', 160);
         allow delete: if isValidId(userId) && isValidId(friendId);
@@ -549,17 +551,45 @@ service cloud.firestore {
       allow get: if isValidId(requestId);
       allow list: if isActiveRequest();
       allow create, update: if isValidId(requestId)
-        && incoming().size() <= 24
+        && incoming().size() <= 40
+        && isValidBoundedText(incoming(), 'fromUid', 160)
+        && isValidBoundedText(incoming(), 'fromName', 160)
+        && isValidBoundedText(incoming(), 'fromPhoto', 750000)
         && isValidBoundedText(incoming(), 'senderId', 160)
-        && isValidBoundedText(incoming(), 'receiverId', 160);
+        && isValidBoundedText(incoming(), 'receiverId', 160)
+        && isValidBoundedText(incoming(), 'status', 32);
       allow delete: if isValidId(requestId);
+
+      match /requests/{subRequestId} {
+        allow get: if isValidId(requestId) && isValidId(subRequestId);
+        allow list: if isValidId(requestId);
+        allow create, update: if isValidId(requestId) && isValidId(subRequestId)
+          && incoming().size() <= 40
+          && isValidBoundedText(incoming(), 'fromUid', 160)
+          && isValidBoundedText(incoming(), 'fromName', 160)
+          && isValidBoundedText(incoming(), 'fromPhoto', 750000)
+          && isValidBoundedText(incoming(), 'senderId', 160)
+          && isValidBoundedText(incoming(), 'receiverId', 160)
+          && isValidBoundedText(incoming(), 'status', 32);
+        allow delete: if isValidId(requestId) && isValidId(subRequestId);
+      }
     }
 
     match /friends/{friendshipId} {
       allow get: if isValidId(friendshipId);
       allow list: if isActiveRequest();
-      allow create, update: if isValidId(friendshipId) && incoming().size() <= 24;
+      allow create, update: if isValidId(friendshipId) && incoming().size() <= 36;
       allow delete: if isValidId(friendshipId);
+
+      match /items/{friendId} {
+        allow get: if isValidId(friendshipId) && isValidId(friendId);
+        allow list: if isValidId(friendshipId);
+        allow create, update: if isValidId(friendshipId) && isValidId(friendId)
+          && incoming().size() <= 36
+          && isValidBoundedText(incoming(), 'name', 120)
+          && isValidBoundedText(incoming(), 'friendId', 160);
+        allow delete: if isValidId(friendshipId) && isValidId(friendId);
+      }
     }
 
     // 11. Visitors, Free Trials & Referrals (Anti-Abuse Guarded)

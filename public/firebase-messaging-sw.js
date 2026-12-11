@@ -8,6 +8,7 @@ const FCM_CFG_KEY = '/__fcm_cfg__.json';
 
 function computeNotificationTag(data) {
   if (!data || typeof data !== 'object') return 'shat_masr_push';
+  if (data.openFriendRequests) return `freq_${data.requestId || 'incoming'}`;
   if (data.senderId) return `dm_${data.senderId}`;
   if (data.ludoMatchId) return `ludo_${data.ludoMatchId}`;
   if (data.groupId) return `group_${data.groupId}`;
@@ -109,7 +110,9 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification?.data || {};
-  const targetUrl = data.senderId
+  const targetUrl = data.openFriendRequests
+    ? `/?friendRequests=1`
+    : data.senderId
     ? `/?chatWith=${encodeURIComponent(data.senderId)}`
     : data.groupId
     ? `/?group=${encodeURIComponent(data.groupId)}`
