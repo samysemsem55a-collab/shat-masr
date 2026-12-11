@@ -92,6 +92,13 @@ class RealtimeSocketManager {
   private latestAdminTicker: any | null = null;
   private globalGiftListeners: Set<(data: { gift: any; senderName: string; recipientName: string; roomId?: string | null; timestamp: number }) => void> = new Set();
   private chatGameListeners: Map<string, Set<(state: any) => void>> = new Map();
+  private friendEventsListeners: Set<(event: { type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED'; userId?: string; friendId?: string; friends?: any[]; requestId?: string; status?: string }) => void> = new Set();
+  private whatsappGroupListeners: Set<(data: { group: any; removedMemberId?: string }) => void> = new Set();
+  private whatsappGroupMessageListeners: Map<string, Set<(message: any) => void>> = new Map();
+  private ludoQueueListeners: Set<(entries: any[]) => void> = new Set();
+  private latestLudoQueue: any[] = [];
+  private ludoMatchedListeners: Set<(data: { matchId: string; hostId: string; opponentId: string; opponentName: string; opponentAvatar?: string; match?: any }) => void> = new Set();
+  private ludoMatchUpdatedListeners: Map<string, Set<(match: any) => void>> = new Map();
   private isConnectedState = false;
   private connectionState: 'connected' | 'reconnecting' | 'disconnected' = 'disconnected';
   private reconnectAttempts = 0;
@@ -430,6 +437,8 @@ class RealtimeSocketManager {
         'DIRECT_MESSAGE',
         'USER_NOTIFICATION',
         'FRIEND_REQUEST',
+        'ACCEPT_FRIEND',
+        'REMOVE_FRIEND',
         'DIRECT_MESSAGE_READ',
         'ROOM_MESSAGES_READ',
         'MESSAGE_REACTION',
@@ -558,7 +567,89 @@ class RealtimeSocketManager {
 
       case 'NEW_FRIEND_REQUEST': {
         const { request } = action;
-        this.friendReqListeners.forEach(cb => cb(request));
+        if (request) {
+          this.friendReqListeners.forEach(cb => cb(request));
+        }
+        break;
+      }
+
+      case 'FRIENDS_LIST_UPDATED':
+      case 'FRIEND_REMOVED':
+      case 'FRIEND_REQUEST_RESOLVED': {
+        this.friendEventsListeners.forEach((cb) => {
+          try {
+            cb({
+              type: type as 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED',
+              userId: action.userId,
+              friendId: action.friendId || action.removedFriendId,
+              friends: Array.isArray(action.friends) ? action.friends : undefined,
+              requestId: action.requestId,
+              status: action.status,
+            });
+          } catch {}
+        });
+        break;
+      }
+
+      case 'WHATSAPP_GROUPS_UPDATED': {
+        if (action.group) {
+          this.whatsappGroupListeners.forEach((cb) => {
+            try {
+              cb({ group: action.group, removedMemberId: action.removedMemberId });
+            } catch {}
+          });
+        }
+        break;
+      }
+
+      case 'WHATSAPP_GROUP_MESSAGE': {
+        if (action.groupId && action.message) {
+          this.whatsappGroupMessageListeners.get(action.groupId)?.forEach((cb) => {
+            try {
+              cb(action.message);
+            } catch {}
+          });
+        }
+        break;
+      }
+
+      case 'LUDO_QUEUE_UPDATED': {
+        const entries = Array.isArray(action.entries) ? action.entries : [];
+        this.latestLudoQueue = entries;
+        this.ludoQueueListeners.forEach((cb) => {
+          try {
+            cb(entries);
+          } catch {}
+        });
+        break;
+      }
+
+      case 'LUDO_MATCHED': {
+        if (action.matchId && action.hostId) {
+          this.ludoMatchedListeners.forEach((cb) => {
+            try {
+              cb({
+                matchId: String(action.matchId),
+                hostId: String(action.hostId),
+                opponentId: String(action.opponentId || ''),
+                opponentName: String(action.opponentName || ''),
+                opponentAvatar: action.opponentAvatar,
+                match: action.match,
+              });
+            } catch {}
+          });
+        }
+        break;
+      }
+
+      case 'LUDO_MATCH_UPDATED': {
+        if (action.matchId && action.match) {
+          this.ludoMatchUpdatedListeners.get(String(action.matchId))?.forEach((cb) => {
+            try {
+              cb(action.match);
+            } catch {}
+          });
+        }
         break;
       }
 
@@ -1053,6 +1144,20 @@ class RealtimeSocketManager {
 
   sendFriendRequest(request: FriendRequest) {
     this.send('FRIEND_REQUEST', { request });
+  }
+
+  sendAcceptFriend(
+    requestId: string,
+    userId: string,
+    friendId: string,
+    friendData?: any,
+    currentUserData?: any
+  ) {
+    this.send('ACCEPT_FRIEND', { requestId, userId, friendId, friendData, currentUserData });
+  }
+
+  sendRemoveFriend(userId: string, friendId: string) {
+    this.send('REMOVE_FRIEND', { userId, friendId });
   }
 
   sendUserReport(report: {
@@ -1778,6 +1883,77 @@ class RealtimeSocketManager {
     this.chatGameListeners.get(scopeId)!.add(callback);
     return () => {
       this.chatGameListeners.get(scopeId)?.delete(callback);
+    };
+  }
+
+  subscribeToFriendEvents(
+    callback: (event: {
+      type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED';
+      userId?: string;
+      friendId?: string;
+      friends?: any[];
+      requestId?: string;
+      status?: string;
+    }) => void
+  ): () => void {
+    this.friendEventsListeners.add(callback);
+    return () => {
+      this.friendEventsListeners.delete(callback);
+    };
+  }
+
+  subscribeToWhatsAppGroups(callback: (data: { group: any; removedMemberId?: string }) => void): () => void {
+    this.whatsappGroupListeners.add(callback);
+    return () => {
+      this.whatsappGroupListeners.delete(callback);
+    };
+  }
+
+  subscribeToWhatsAppGroupMessages(groupId: string, callback: (message: any) => void): () => void {
+    if (!this.whatsappGroupMessageListeners.has(groupId)) {
+      this.whatsappGroupMessageListeners.set(groupId, new Set());
+    }
+    this.whatsappGroupMessageListeners.get(groupId)!.add(callback);
+    return () => {
+      this.whatsappGroupMessageListeners.get(groupId)?.delete(callback);
+    };
+  }
+
+  subscribeToLudoQueue(callback: (entries: any[]) => void): () => void {
+    this.ludoQueueListeners.add(callback);
+    if (this.latestLudoQueue.length > 0) {
+      try {
+        callback(this.latestLudoQueue);
+      } catch {}
+    }
+    return () => {
+      this.ludoQueueListeners.delete(callback);
+    };
+  }
+
+  subscribeToLudoMatched(
+    callback: (data: {
+      matchId: string;
+      hostId: string;
+      opponentId: string;
+      opponentName: string;
+      opponentAvatar?: string;
+      match?: any;
+    }) => void
+  ): () => void {
+    this.ludoMatchedListeners.add(callback);
+    return () => {
+      this.ludoMatchedListeners.delete(callback);
+    };
+  }
+
+  subscribeToLudoMatchUpdates(matchId: string, callback: (match: any) => void): () => void {
+    if (!this.ludoMatchUpdatedListeners.has(matchId)) {
+      this.ludoMatchUpdatedListeners.set(matchId, new Set());
+    }
+    this.ludoMatchUpdatedListeners.get(matchId)!.add(callback);
+    return () => {
+      this.ludoMatchUpdatedListeners.get(matchId)?.delete(callback);
     };
   }
 }

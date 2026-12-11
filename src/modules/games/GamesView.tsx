@@ -152,8 +152,14 @@ export const GamesView: React.FC<GamesViewProps> = ({
   }, [currentUser.coins]);
 
   const [leaders, setLeaders] = useState<User[]>([]);
+  const [hasLoadedLeaders, setHasLoadedLeaders] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setHasLoadedLeaders(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
   useLeaderboardUsers((users) => {
     setLeaders(users || []);
+    setHasLoadedLeaders(true);
   });
 
   const [xoMode, setXoMode] = useState<'ai' | 'online'>('ai');
@@ -1306,7 +1312,9 @@ export const GamesView: React.FC<GamesViewProps> = ({
           {leaders.length === 0 ? (
             <div className="p-8 text-center rounded-2xl bg-white border border-slate-200 space-y-2 shadow-sm">
               <div className="text-3xl">🏆</div>
-              <p className="text-xs font-bold text-slate-700">جاري تحميل قائمة المتصدرين من قاعدة البيانات...</p>
+              <p className="text-xs font-bold text-slate-700">
+                {hasLoadedLeaders ? 'لا توجد بيانات متصدرين حالياً' : 'جاري تحميل قائمة المتصدرين من قاعدة البيانات...'}
+              </p>
             </div>
           ) : (
             <div className="space-y-1.5">

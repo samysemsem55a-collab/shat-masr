@@ -175,6 +175,19 @@ service cloud.firestore {
         && (!('referredReward' in data) || (data.referredReward is number && data.referredReward >= 0 && data.referredReward <= 100));
     }
 
+    function isValidWhatsAppGroupPayload(data) {
+      return data.size() <= 40
+        && isValidBoundedText(data, 'id', 160)
+        && isValidBoundedText(data, 'name', 120)
+        && isValidBoundedText(data, 'description', 360)
+        && isValidBoundedText(data, 'avatarUrl', 750000)
+        && isValidBoundedText(data, 'creatorId', 160)
+        && isValidBoundedText(data, 'createdBy', 160)
+        && isValidBoundedText(data, 'creatorName', 120)
+        && isValidBoundedText(data, 'lastMessage', 600)
+        && isValidBoundedText(data, 'lastSenderName', 120);
+    }
+
     // 1. Immutable Owner Moderation Audit Logs (written strictly by verified Cloud Functions)
     match /owner_audit_logs/{logId} {
       allow get: if isVerifiedOwner() && isValidId(logId);
@@ -632,6 +645,20 @@ service cloud.firestore {
       allow get: if isValidId(docId);
       allow list: if isActiveRequest();
       allow write: if isSignedIn() || isVerifiedOwner();
+    }
+
+    match /whatsapp_groups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if isActiveRequest();
+      allow create, update: if isValidId(groupId) && isValidWhatsAppGroupPayload(incoming());
+      allow delete: if isVerifiedOwner() || (isSignedIn() && existing().creatorId == request.auth.uid);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId) && isValidId(messageId);
+        allow list: if isValidId(groupId);
+        allow create, update: if isValidId(groupId) && isValidId(messageId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(groupId) && isValidId(messageId);
+      }
     }
 
     match /test/{docId} {

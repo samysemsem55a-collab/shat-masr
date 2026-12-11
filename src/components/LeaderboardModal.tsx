@@ -21,13 +21,21 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   onSelectUser,
 }) => {
   const [leaders, setLeaders] = useState<User[]>([]);
+  const [hasLoadedLeaders, setHasLoadedLeaders] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    setHasLoadedLeaders(false);
+    const timer = setTimeout(() => setHasLoadedLeaders(true), 3000);
     const unsub = subscribeToLeaderboardUsers((users) => {
-      setLeaders(users.slice(0, 10));
+      clearTimeout(timer);
+      setLeaders((users || []).slice(0, 10));
+      setHasLoadedLeaders(true);
     });
-    return () => unsub();
+    return () => {
+      clearTimeout(timer);
+      unsub();
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -132,7 +140,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         <div className="flex-1 overflow-y-auto p-3 space-y-2 scrollbar-none">
           {leaders.length === 0 ? (
             <div className="text-center py-10 text-slate-400 text-xs font-bold">
-              جاري تحميل قائمة المتصدرين مباشرة...
+              {hasLoadedLeaders ? 'لا توجد بيانات متصدرين حالياً' : 'جاري تحميل قائمة المتصدرين مباشرة...'}
             </div>
           ) : (
             leaders.map((user, idx) => {

@@ -657,6 +657,37 @@ wss.on('connection', (ws: WebSocket) => {
               });
             });
 
+            // Replay any pending friend requests targeting this user
+            friendRequestsStoreMap.forEach((reqItem: any) => {
+              if (!reqItem || reqItem.status !== 'pending') return;
+              const targetMatches =
+                reqItem.toId === user.id ||
+                reqItem.receiverId === user.id ||
+                (user.sessionId && (reqItem.toId === user.sessionId || reqItem.receiverId === user.sessionId));
+              if (targetMatches && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                  type: 'NEW_FRIEND_REQUEST',
+                  request: reqItem
+                }));
+              }
+            });
+
+            // Replay current friends list & WhatsApp groups snapshot to newly registered user
+            const userFriends = friendsMapStore.get(user.id);
+            if (Array.isArray(userFriends) && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                type: 'FRIENDS_LIST_UPDATED',
+                userId: user.id,
+                friends: userFriends
+              }));
+            }
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                type: 'LUDO_QUEUE_UPDATED',
+                entries: getActiveLudoQueue()
+              }));
+            }
+
             // Broadcast real global online users & count to ALL connected clients
             broadcastToAll({
               type: 'GLOBAL_PRESENCE_UPDATE',
@@ -1230,10 +1261,51 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'FRIEND_REQUEST': {
-          broadcastToAll({
-            type: 'NEW_FRIEND_REQUEST',
-            request: payload.request
-          });
+          const rawReq = payload?.request || payload;
+          if (rawReq && (rawReq.id || (rawReq.fromId && rawReq.toId))) {
+            const fromId = String(rawReq.fromId || rawReq.senderId || '');
+            const toId = String(rawReq.toId || rawReq.receiverId || '');
+            const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
+            const normalized = {
+              ...rawReq,
+              id: reqId,
+              fromId,
+              senderId: fromId,
+              toId,
+              receiverId: toId,
+              status: rawReq.status || 'pending',
+              createdAtMs: Number(rawReq.createdAtMs) || Date.now(),
+              timestamp: Number(rawReq.timestamp) || Date.now()
+            };
+            friendRequestsStoreMap.set(reqId, normalized);
+            persistFriendRequests();
+            if (toId) {
+              sendToUser(toId, {
+                type: 'NEW_FRIEND_REQUEST',
+                request: normalized
+              });
+            }
+            broadcastToAll({
+              type: 'NEW_FRIEND_REQUEST',
+              request: normalized
+            });
+          }
+          break;
+        }
+
+        case 'ACCEPT_FRIEND': {
+          const { requestId, userId, friendId, friendData, currentUserData } = payload || {};
+          if (userId && friendId) {
+            applyMutualFriendAccept(String(requestId || ''), String(userId), String(friendId), friendData, currentUserData);
+          }
+          break;
+        }
+
+        case 'REMOVE_FRIEND': {
+          const { userId, friendId } = payload || {};
+          if (userId && friendId) {
+            applyMutualFriendRemove(String(userId), String(friendId));
+          }
           break;
         }
 
@@ -1254,32 +1326,21 @@ wss.on('connection', (ws: WebSocket) => {
             const targetId = recipientId || message.recipientId;
             console.log(`[Direct Message] From ${message.senderName} (${message.senderId}) to ${targetId} in conv ${convId}`);
 
-            // Cache recent direct messages with 7-day auto-expiration
-            const enrichedDm = {
-              ...message,
-              expiresAt: message.expiresAt || ((message.timestamp || Date.now()) + DM_MESSAGE_TTL_MS)
-            };
-            if (convId) {
-              const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-              if (!convList.some(m => m.id === enrichedDm.id)) {
-                convList.push(enrichedDm);
-                if (convList.length > 100) convList.shift();
-                directMessagesByConv.set(convId, convList);
-              }
-            }
+            // Cache recent direct messages with 30-day auto-expiration, preserving plaintext over ciphertext
+            const enrichedDm = upsertDirectMessageInStore(convId, message);
             
             // 1. Direct delivery to recipient (by userId or active sessionId) and sender sockets
             if (targetId) {
               sendToUser(targetId, {
                 type: 'NEW_DIRECT_MESSAGE',
                 convId,
-                message
+                message: enrichedDm
               });
-              if (message.senderId) {
+              if (enrichedDm.senderId) {
                 sendToUser(targetId, {
                   type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: message.senderId,
-                  senderName: message.senderName || '',
+                  senderId: enrichedDm.senderId,
+                  senderName: enrichedDm.senderName || '',
                   targetUserId: targetId,
                   isTyping: false
                 });
@@ -1289,23 +1350,23 @@ wss.on('connection', (ws: WebSocket) => {
               sendToUser(recipientSessionId, {
                 type: 'NEW_DIRECT_MESSAGE',
                 convId,
-                message
+                message: enrichedDm
               });
-              if (message.senderId) {
+              if (enrichedDm.senderId) {
                 sendToUser(recipientSessionId, {
                   type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: message.senderId,
-                  senderName: message.senderName || '',
+                  senderId: enrichedDm.senderId,
+                  senderName: enrichedDm.senderName || '',
                   targetUserId: recipientSessionId,
                   isTyping: false
                 });
               }
             }
-            if (message.senderId) {
-              sendToUser(message.senderId, {
+            if (enrichedDm.senderId) {
+              sendToUser(enrichedDm.senderId, {
                 type: 'NEW_DIRECT_MESSAGE',
                 convId,
-                message
+                message: enrichedDm
               });
             }
 
@@ -1313,14 +1374,14 @@ wss.on('connection', (ws: WebSocket) => {
             broadcastToAll({
               type: 'NEW_DIRECT_MESSAGE',
               convId,
-              message
+              message: enrichedDm
             });
 
             // 3. Also broadcast on recent chats update
             broadcastToAll({
               type: 'DIRECT_CHATS_UPDATED',
               convId,
-              message
+              message: enrichedDm
             });
           }
           break;
@@ -2153,11 +2214,257 @@ function persistAdminTicker() {
   } catch {}
 }
 
+const WHATSAPP_GROUPS_FILE = path.resolve(__dirname, '.whatsapp-groups.json');
+const WHATSAPP_GROUP_MSGS_FILE = path.resolve(__dirname, '.whatsapp-group-messages.json');
+
+let whatsappGroupsMap: Map<string, any> = new Map();
+let whatsappGroupMsgsMap: Map<string, any[]> = new Map();
+
+try {
+  if (fs.existsSync(WHATSAPP_GROUPS_FILE)) {
+    const raw = fs.readFileSync(WHATSAPP_GROUPS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      parsed.forEach((g: any) => { if (g?.id) whatsappGroupsMap.set(g.id, g); });
+    }
+  }
+} catch {}
+
+try {
+  if (fs.existsSync(WHATSAPP_GROUP_MSGS_FILE)) {
+    const raw = fs.readFileSync(WHATSAPP_GROUP_MSGS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      Object.entries(parsed).forEach(([gId, list]) => {
+        if (Array.isArray(list)) whatsappGroupMsgsMap.set(gId, list);
+      });
+    }
+  }
+} catch {}
+
+function persistWhatsAppGroups() {
+  try {
+    fs.writeFileSync(WHATSAPP_GROUPS_FILE, JSON.stringify(Array.from(whatsappGroupsMap.values()), null, 2), 'utf-8');
+  } catch {}
+}
+
+function persistWhatsAppGroupMsgs() {
+  try {
+    fs.writeFileSync(WHATSAPP_GROUP_MSGS_FILE, JSON.stringify(Object.fromEntries(whatsappGroupMsgsMap), null, 2), 'utf-8');
+  } catch {}
+}
+
 function persistChatGames() {
   try {
     fs.writeFileSync(CHAT_GAMES_FILE, JSON.stringify(Object.fromEntries(chatGamesStoreMap), null, 2), 'utf-8');
   } catch {}
 }
+
+// Helper functions for Direct Messages plaintext preservation, Mutual Friends, and Ludo Matchmaking
+function isCipherPayloadString(val: unknown): boolean {
+  return (
+    typeof val === 'string' &&
+    (val.startsWith('enc:v1:') || val.startsWith('ENC:') || val === '🔒 جاري فك التشفير...')
+  );
+}
+
+function upsertDirectMessageInStore(convId: string, incomingMsg: any, plainMsg?: any): any {
+  const preferredBase = plainMsg && typeof plainMsg === 'object' ? { ...incomingMsg, ...plainMsg } : { ...incomingMsg };
+  const enriched = {
+    ...preferredBase,
+    expiresAt: preferredBase.expiresAt || ((preferredBase.timestamp || Date.now()) + DM_MESSAGE_TTL_MS),
+  };
+  if (!convId) return enriched;
+  const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+  const existingIdx = convList.findIndex(m => m.id === enriched.id);
+  if (existingIdx >= 0) {
+    const prev = convList[existingIdx];
+    const prevContent = prev.content || prev.text || '';
+    const nextContent = enriched.content || enriched.text || '';
+    const merged = { ...prev, ...enriched };
+    // Never overwrite existing plaintext with ciphertext
+    if (prevContent && !isCipherPayloadString(prevContent) && isCipherPayloadString(nextContent)) {
+      merged.content = prev.content || prevContent;
+      merged.text = prev.text || prevContent;
+    }
+    convList[existingIdx] = merged;
+    directMessagesByConv.set(convId, convList);
+    persistDirectChats();
+    return merged;
+  }
+  convList.push(enriched);
+  if (convList.length > 150) convList.shift();
+  directMessagesByConv.set(convId, convList);
+  persistDirectChats();
+  return enriched;
+}
+
+function applyMutualFriendAccept(
+  requestId: string,
+  userId: string,
+  friendId: string,
+  friendData?: any,
+  currentUserData?: any
+) {
+  // Update any matching friend requests between userId & friendId
+  const candidateIds = new Set<string>(
+    [requestId, `freq_${friendId}_${userId}`, `freq_${userId}_${friendId}`].filter(Boolean)
+  );
+  friendRequestsStoreMap.forEach((reqItem: any, key: string) => {
+    const f = reqItem?.fromId || reqItem?.senderId;
+    const t = reqItem?.toId || reqItem?.receiverId;
+    if (
+      candidateIds.has(key) ||
+      (f === friendId && t === userId) ||
+      (f === userId && t === friendId)
+    ) {
+      reqItem.status = 'accepted';
+      reqItem.updatedAt = Date.now();
+      friendRequestsStoreMap.set(key, reqItem);
+    }
+  });
+  persistFriendRequests();
+
+  const now = Date.now();
+  const buildEntry = (uid: string, rawData: any) => {
+    const stored = usersStore.get(uid);
+    return {
+      id: uid,
+      friendId: uid,
+      name: rawData?.name || stored?.name || 'عضو شات مصر',
+      avatar: rawData?.avatar || stored?.avatar || '',
+      role: rawData?.role || stored?.role || 'member',
+      vipBadge: rawData?.vipBadge || stored?.vipBadge || '',
+      addedAt: Number(rawData?.addedAt) || now,
+    };
+  };
+
+  if (userId && friendId && userId !== friendId) {
+    const userFriends = (friendsMapStore.get(userId) || []).filter((f: any) => (f.friendId || f.id) !== friendId);
+    userFriends.push(buildEntry(friendId, friendData));
+    friendsMapStore.set(userId, userFriends);
+
+    const peerFriends = (friendsMapStore.get(friendId) || []).filter((f: any) => (f.friendId || f.id) !== userId);
+    peerFriends.push(buildEntry(userId, currentUserData));
+    friendsMapStore.set(friendId, peerFriends);
+
+    persistFriendsMap();
+
+    const userPacket = { type: 'FRIENDS_LIST_UPDATED', userId, friends: userFriends, friendId };
+    const peerPacket = { type: 'FRIENDS_LIST_UPDATED', userId: friendId, friends: peerFriends, friendId: userId };
+    sendToUser(userId, userPacket);
+    sendToUser(friendId, peerPacket);
+    broadcastToAll(userPacket);
+    broadcastToAll(peerPacket);
+  }
+
+  const resolvedPacket = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status: 'accepted', userId, friendId };
+  if (userId) sendToUser(userId, resolvedPacket);
+  if (friendId) sendToUser(friendId, resolvedPacket);
+  broadcastToAll(resolvedPacket);
+}
+
+function applyMutualFriendRemove(userId: string, friendId: string) {
+  if (!userId || !friendId) return;
+  const userList = (friendsMapStore.get(userId) || []).filter((f: any) => (f.friendId || f.id) !== friendId);
+  friendsMapStore.set(userId, userList);
+
+  const peerList = (friendsMapStore.get(friendId) || []).filter((f: any) => (f.friendId || f.id) !== userId);
+  friendsMapStore.set(friendId, peerList);
+  persistFriendsMap();
+
+  friendRequestsStoreMap.forEach((reqItem: any, key: string) => {
+    const f = reqItem?.fromId || reqItem?.senderId;
+    const t = reqItem?.toId || reqItem?.receiverId;
+    if ((f === friendId && t === userId) || (f === userId && t === friendId)) {
+      reqItem.status = 'removed';
+      reqItem.updatedAt = Date.now();
+      friendRequestsStoreMap.set(key, reqItem);
+    }
+  });
+  persistFriendRequests();
+
+  const remA = { type: 'FRIEND_REMOVED', userId, friendId };
+  const remB = { type: 'FRIEND_REMOVED', userId: friendId, friendId: userId };
+  const updA = { type: 'FRIENDS_LIST_UPDATED', userId, friends: userList, removedFriendId: friendId };
+  const updB = { type: 'FRIENDS_LIST_UPDATED', userId: friendId, friends: peerList, removedFriendId: userId };
+
+  sendToUser(userId, remA);
+  sendToUser(userId, updA);
+  sendToUser(friendId, remB);
+  sendToUser(friendId, updB);
+  broadcastToAll(remA);
+  broadcastToAll(remB);
+  broadcastToAll(updA);
+  broadcastToAll(updB);
+}
+
+function notifyGroupMembers(memberIds: string[], packet: any) {
+  const notified = new Set<string>();
+  memberIds.forEach((uid) => {
+    if (uid && !notified.has(uid)) {
+      notified.add(uid);
+      sendToUser(uid, packet);
+    }
+  });
+  broadcastToAll(packet);
+}
+
+// Ludo Random Matchmaking Queue & Authoritative Matches Store
+const ludoQueueMap: Map<string, any> = new Map();
+const ludoMatchesMap: Map<string, any> = new Map();
+const LUDO_QUEUE_TTL_MS = 90000;
+
+function pruneLudoQueue(): boolean {
+  const now = Date.now();
+  let changed = false;
+  ludoQueueMap.forEach((entry, uid) => {
+    const updatedAt = Number(entry?.updatedAt || entry?.joinedAt || 0);
+    if (!updatedAt || now - updatedAt > LUDO_QUEUE_TTL_MS) {
+      ludoQueueMap.delete(uid);
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function getActiveLudoQueue(): any[] {
+  pruneLudoQueue();
+  return Array.from(ludoQueueMap.values()).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+}
+
+function applyDotPatch(target: any, patch: Record<string, any>): any {
+  const clone = JSON.parse(JSON.stringify(target || {}));
+  Object.entries(patch || {}).forEach(([k, v]) => {
+    if (!k.includes('.')) {
+      clone[k] = v;
+      return;
+    }
+    const parts = k.split('.');
+    let cursor = clone;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      if (!cursor[seg] || typeof cursor[seg] !== 'object') {
+        cursor[seg] = /^\d+$/.test(parts[i + 1]) ? [] : {};
+      }
+      cursor = cursor[seg];
+    }
+    cursor[parts[parts.length - 1]] = v;
+  });
+  return clone;
+}
+
+setInterval(() => {
+  if (pruneLudoQueue()) {
+    broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries: getActiveLudoQueue() });
+  }
+  const now = Date.now();
+  ludoMatchesMap.forEach((match, key) => {
+    if (now - Number(match?.updatedAt || match?.createdAt || now) > 2 * 60 * 60 * 1000) {
+      ludoMatchesMap.delete(key);
+    }
+  });
+}, 15000);
 
 // Owner Moderation & Ludo Coins Endpoints (prevents external Cloud Function Failed-to-fetch)
 app.post('/api/owner/moderation', (req: Request, res: Response) => {
@@ -2430,27 +2737,17 @@ app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {
 });
 
 app.post('/api/direct-chats/send', (req: Request, res: Response) => {
-  const { convId, message } = req.body || {};
+  const { convId, message, plainMessage } = req.body || {};
   if (!convId || !message) {
     return res.status(400).json({ ok: false, error: 'Invalid convId or message' });
   }
-  const enriched = {
-    ...message,
-    expiresAt: message.expiresAt || ((message.timestamp || Date.now()) + DM_MESSAGE_TTL_MS)
-  };
-  const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  if (!convList.some(m => m.id === enriched.id)) {
-    convList.push(enriched);
-    if (convList.length > 150) convList.shift();
-    directMessagesByConv.set(convId, convList);
-    persistDirectChats();
-  }
-  const targetId = message.recipientId;
+  const enriched = upsertDirectMessageInStore(convId, message, plainMessage);
+  const targetId = enriched.recipientId || message.recipientId;
   if (targetId) {
     sendToUser(targetId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
   }
-  if (message.senderId) {
-    sendToUser(message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
+  if (enriched.senderId || message.senderId) {
+    sendToUser(enriched.senderId || message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
   }
   broadcastToAll({ type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
   broadcastToAll({ type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
@@ -2460,40 +2757,60 @@ app.post('/api/direct-chats/send', (req: Request, res: Response) => {
 // 3. Friend Requests & Friends APIs
 app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {
   const userId = req.params.userId;
-  const reqs = Array.from(friendRequestsStoreMap.values()).filter(
-    (r: any) => (r.toId === userId || r.receiverId === userId) && r.status === 'pending'
-  );
+  const reqs = Array.from(friendRequestsStoreMap.values())
+    .filter((r: any) => (r.toId === userId || r.receiverId === userId) && r.status === 'pending')
+    .sort((a: any, b: any) => (b.createdAtMs || b.timestamp || 0) - (a.createdAtMs || a.timestamp || 0));
   res.json({ ok: true, requests: reqs });
 });
 
 app.post('/api/friend-requests/send', (req: Request, res: Response) => {
-  const reqData = req.body?.request || req.body;
-  if (!reqData?.id) {
+  const rawReq = req.body?.request || req.body;
+  if (!rawReq?.id && !(rawReq?.fromId && rawReq?.toId)) {
     return res.status(400).json({ ok: false, error: 'Invalid request data' });
   }
-  friendRequestsStoreMap.set(reqData.id, reqData);
+  const fromId = String(rawReq.fromId || rawReq.senderId || '');
+  const toId = String(rawReq.toId || rawReq.receiverId || '');
+  const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
+  const reqData = {
+    ...rawReq,
+    id: reqId,
+    fromId,
+    senderId: fromId,
+    toId,
+    receiverId: toId,
+    status: rawReq.status || 'pending',
+    createdAtMs: Number(rawReq.createdAtMs) || Date.now(),
+    timestamp: Number(rawReq.timestamp) || Date.now(),
+  };
+  friendRequestsStoreMap.set(reqId, reqData);
   persistFriendRequests();
+  if (toId) {
+    sendToUser(toId, { type: 'NEW_FRIEND_REQUEST', request: reqData });
+  }
   broadcastToAll({ type: 'NEW_FRIEND_REQUEST', request: reqData });
   res.json({ ok: true, request: reqData });
 });
 
 app.post('/api/friend-requests/respond', (req: Request, res: Response) => {
-  const { requestId, status, userId, friendData } = req.body || {};
-  const reqObj = friendRequestsStoreMap.get(requestId);
-  if (reqObj) {
-    reqObj.status = status;
-    friendRequestsStoreMap.set(requestId, reqObj);
-    persistFriendRequests();
-  }
-  if (status === 'accepted' && userId && friendData) {
-    const list = friendsMapStore.get(userId) || [];
-    if (!list.some((f: any) => (f.friendId || f.id) === friendData.id)) {
-      list.push(friendData);
-      friendsMapStore.set(userId, list);
-      persistFriendsMap();
+  const { requestId, status, userId, friendId, friendData, currentUserData } = req.body || {};
+  const existingReq = requestId ? friendRequestsStoreMap.get(requestId) : null;
+  const resolvedFriendId = String(friendId || friendData?.id || existingReq?.fromId || existingReq?.senderId || '');
+  const resolvedUserId = String(userId || existingReq?.toId || existingReq?.receiverId || '');
+
+  if (status === 'accepted' && resolvedUserId && resolvedFriendId) {
+    applyMutualFriendAccept(String(requestId || ''), resolvedUserId, resolvedFriendId, friendData, currentUserData);
+  } else {
+    if (existingReq) {
+      existingReq.status = status;
+      existingReq.updatedAt = Date.now();
+      friendRequestsStoreMap.set(requestId, existingReq);
+      persistFriendRequests();
     }
+    const packet = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status, userId: resolvedUserId, friendId: resolvedFriendId };
+    if (resolvedUserId) sendToUser(resolvedUserId, packet);
+    if (resolvedFriendId) sendToUser(resolvedFriendId, packet);
+    broadcastToAll(packet);
   }
-  broadcastToAll({ type: 'FRIEND_REQUEST_RESOLVED', requestId, status, userId });
   res.json({ ok: true });
 });
 
@@ -2505,12 +2822,360 @@ app.get('/api/friends/:userId', (req: Request, res: Response) => {
 app.post('/api/friends/remove', (req: Request, res: Response) => {
   const { userId, friendId } = req.body || {};
   if (userId && friendId) {
-    const list = friendsMapStore.get(userId) || [];
-    friendsMapStore.set(userId, list.filter((f: any) => (f.friendId || f.id) !== friendId));
-    persistFriendsMap();
-    broadcastToAll({ type: 'FRIEND_REMOVED', userId, friendId });
+    applyMutualFriendRemove(String(userId), String(friendId));
   }
   res.json({ ok: true });
+});
+
+// 3b. WhatsApp-style Private Groups APIs
+app.get('/api/groups/user/:userId', (req: Request, res: Response) => {
+  const userId = req.params.userId;
+  const groups = Array.from(whatsappGroupsMap.values())
+    .filter((g: any) => Array.isArray(g.memberIds) ? g.memberIds.includes(userId) : g.createdBy === userId)
+    .sort((a: any, b: any) => (b.lastMessageAt || b.createdAt || 0) - (a.lastMessageAt || a.createdAt || 0));
+  res.json({ ok: true, groups });
+});
+
+app.post('/api/groups', (req: Request, res: Response) => {
+  const group = req.body?.group || req.body;
+  const initialMessage = req.body?.initialMessage;
+  if (!group?.id || !group?.name) {
+    return res.status(400).json({ ok: false, error: 'بيانات الجروب غير مكتملة' });
+  }
+  whatsappGroupsMap.set(group.id, group);
+  persistWhatsAppGroups();
+  if (initialMessage?.id) {
+    const list = whatsappGroupMsgsMap.get(group.id) || [];
+    if (!list.some((m: any) => m.id === initialMessage.id)) {
+      list.push(initialMessage);
+      whatsappGroupMsgsMap.set(group.id, list);
+      persistWhatsAppGroupMsgs();
+    }
+  }
+  const members = Array.isArray(group.memberIds) ? group.memberIds : [];
+  notifyGroupMembers(members, { type: 'WHATSAPP_GROUPS_UPDATED', group });
+  res.json({ ok: true, group });
+});
+
+app.patch('/api/groups/:groupId', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const existing = whatsappGroupsMap.get(groupId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, error: 'الجروب غير موجود' });
+  }
+  const updated = { ...existing, ...(req.body?.updates || req.body || {}), id: groupId };
+  whatsappGroupsMap.set(groupId, updated);
+  persistWhatsAppGroups();
+  notifyGroupMembers(Array.isArray(updated.memberIds) ? updated.memberIds : [], {
+    type: 'WHATSAPP_GROUPS_UPDATED',
+    group: updated,
+  });
+  res.json({ ok: true, group: updated });
+});
+
+app.post('/api/groups/:groupId/members/add', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const { memberIds, memberDetails, systemMessage } = req.body || {};
+  const existing = whatsappGroupsMap.get(groupId);
+  if (!existing) return res.status(404).json({ ok: false, error: 'الجروب غير موجود' });
+  const mergedIds = Array.from(new Set([...(existing.memberIds || []), ...(Array.isArray(memberIds) ? memberIds : [])]));
+  const mergedDetails = { ...(existing.memberDetails || {}), ...(memberDetails || {}) };
+  const updated = {
+    ...existing,
+    memberIds: mergedIds,
+    memberDetails: mergedDetails,
+    ...(systemMessage ? { lastMessage: systemMessage.content, lastMessageAt: systemMessage.timestamp, lastSenderName: systemMessage.senderName } : {}),
+  };
+  whatsappGroupsMap.set(groupId, updated);
+  persistWhatsAppGroups();
+  if (systemMessage?.id) {
+    const msgs = whatsappGroupMsgsMap.get(groupId) || [];
+    msgs.push(systemMessage);
+    whatsappGroupMsgsMap.set(groupId, msgs);
+    persistWhatsAppGroupMsgs();
+    notifyGroupMembers(mergedIds, { type: 'WHATSAPP_GROUP_MESSAGE', groupId, message: systemMessage });
+  }
+  notifyGroupMembers(mergedIds, { type: 'WHATSAPP_GROUPS_UPDATED', group: updated });
+  res.json({ ok: true, group: updated });
+});
+
+app.post('/api/groups/:groupId/members/remove', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const { targetUserId, systemMessage } = req.body || {};
+  const existing = whatsappGroupsMap.get(groupId);
+  if (!existing) return res.status(404).json({ ok: false, error: 'الجروب غير موجود' });
+  const prevMembers = Array.isArray(existing.memberIds) ? existing.memberIds : [];
+  const nextIds = prevMembers.filter((id: string) => id !== targetUserId);
+  const nextAdmins = (existing.adminIds || []).filter((id: string) => id !== targetUserId);
+  const nextDetails = { ...(existing.memberDetails || {}) };
+  delete nextDetails[targetUserId];
+  const updated = {
+    ...existing,
+    memberIds: nextIds,
+    adminIds: nextAdmins,
+    memberDetails: nextDetails,
+    ...(systemMessage ? { lastMessage: systemMessage.content, lastMessageAt: systemMessage.timestamp, lastSenderName: systemMessage.senderName } : {}),
+  };
+  whatsappGroupsMap.set(groupId, updated);
+  persistWhatsAppGroups();
+  if (systemMessage?.id) {
+    const msgs = whatsappGroupMsgsMap.get(groupId) || [];
+    msgs.push(systemMessage);
+    whatsappGroupMsgsMap.set(groupId, msgs);
+    persistWhatsAppGroupMsgs();
+    notifyGroupMembers(prevMembers, { type: 'WHATSAPP_GROUP_MESSAGE', groupId, message: systemMessage });
+  }
+  notifyGroupMembers(prevMembers, { type: 'WHATSAPP_GROUPS_UPDATED', group: updated, removedMemberId: targetUserId });
+  res.json({ ok: true, group: updated });
+});
+
+app.get('/api/groups/:groupId/messages', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const msgs = (whatsappGroupMsgsMap.get(groupId) || [])
+    .slice()
+    .sort((a: any, b: any) => (a.timestamp || 0) - (b.timestamp || 0));
+  res.json({ ok: true, messages: msgs });
+});
+
+app.post('/api/groups/:groupId/messages', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const { message, groupUpdates } = req.body || {};
+  if (!message?.id) return res.status(400).json({ ok: false });
+  const list = whatsappGroupMsgsMap.get(groupId) || [];
+  if (!list.some((m: any) => m.id === message.id)) {
+    list.push(message);
+    if (list.length > 250) list.shift();
+    whatsappGroupMsgsMap.set(groupId, list);
+    persistWhatsAppGroupMsgs();
+  }
+  const existingGroup = whatsappGroupsMap.get(groupId);
+  if (existingGroup) {
+    const updatedGroup = {
+      ...existingGroup,
+      ...(groupUpdates || {}),
+      lastMessage: groupUpdates?.lastMessage || message.content || 'رسالة جديدة',
+      lastMessageAt: message.timestamp || Date.now(),
+      lastSenderName: message.senderName || existingGroup.lastSenderName || '',
+    };
+    whatsappGroupsMap.set(groupId, updatedGroup);
+    persistWhatsAppGroups();
+    const members = Array.isArray(updatedGroup.memberIds) ? updatedGroup.memberIds : [];
+    notifyGroupMembers(members, { type: 'WHATSAPP_GROUP_MESSAGE', groupId, message });
+    notifyGroupMembers(members, { type: 'WHATSAPP_GROUPS_UPDATED', group: updatedGroup });
+  } else {
+    broadcastToAll({ type: 'WHATSAPP_GROUP_MESSAGE', groupId, message });
+  }
+  res.json({ ok: true, message });
+});
+
+app.post('/api/groups/:groupId/messages/:messageId/reaction', (req: Request, res: Response) => {
+  const { groupId, messageId } = req.params;
+  const { emoji, userId } = req.body || {};
+  const list = whatsappGroupMsgsMap.get(groupId) || [];
+  const idx = list.findIndex((m: any) => m.id === messageId);
+  if (idx >= 0 && emoji && userId) {
+    const msg = { ...list[idx] };
+    const reactions: Record<string, string[]> = { ...(msg.reactions || {}) };
+    const users = new Set<string>(Array.isArray(reactions[emoji]) ? reactions[emoji] : []);
+    if (users.has(userId)) users.delete(userId);
+    else users.add(userId);
+    if (users.size === 0) delete reactions[emoji];
+    else reactions[emoji] = Array.from(users);
+    msg.reactions = reactions;
+    list[idx] = msg;
+    whatsappGroupMsgsMap.set(groupId, list);
+    persistWhatsAppGroupMsgs();
+    const group = whatsappGroupsMap.get(groupId);
+    notifyGroupMembers(Array.isArray(group?.memberIds) ? group.memberIds : [], {
+      type: 'WHATSAPP_GROUP_MESSAGE',
+      groupId,
+      message: msg,
+    });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/groups/:groupId/read', (req: Request, res: Response) => {
+  const groupId = req.params.groupId;
+  const { userId } = req.body || {};
+  const group = whatsappGroupsMap.get(groupId);
+  if (group && userId) {
+    const unreadCounts = { ...(group.unreadCounts || {}), [userId]: 0 };
+    const updated = { ...group, unreadCounts };
+    whatsappGroupsMap.set(groupId, updated);
+    persistWhatsAppGroups();
+  }
+  res.json({ ok: true });
+});
+
+// 3c. Authoritative Random Ludo Matchmaking & Match Sync APIs
+app.get('/api/ludo/queue', (_req: Request, res: Response) => {
+  res.json({ ok: true, entries: getActiveLudoQueue() });
+});
+
+app.post('/api/ludo/queue/join', (req: Request, res: Response) => {
+  const entry = req.body?.entry || req.body;
+  if (!entry?.userId) return res.status(400).json({ ok: false });
+  const now = Date.now();
+  const normalized = {
+    userId: String(entry.userId),
+    userName: String(entry.userName || 'لاعب شات مصر'),
+    userAvatar: String(entry.userAvatar || ''),
+    userRole: String(entry.userRole || 'member'),
+    playerCount: entry.playerCount === 4 ? 4 : 2,
+    betCoins: Math.max(0, Number(entry.betCoins) || 0),
+    joinedAt: Number(entry.joinedAt) || now,
+    updatedAt: now,
+    status: 'waiting',
+    matchId: null,
+    hostId: null,
+    opponentId: null,
+    opponentName: null,
+    opponentAvatar: null,
+  };
+  ludoQueueMap.set(normalized.userId, normalized);
+  const entries = getActiveLudoQueue();
+  broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries });
+  res.json({ ok: true, entry: normalized, entries });
+});
+
+app.post('/api/ludo/queue/heartbeat', (req: Request, res: Response) => {
+  const userId = String(req.body?.userId || '').trim();
+  if (!userId) return res.status(400).json({ ok: false });
+  const existing = ludoQueueMap.get(userId);
+  if (!existing) {
+    return res.json({ ok: true, entry: null, entries: getActiveLudoQueue() });
+  }
+  if (existing.status === 'matched' && existing.matchId) {
+    return res.json({ ok: true, entry: existing, entries: getActiveLudoQueue() });
+  }
+  existing.updatedAt = Date.now();
+  ludoQueueMap.set(userId, existing);
+  const entries = getActiveLudoQueue();
+  broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries });
+  res.json({ ok: true, entry: existing, entries });
+});
+
+app.post('/api/ludo/queue/leave', (req: Request, res: Response) => {
+  const userId = String(req.body?.userId || '').trim();
+  if (userId && ludoQueueMap.has(userId)) {
+    ludoQueueMap.delete(userId);
+    broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries: getActiveLudoQueue() });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/ludo/queue/pair', (req: Request, res: Response) => {
+  const { requesterId, opponentId, match } = req.body || {};
+  if (!requesterId || !opponentId || requesterId === opponentId) {
+    return res.status(400).json({ ok: false, error: 'بيانات المطابقة غير صالحة' });
+  }
+  pruneLudoQueue();
+  const reqEntry = ludoQueueMap.get(String(requesterId));
+  const oppEntry = ludoQueueMap.get(String(opponentId));
+
+  // If either was already matched recently, return that existing match info so both join the same room
+  if (reqEntry?.status === 'matched' && reqEntry.matchId) {
+    return res.json({
+      ok: true,
+      alreadyMatched: true,
+      matchId: reqEntry.matchId,
+      hostId: reqEntry.hostId,
+      match: ludoMatchesMap.get(`${reqEntry.hostId}__${reqEntry.matchId}`) || null,
+    });
+  }
+  if (!reqEntry || !oppEntry || reqEntry.status !== 'waiting' || oppEntry.status !== 'waiting') {
+    return res.json({ ok: false, reason: 'unavailable', entries: getActiveLudoQueue() });
+  }
+
+  const now = Date.now();
+  const hostId = String(match?.hostId || requesterId);
+  const matchId = String(match?.id || `ludo_${now}_${Math.random().toString(36).slice(2, 6)}`);
+  const fullMatch = match
+    ? { ...match, id: matchId, hostId, updatedAt: now }
+    : { id: matchId, hostId, status: 'playing', createdAt: now, updatedAt: now };
+
+  ludoMatchesMap.set(`${hostId}__${matchId}`, fullMatch);
+
+  const reqMatched = {
+    ...reqEntry,
+    status: 'matched',
+    matchId,
+    hostId,
+    opponentId: oppEntry.userId,
+    opponentName: oppEntry.userName,
+    opponentAvatar: oppEntry.userAvatar || '',
+    updatedAt: now,
+  };
+  const oppMatched = {
+    ...oppEntry,
+    status: 'matched',
+    matchId,
+    hostId,
+    opponentId: reqEntry.userId,
+    opponentName: reqEntry.userName,
+    opponentAvatar: reqEntry.userAvatar || '',
+    updatedAt: now,
+  };
+  ludoQueueMap.set(String(requesterId), reqMatched);
+  ludoQueueMap.set(String(opponentId), oppMatched);
+
+  const entries = getActiveLudoQueue();
+  broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries });
+
+  const matchPacketReq = {
+    type: 'LUDO_MATCHED',
+    matchId,
+    hostId,
+    opponentId: oppEntry.userId,
+    opponentName: oppEntry.userName,
+    opponentAvatar: oppEntry.userAvatar || '',
+    match: fullMatch,
+  };
+  const matchPacketOpp = {
+    type: 'LUDO_MATCHED',
+    matchId,
+    hostId,
+    opponentId: reqEntry.userId,
+    opponentName: reqEntry.userName,
+    opponentAvatar: reqEntry.userAvatar || '',
+    match: fullMatch,
+  };
+  sendToUser(String(requesterId), matchPacketReq);
+  sendToUser(String(opponentId), matchPacketOpp);
+  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: fullMatch });
+
+  return res.json({ ok: true, matchId, hostId, match: fullMatch });
+});
+
+app.post('/api/ludo/matches', (req: Request, res: Response) => {
+  const match = req.body?.match || req.body;
+  if (!match?.id || !match?.hostId) return res.status(400).json({ ok: false });
+  const key = `${match.hostId}__${match.id}`;
+  const stored = { ...match, updatedAt: Date.now() };
+  ludoMatchesMap.set(key, stored);
+  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId: match.hostId, matchId: match.id, match: stored });
+  res.json({ ok: true, match: stored });
+});
+
+app.get('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) => {
+  const { hostId, matchId } = req.params;
+  const match = ludoMatchesMap.get(`${hostId}__${matchId}`) || null;
+  res.json({ ok: Boolean(match), match });
+});
+
+app.patch('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) => {
+  const { hostId, matchId } = req.params;
+  const patch = req.body?.patch || req.body || {};
+  const key = `${hostId}__${matchId}`;
+  const existing = ludoMatchesMap.get(key);
+  if (!existing) {
+    return res.json({ ok: false, match: null });
+  }
+  const updated = applyDotPatch(existing, { ...patch, updatedAt: Date.now() });
+  ludoMatchesMap.set(key, updated);
+  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: updated });
+  res.json({ ok: true, match: updated });
 });
 
 // 4. Forum APIs (7-day TTL)

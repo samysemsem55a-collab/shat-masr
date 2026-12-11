@@ -295,6 +295,7 @@ interface AdminControlPanelModalProps {
   onClose: () => void;
   currentUser: User;
   allUsers: User[];
+  hasLoadedUsers?: boolean;
   onUserModified?: (updatedUser: Partial<User> & { id: string }) => void;
   initialTab?: AdminPanelTab;
   pendingPaymentsCountExternal?: number;
@@ -310,6 +311,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   onClose,
   currentUser,
   allUsers,
+  hasLoadedUsers = false,
   onUserModified,
   initialTab,
   pendingPaymentsCountExternal,
@@ -504,18 +506,31 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   // Unified live directory listener when panel is open
   useEffect(() => {
     if (!isOpen || !isAdminOrOwner) return;
+    let settled = hasLoadedUsers;
+    const safetyTimer = setTimeout(() => {
+      settled = true;
+    }, 3500);
     const unsubUsers = subscribeToAllUsers((liveUsers) => {
-      if (liveUsers && liveUsers.length > 0) {
-        const deduped = new Map<string, User>();
-        liveUsers.forEach((u) => {
-          if (u?.id) deduped.set(u.id, u);
+      const deduped = new Map<string, User>();
+      (liveUsers || []).forEach((u) => {
+        if (u?.id) deduped.set(u.id, u);
+      });
+      const nextList = Array.from(deduped.values());
+      if (nextList.length > 0 || settled) {
+        setLiveFsUsers((prev) => {
+          if (nextList.length === 0 && prev.length > 0 && !settled) return prev;
+          if (nextList.length <= 1 && prev.length > 1 && !settled) return prev;
+          return nextList;
         });
-        const nextList = Array.from(deduped.values());
-        setLiveFsUsers((prev) => (nextList.length <= 1 && prev.length > 1 ? prev : nextList));
       }
+      settled = true;
+      clearTimeout(safetyTimer);
     });
-    return () => unsubUsers();
-  }, [isOpen, isAdminOrOwner]);
+    return () => {
+      clearTimeout(safetyTimer);
+      unsubUsers();
+    };
+  }, [isOpen, isAdminOrOwner, hasLoadedUsers]);
 
   // Section-scoped pending payments listener
   useEffect(() => {
@@ -573,18 +588,24 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   useEffect(() => {
     if (!isOpen || !isPrimaryOwner || activeSection !== 'secret_pms' || !selectedThread?.chatId) {
       if (!selectedThread) setSecretMessages([]);
+      setLoadingSecretMsgs(false);
       return;
     }
     setLoadingSecretMsgs(true);
+    const fallbackTimer = setTimeout(() => setLoadingSecretMsgs(false), 3500);
     const unsub = subscribeDirectMessagesSilentForOwner(
       selectedThread.chatId,
       currentUser.email || true,
       (msgs) => {
+        clearTimeout(fallbackTimer);
         setSecretMessages(msgs);
         setLoadingSecretMsgs(false);
       }
     );
-    return () => unsub();
+    return () => {
+      clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, [isOpen, isPrimaryOwner, activeSection, selectedThread?.chatId, currentUser.email]);
 
   const handleSelectSecretThread = useCallback((thread: SecretDirectChatThread) => {

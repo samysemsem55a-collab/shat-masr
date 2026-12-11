@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Users, Search, Sparkles } from 'lucide-react';
 import { User } from '../types/chat';
 import { AvatarWithFrame } from './AvatarWithFrame';
@@ -23,6 +23,7 @@ interface AllMembersModalProps {
   allUsers: User[];
   onlineUsers: User[];
   registeredUsersCount?: number;
+  hasLoadedUsers?: boolean;
   currentUser: User;
   onSelectUser: (user: User) => void;
 }
@@ -33,10 +34,25 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
   allUsers,
   onlineUsers,
   registeredUsersCount,
+  hasLoadedUsers = false,
   currentUser,
   onSelectUser,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setLoadingTimedOut(false);
+      return;
+    }
+    if (hasLoadedUsers) {
+      setLoadingTimedOut(true);
+      return;
+    }
+    const timer = setTimeout(() => setLoadingTimedOut(true), 3000);
+    return () => clearTimeout(timer);
+  }, [isOpen, hasLoadedUsers]);
 
   const mergedMembers = useMemo(() => {
     const onlineById = new Map<string, User>();
@@ -178,6 +194,8 @@ export const AllMembersModal: React.FC<AllMembersModalProps> = ({
               <p className="text-xs font-bold">
                 {searchQuery.trim()
                   ? 'لا يوجد عضو مطابق للبحث'
+                  : hasLoadedUsers || loadingTimedOut
+                  ? 'لا يوجد أعضاء مرقيين مسجلين حالياً'
                   : 'جاري تحميل قائمة الأعضاء المسجلين من قاعدة البيانات...'}
               </p>
             </div>

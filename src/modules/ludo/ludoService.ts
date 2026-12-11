@@ -80,7 +80,13 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
     createdAt: match.createdAt || now,
     updatedAt: now,
   };
-  const tasks: Promise<unknown>[] = [];
+  const tasks: Promise<unknown>[] = [
+    fetch('/api/ludo/matches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ match: payload }),
+    }).catch(() => {}),
+  ];
   if (rtdb) {
     tasks.push(
       set(ref(rtdb, `users/${match.hostId}/ludo_matches/${match.id}`), sanitizeForRtdb(payload)).catch(() => {})
@@ -93,9 +99,7 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
       })
     );
   }
-  if (tasks.length > 0) {
-    await Promise.allSettled(tasks);
-  }
+  await Promise.allSettled(tasks);
 }
 
 export async function updateLudoMatch(
@@ -108,7 +112,13 @@ export async function updateLudoMatch(
     ...patch,
     updatedAt: getServerNowMs(),
   };
-  const tasks: Promise<unknown>[] = [];
+  const tasks: Promise<unknown>[] = [
+    fetch(`/api/ludo/matches/${encodeURIComponent(hostId)}/${encodeURIComponent(matchId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch: payload }),
+    }).catch(() => {}),
+  ];
   if (rtdb) {
     tasks.push(
       update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(payload)).catch(() => {})
@@ -121,9 +131,7 @@ export async function updateLudoMatch(
       })
     );
   }
-  if (tasks.length > 0) {
-    await Promise.allSettled(tasks);
-  }
+  await Promise.allSettled(tasks);
 }
 
 export function subscribeToLudoMatch(
@@ -134,17 +142,21 @@ export function subscribeToLudoMatch(
   if (!hostId || !matchId) return () => {};
   let latestFs: LudoMatchState | null | undefined = undefined;
   let latestRtdb: LudoMatchState | null | undefined = undefined;
+  let latestServer: LudoMatchState | null | undefined = undefined;
   let lastEmittedSig = '';
 
   const emitBest = () => {
+    const candidates = [latestServer, latestRtdb, latestFs].filter(
+      (m): m is LudoMatchState => Boolean(m && typeof m === 'object')
+    );
     let best: LudoMatchState | null = null;
-    if (latestFs && latestRtdb) {
-      best = (latestRtdb.updatedAt || 0) >= (latestFs.updatedAt || 0) ? latestRtdb : latestFs;
-    } else if (latestRtdb) {
-      best = latestRtdb;
-    } else if (latestFs) {
-      best = latestFs;
-    } else if (latestFs === null && (latestRtdb === null || latestRtdb === undefined)) {
+    if (candidates.length > 0) {
+      best = candidates.reduce((acc, cur) =>
+        (cur.updatedAt || 0) >= (acc.updatedAt || 0) ? cur : acc
+      );
+    } else if (latestServer === null && latestFs === null && (latestRtdb === null || latestRtdb === undefined)) {
+      best = null;
+    } else if (latestFs === null && latestRtdb === null && latestServer === undefined) {
       best = null;
     } else {
       return;
@@ -156,6 +168,35 @@ export function subscribeToLudoMatch(
     lastEmittedSig = sig;
     onMatch(best);
   };
+
+  const fetchServerMatch = () => {
+    fetch(`/api/ludo/matches/${encodeURIComponent(hostId)}/${encodeURIComponent(matchId)}`, {
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.ok && data.match) {
+          latestServer = normalizeLudoMatchData(matchId, hostId, data.match);
+          emitBest();
+        } else if (data && data.match === null) {
+          latestServer = null;
+          emitBest();
+        }
+      })
+      .catch(() => {});
+  };
+  fetchServerMatch();
+
+  const unsubWsMatch = realtimeSocket.subscribeToLudoMatchUpdates(matchId, (rawMatch) => {
+    if (rawMatch && typeof rawMatch === 'object') {
+      latestServer = normalizeLudoMatchData(matchId, hostId, rawMatch);
+      emitBest();
+    }
+  });
+
+  const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
+    fetchServerMatch();
+  });
 
   let unsubFs: (() => void) | null = null;
   if (db) {
@@ -195,6 +236,8 @@ export function subscribeToLudoMatch(
   }
 
   return () => {
+    unsubWsMatch();
+    unsubReconnect();
     if (unsubFs) unsubFs();
     if (unsubRtdb) unsubRtdb();
   };
@@ -927,38 +970,62 @@ export async function joinLudoMatchmakingQueue(
     id: user.id,
     userId: user.id,
     name: user.name || 'عضو شات مصر',
+    userName: user.name || 'عضو شات مصر',
     avatar: user.avatar || '',
+    userAvatar: user.avatar || '',
     role: user.role || 'member',
+    userRole: user.role || 'member',
     vipBadge: user.vipBadge || '',
     country: user.country || 'مصر',
     countryFlag: user.countryFlag || '🇪🇬',
     wager: Number(wager) || 0,
+    betCoins: Number(wager) || 0,
     desiredPlayerCount: normalizedCount,
+    playerCount: normalizedCount,
     status: 'waiting',
     matchedMatchId: '',
     matchedHostId: '',
     pairedWithId: '',
     pairedWithName: '',
+    joinedAt: now,
     updatedAt: now,
   };
 
+  const tasks: Promise<unknown>[] = [
+    fetch('/api/ludo/queue/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entry: entryPayload }),
+    }).catch(() => {}),
+  ];
+
   if (rtdb) {
-    const rtdbRef = ref(rtdb, `app_config/ludo_waiting_queue/${user.id}`);
-    onDisconnect(rtdbRef).remove().catch(() => {});
-    set(rtdbRef, sanitizeForRtdb(entryPayload)).catch(() => {});
+    try {
+      const rtdbRef = ref(rtdb, `app_config/ludo_waiting_queue/${user.id}`);
+      onDisconnect(rtdbRef).remove().catch(() => {});
+      tasks.push(set(rtdbRef, sanitizeForRtdb(entryPayload)).catch(() => {}));
+    } catch {}
   }
 
-  if (!db) return;
-  try {
-    await setDoc(doc(db, 'ludo_matchmaking_queue', user.id), entryPayload);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `ludo_matchmaking_queue/${user.id}`);
+  if (db) {
+    tasks.push(
+      setDoc(doc(db, 'ludo_matchmaking_queue', user.id), entryPayload).catch((err) => {
+        handleFirestoreError(err, OperationType.WRITE, `ludo_matchmaking_queue/${user.id}`);
+      })
+    );
   }
+
+  await Promise.allSettled(tasks);
 }
 
 export async function refreshLudoMatchmakingHeartbeat(userId: string): Promise<void> {
   if (!userId) return;
   const now = getServerNowMs();
+  fetch('/api/ludo/queue/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId }),
+  }).catch(() => {});
   if (rtdb) {
     update(ref(rtdb, `app_config/ludo_waiting_queue/${userId}`), { updatedAt: now }).catch(() => {});
   }
@@ -978,22 +1045,31 @@ export async function refreshLudoMatchmakingHeartbeat(userId: string): Promise<v
 export async function leaveLudoMatchmakingQueue(userId: string): Promise<void> {
   if (!userId) return;
   const now = getServerNowMs();
+  const tasks: Promise<unknown>[] = [
+    fetch('/api/ludo/queue/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    }).catch(() => {}),
+  ];
   if (rtdb) {
-    remove(ref(rtdb, `app_config/ludo_waiting_queue/${userId}`)).catch(() => {});
+    tasks.push(remove(ref(rtdb, `app_config/ludo_waiting_queue/${userId}`)).catch(() => {}));
   }
-  if (!db) return;
-  try {
-    await setDoc(
-      doc(db, 'ludo_matchmaking_queue', userId),
-      {
-        status: 'cancelled',
-        updatedAt: now,
-      },
-      { merge: true }
+  if (db) {
+    tasks.push(
+      setDoc(
+        doc(db, 'ludo_matchmaking_queue', userId),
+        {
+          status: 'cancelled',
+          updatedAt: now,
+        },
+        { merge: true }
+      ).catch((err) => {
+        handleFirestoreError(err, OperationType.UPDATE, `ludo_matchmaking_queue/${userId}`);
+      })
     );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `ludo_matchmaking_queue/${userId}`);
   }
+  await Promise.allSettled(tasks);
 }
 
 export function subscribeToLudoMatchmakingQueue(
@@ -1001,35 +1077,37 @@ export function subscribeToLudoMatchmakingQueue(
 ): () => void {
   const fsEntries = new Map<string, LudoMatchmakingQueueEntry>();
   const rtdbEntries = new Map<string, LudoMatchmakingQueueEntry>();
+  const serverEntries = new Map<string, LudoMatchmakingQueueEntry>();
 
   const mapRawEntry = (id: string, data: any, now: number): LudoMatchmakingQueueEntry => ({
     id,
     userId: String(data?.userId || id),
-    name: String(data?.name || 'لاعب'),
-    avatar: data?.avatar || '',
-    role: data?.role || 'member',
+    name: String(data?.name || data?.userName || 'لاعب'),
+    avatar: data?.avatar || data?.userAvatar || '',
+    role: data?.role || data?.userRole || 'member',
     vipBadge: data?.vipBadge || '',
     country: data?.country || 'مصر',
     countryFlag: data?.countryFlag || '🇪🇬',
-    wager: Number(data?.wager) || 0,
-    desiredPlayerCount: normalizePlayerCount(data?.desiredPlayerCount),
+    wager: Number(data?.wager ?? data?.betCoins) || 0,
+    desiredPlayerCount: normalizePlayerCount(data?.desiredPlayerCount ?? data?.playerCount),
     status: (data?.status || 'cancelled') as LudoMatchmakingQueueEntry['status'],
-    matchedMatchId: data?.matchedMatchId || '',
-    matchedHostId: data?.matchedHostId || '',
-    pairedWithId: data?.pairedWithId || '',
-    pairedWithName: data?.pairedWithName || '',
+    matchedMatchId: data?.matchedMatchId || data?.matchId || '',
+    matchedHostId: data?.matchedHostId || data?.hostId || '',
+    pairedWithId: data?.pairedWithId || data?.opponentId || '',
+    pairedWithName: data?.pairedWithName || data?.opponentName || '',
     updatedAt: resolveTimestampMs(data?.updatedAt) ?? now,
   });
 
   const emitMerged = () => {
     const now = getServerNowMs();
     const merged = new Map<string, LudoMatchmakingQueueEntry>();
-    rtdbEntries.forEach((v, k) => merged.set(k, v));
-    fsEntries.forEach((v, k) => {
-      const prev = merged.get(k);
-      if (!prev || (v.updatedAt || 0) >= (prev.updatedAt || 0) || v.status === 'matched') {
-        merged.set(k, v);
-      }
+    [rtdbEntries, fsEntries, serverEntries].forEach((sourceMap) => {
+      sourceMap.forEach((v, k) => {
+        const prev = merged.get(k);
+        if (!prev || (v.updatedAt || 0) >= (prev.updatedAt || 0) || v.status === 'matched') {
+          merged.set(k, v);
+        }
+      });
     });
     const allEntries = Array.from(merged.values());
     const waitingList = allEntries
@@ -1037,6 +1115,39 @@ export function subscribeToLudoMatchmakingQueue(
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     onUpdate(waitingList, allEntries);
   };
+
+  const applyServerEntries = (rawEntries: any[]) => {
+    const now = getServerNowMs();
+    serverEntries.clear();
+    if (Array.isArray(rawEntries)) {
+      rawEntries.forEach((raw: any) => {
+        if (!raw?.userId) return;
+        const uid = String(raw.userId);
+        serverEntries.set(uid, mapRawEntry(uid, raw, now));
+      });
+    }
+    emitMerged();
+  };
+
+  const fetchServerQueue = () => {
+    fetch('/api/ludo/queue', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.ok && Array.isArray(data.entries)) {
+          applyServerEntries(data.entries);
+        }
+      })
+      .catch(() => {});
+  };
+  fetchServerQueue();
+
+  const unsubWsQueue = realtimeSocket.subscribeToLudoQueue((entries) => {
+    applyServerEntries(entries);
+  });
+
+  const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
+    fetchServerQueue();
+  });
 
   let unsubRtdb: (() => void) | null = null;
   if (rtdb) {
@@ -1087,6 +1198,8 @@ export function subscribeToLudoMatchmakingQueue(
     }
   }
   return () => {
+    unsubWsQueue();
+    unsubReconnect();
     if (unsubRtdb) unsubRtdb();
     if (unsubFs) unsubFs();
   };
@@ -1098,15 +1211,12 @@ export async function tryPairWithWaitingLudoPlayer(
   desiredPlayerCount?: LudoPlayerCount,
   extraWaitingOpponents: LudoMatchmakingQueueEntry[] = []
 ): Promise<{ hostId: string; matchId: string } | null> {
-  if (!db || !currentUser?.id || !opponentEntry?.userId || currentUser.id === opponentEntry.userId) {
+  if (!currentUser?.id || !opponentEntry?.userId || currentUser.id === opponentEntry.userId) {
     return null;
   }
   const now = getServerNowMs();
   const matchId = `ludo_ctrl_${now}_${Math.random().toString(36).slice(2, 6)}`;
   const hostId = currentUser.id;
-  const selfRef = doc(db, 'ludo_matchmaking_queue', currentUser.id);
-  const oppRef = doc(db, 'ludo_matchmaking_queue', opponentEntry.userId);
-  const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
   const targetCount = normalizePlayerCount(
     desiredPlayerCount || opponentEntry.desiredPlayerCount || 2
   );
@@ -1115,6 +1225,154 @@ export async function tryPairWithWaitingLudoPlayer(
   const extraCandidates = extraWaitingOpponents
     .filter((e) => e?.userId && e.userId !== currentUser.id && e.userId !== opponentEntry.userId && e.status === 'waiting')
     .slice(0, extraNeeded);
+
+  const buildCandidateMatchDoc = (oppData: any = opponentEntry): LudoMatchState => {
+    const seats: LudoSeat[] = [
+      {
+        color: seatColors[0],
+        playerType: 'human',
+        userId: currentUser.id,
+        name: currentUser.name || 'لاعب 1',
+        avatar: currentUser.avatar || '',
+        role: currentUser.role || 'member',
+        vipBadge: currentUser.vipBadge || '',
+        country: currentUser.country || 'مصر',
+        countryFlag: currentUser.countryFlag || '🇪🇬',
+        joined: true,
+      },
+      {
+        color: seatColors[1],
+        playerType: 'human',
+        userId: opponentEntry.userId,
+        name: String(oppData?.name || opponentEntry.name || 'منافس'),
+        avatar: String(oppData?.avatar || opponentEntry.avatar || ''),
+        role: oppData?.role || opponentEntry.role || 'member',
+        vipBadge: oppData?.vipBadge || opponentEntry.vipBadge || '',
+        country: oppData?.country || opponentEntry.country || 'مصر',
+        countryFlag: oppData?.countryFlag || opponentEntry.countryFlag || '🇪🇬',
+        joined: true,
+      },
+    ];
+
+    for (let i = 2; i < seatColors.length; i++) {
+      const color = seatColors[i];
+      const extraHuman = extraCandidates[i - 2];
+      if (extraHuman) {
+        seats.push({
+          color,
+          playerType: 'human',
+          userId: extraHuman.userId,
+          name: String(extraHuman.name || `منافس ${i}`),
+          avatar: String(extraHuman.avatar || ''),
+          role: extraHuman.role || 'member',
+          vipBadge: extraHuman.vipBadge || '',
+          country: extraHuman.country || 'مصر',
+          countryFlag: extraHuman.countryFlag || '🇪🇬',
+          joined: true,
+        });
+      } else {
+        seats.push({
+          color,
+          playerType: 'bot',
+          userId: `bot_${color}_${i}`,
+          name: `بوت ذكي ${i}`,
+          joined: true,
+        });
+      }
+    }
+
+    return {
+      id: matchId,
+      hostId,
+      hostName: currentUser.name || 'لاعب',
+      playerCount: targetCount,
+      wager: 0,
+      status: 'playing',
+      matchSource: 'random_control',
+      seats,
+      tokens: createInitialTokens(),
+      turnIndex: 0,
+      diceValue: null,
+      phase: 'roll',
+      consecutiveSixes: 0,
+      golden7Used: false,
+      lastActionText:
+        targetCount > 2
+          ? `⚡ مواجهة عشوائية (${targetCount} لاعبين): ${currentUser.name} والمنافسون!`
+          : `⚡ مواجهة عشوائية مباشرة: ${currentUser.name} ضد ${seats[1].name}!`,
+      winnerColor: null,
+      finishOrder: [],
+      coinsAwarded: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
+
+  // 1) Fast atomic server matchmaking via Express + WebSocket (supports both Guests & Google users)
+  try {
+    const initialMatch = buildCandidateMatchDoc(opponentEntry);
+    const pairResp = await fetch('/api/ludo/queue/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requesterId: currentUser.id,
+        opponentId: opponentEntry.userId,
+        match: initialMatch,
+      }),
+    });
+    if (pairResp.ok) {
+      const pairJson = await pairResp.json();
+      if (pairJson?.ok && pairJson.matchId && pairJson.hostId) {
+        const resolvedHostId = String(pairJson.hostId);
+        const resolvedMatchId = String(pairJson.matchId);
+        const resolvedMatch = (pairJson.match || initialMatch) as LudoMatchState;
+
+        if (db && !pairJson.alreadyMatched) {
+          setDoc(doc(db, 'users', resolvedHostId, 'ludo_matches', resolvedMatchId), resolvedMatch, {
+            merge: true,
+          }).catch(() => {});
+          setDoc(
+            doc(db, 'ludo_matchmaking_queue', opponentEntry.userId),
+            {
+              status: 'matched',
+              matchedMatchId: resolvedMatchId,
+              matchedHostId: resolvedHostId,
+              pairedWithId: currentUser.id,
+              pairedWithName: currentUser.name || 'لاعب',
+              updatedAt: now,
+            },
+            { merge: true }
+          ).catch(() => {});
+          setDoc(
+            doc(db, 'ludo_matchmaking_queue', currentUser.id),
+            {
+              status: 'matched',
+              matchedMatchId: resolvedMatchId,
+              matchedHostId: resolvedHostId,
+              pairedWithId: opponentEntry.userId,
+              pairedWithName: opponentEntry.name || 'منافس',
+              updatedAt: now,
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
+        if (rtdb && !pairJson.alreadyMatched) {
+          set(
+            ref(rtdb, `users/${resolvedHostId}/ludo_matches/${resolvedMatchId}`),
+            sanitizeForRtdb(resolvedMatch)
+          ).catch(() => {});
+        }
+
+        return { hostId: resolvedHostId, matchId: resolvedMatchId };
+      }
+    }
+  } catch {}
+
+  if (!db) return null;
+
+  const selfRef = doc(db, 'ludo_matchmaking_queue', currentUser.id);
+  const oppRef = doc(db, 'ludo_matchmaking_queue', opponentEntry.userId);
+  const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
 
   try {
     let createdMatchDoc: LudoMatchState | null = null;
@@ -1141,86 +1399,27 @@ export async function tryPairWithWaitingLudoPlayer(
         }
       }
 
-      const seats: LudoSeat[] = [
-        {
-          color: seatColors[0],
-          playerType: 'human',
-          userId: currentUser.id,
-          name: currentUser.name || 'لاعب 1',
-          avatar: currentUser.avatar || '',
-          role: currentUser.role || 'member',
-          vipBadge: currentUser.vipBadge || '',
-          country: currentUser.country || 'مصر',
-          countryFlag: currentUser.countryFlag || '🇪🇬',
-          joined: true,
-        },
-        {
-          color: seatColors[1],
-          playerType: 'human',
-          userId: opponentEntry.userId,
-          name: String(oppData.name || opponentEntry.name || 'منافس'),
-          avatar: String(oppData.avatar || opponentEntry.avatar || ''),
-          role: oppData.role || opponentEntry.role || 'member',
-          vipBadge: oppData.vipBadge || opponentEntry.vipBadge || '',
-          country: oppData.country || opponentEntry.country || 'مصر',
-          countryFlag: oppData.countryFlag || opponentEntry.countryFlag || '🇪🇬',
-          joined: true,
-        },
-      ];
-      pairedOpponentName = seats[1].name;
-
-      for (let i = 2; i < seatColors.length; i++) {
-        const color = seatColors[i];
-        const extraHuman = verifiedExtras[i - 2];
-        if (extraHuman) {
-          seats.push({
-            color,
-            playerType: 'human',
-            userId: extraHuman.entry.userId,
-            name: String(extraHuman.data.name || extraHuman.entry.name || `منافس ${i}`),
-            avatar: String(extraHuman.data.avatar || extraHuman.entry.avatar || ''),
-            role: extraHuman.data.role || extraHuman.entry.role || 'member',
-            vipBadge: extraHuman.data.vipBadge || extraHuman.entry.vipBadge || '',
-            country: extraHuman.data.country || extraHuman.entry.country || 'مصر',
-            countryFlag: extraHuman.data.countryFlag || extraHuman.entry.countryFlag || '🇪🇬',
-            joined: true,
-          });
-        } else {
-          seats.push({
-            color,
-            playerType: 'bot',
-            userId: `bot_${color}_${i}`,
-            name: `بوت ذكي ${i}`,
-            joined: true,
-          });
+      const matchDoc = buildCandidateMatchDoc(oppData);
+      if (verifiedExtras.length > 0 && matchDoc.seats.length > 2) {
+        for (let i = 2; i < seatColors.length; i++) {
+          const extraHuman = verifiedExtras[i - 2];
+          if (extraHuman) {
+            matchDoc.seats[i] = {
+              color: seatColors[i],
+              playerType: 'human',
+              userId: extraHuman.entry.userId,
+              name: String(extraHuman.data.name || extraHuman.entry.name || `منافس ${i}`),
+              avatar: String(extraHuman.data.avatar || extraHuman.entry.avatar || ''),
+              role: extraHuman.data.role || extraHuman.entry.role || 'member',
+              vipBadge: extraHuman.data.vipBadge || extraHuman.entry.vipBadge || '',
+              country: extraHuman.data.country || extraHuman.entry.country || 'مصر',
+              countryFlag: extraHuman.data.countryFlag || extraHuman.entry.countryFlag || '🇪🇬',
+              joined: true,
+            };
+          }
         }
       }
-
-      const matchDoc: LudoMatchState = {
-        id: matchId,
-        hostId,
-        hostName: currentUser.name || 'لاعب',
-        playerCount: targetCount,
-        wager: 0,
-        status: 'playing',
-        matchSource: 'random_control',
-        seats,
-        tokens: createInitialTokens(),
-        turnIndex: 0,
-        diceValue: null,
-        phase: 'roll',
-        consecutiveSixes: 0,
-        golden7Used: false,
-        lastActionText:
-          targetCount > 2
-            ? `⚡ مواجهة عشوائية (${targetCount} لاعبين): ${currentUser.name} والمنافسون!`
-            : `⚡ مواجهة عشوائية مباشرة: ${currentUser.name} ضد ${seats[1].name}!`,
-        winnerColor: null,
-        finishOrder: [],
-        coinsAwarded: false,
-        createdAt: now,
-        updatedAt: now,
-      };
+      pairedOpponentName = matchDoc.seats[1].name;
       createdMatchDoc = matchDoc;
 
       tx.set(matchRef, matchDoc);
@@ -1265,7 +1464,7 @@ export async function tryPairWithWaitingLudoPlayer(
           matchedMatchId: matchId,
           matchedHostId: hostId,
           pairedWithId: opponentEntry.userId,
-          pairedWithName: seats[1].name,
+          pairedWithName: matchDoc.seats[1].name,
           updatedAt: now,
         },
         { merge: true }
@@ -1273,32 +1472,40 @@ export async function tryPairWithWaitingLudoPlayer(
       return true;
     });
 
-    if (paired && createdMatchDoc && rtdb) {
-      await set(
-        ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`),
-        sanitizeForRtdb(createdMatchDoc)
-      ).catch(() => {});
-
-      const matchedPatchForOpp = {
-        status: 'matched',
-        matchedMatchId: matchId,
-        matchedHostId: hostId,
-        pairedWithId: currentUser.id,
-        pairedWithName: currentUser.name || 'لاعب',
-        updatedAt: now,
-      };
-      update(ref(rtdb, `app_config/ludo_waiting_queue/${opponentEntry.userId}`), matchedPatchForOpp).catch(() => {});
-      pairedExtraIds.forEach((eid) => {
-        update(ref(rtdb!, `app_config/ludo_waiting_queue/${eid}`), matchedPatchForOpp).catch(() => {});
-      });
-      update(ref(rtdb, `app_config/ludo_waiting_queue/${currentUser.id}`), {
-        status: 'matched',
-        matchedMatchId: matchId,
-        matchedHostId: hostId,
-        pairedWithId: opponentEntry.userId,
-        pairedWithName: pairedOpponentName,
-        updatedAt: now,
+    if (paired && createdMatchDoc) {
+      fetch('/api/ludo/matches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ match: createdMatchDoc }),
       }).catch(() => {});
+
+      if (rtdb) {
+        await set(
+          ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`),
+          sanitizeForRtdb(createdMatchDoc)
+        ).catch(() => {});
+
+        const matchedPatchForOpp = {
+          status: 'matched',
+          matchedMatchId: matchId,
+          matchedHostId: hostId,
+          pairedWithId: currentUser.id,
+          pairedWithName: currentUser.name || 'لاعب',
+          updatedAt: now,
+        };
+        update(ref(rtdb, `app_config/ludo_waiting_queue/${opponentEntry.userId}`), matchedPatchForOpp).catch(() => {});
+        pairedExtraIds.forEach((eid) => {
+          update(ref(rtdb!, `app_config/ludo_waiting_queue/${eid}`), matchedPatchForOpp).catch(() => {});
+        });
+        update(ref(rtdb, `app_config/ludo_waiting_queue/${currentUser.id}`), {
+          status: 'matched',
+          matchedMatchId: matchId,
+          matchedHostId: hostId,
+          pairedWithId: opponentEntry.userId,
+          pairedWithName: pairedOpponentName,
+          updatedAt: now,
+        }).catch(() => {});
+      }
     }
 
     return paired ? { hostId, matchId } : null;

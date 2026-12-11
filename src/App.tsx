@@ -529,6 +529,7 @@ export default function App() {
   });
   const [paidRegisteredUsers, setPaidRegisteredUsers] = useState<User[]>([]);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<User[]>([]);
+  const [hasLoadedUsersDirectory, setHasLoadedUsersDirectory] = useState<boolean>(false);
 
   const prevTrulyOnlineRef = useRef<User[]>([]);
   const trulyOnlineUsers = useMemo(() => {
@@ -1450,7 +1451,15 @@ export default function App() {
         });
       });
 
+      const usersDirSafetyTimer = setTimeout(() => {
+        if (!isEffectDisposed) setHasLoadedUsersDirectory(true);
+      }, 4000);
+
       unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers, hasFirestoreDirectory) => {
+        if (hasFirestoreDirectory) {
+          clearTimeout(usersDirSafetyTimer);
+          setHasLoadedUsersDirectory(true);
+        }
         setRegisteredUsersCount((prev) => (prev !== paidCount ? paidCount : prev));
         if (Array.isArray(paidUsers)) {
           setPaidRegisteredUsers(paidUsers);
@@ -1462,6 +1471,8 @@ export default function App() {
             if (directoryList.length <= 1 && prev.length > 1) return prev;
             return directoryList;
           });
+        } else if (hasFirestoreDirectory && Array.isArray(allUsers) && allUsers.length === 0) {
+          setAllRegisteredUsers([]);
         }
         if (Array.isArray(allUsers) && allUsers.length > 0) {
           const totalUsersCount = allUsers.length;
@@ -5557,6 +5568,7 @@ export default function App() {
         allUsers={paidRegisteredUsers}
         onlineUsers={trulyOnlineUsers}
         registeredUsersCount={authoritativeRegisteredCount}
+        hasLoadedUsers={hasLoadedUsersDirectory}
         currentUser={currentUser}
         onSelectUser={(user) => setSelectedProfileUser(user)}
       />
@@ -5697,6 +5709,7 @@ export default function App() {
             onClose={() => setIsAdminOpen(false)}
             currentUser={currentUser}
             allUsers={allRegisteredUsers.length > 0 ? allRegisteredUsers : globalOnlineUsers}
+            hasLoadedUsers={hasLoadedUsersDirectory}
             initialTab={adminInitialTab}
             pendingPaymentsCountExternal={ownerPendingSummary.pendingPaymentsCount}
             pendingReportsCountExternal={ownerPendingSummary.pendingReportsCount}

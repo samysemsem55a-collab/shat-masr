@@ -567,6 +567,45 @@
         "createdAt": { "type": "number" }
       },
       "required": ["id", "targetUserId", "kind"]
+    },
+    "WhatsAppGroup": {
+      "title": "WhatsAppGroup",
+      "description": "Private real-time multi-member group chat",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "avatarUrl": { "type": "string", "maxLength": 750000 },
+        "creatorId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 120 },
+        "memberIds": { "type": "array" },
+        "adminIds": { "type": "array" },
+        "admins": { "type": "object" },
+        "members": { "type": "object" },
+        "createdAt": { "type": "number" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastSenderName": { "type": "string", "maxLength": 120 },
+        "lastTimestamp": { "type": "number" }
+      },
+      "required": ["id", "name", "creatorId"]
+    },
+    "WhatsAppGroupMessage": {
+      "title": "WhatsAppGroupMessage",
+      "description": "Message inside a private WhatsApp-style group",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "groupId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 30 },
+        "content": { "type": "string", "maxLength": 2500 },
+        "mediaUrl": { "type": "string", "maxLength": 750000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "groupId", "senderId"]
     }
   },
   "firestore": {
@@ -785,6 +824,14 @@
     "/friends/{friendshipId}": {
       "schema": "Friend",
       "description": "Top-level legacy friendship index"
+    },
+    "/whatsapp_groups/{groupId}": {
+      "schema": "WhatsAppGroup",
+      "description": "Private real-time multi-member group chats"
+    },
+    "/whatsapp_groups/{groupId}/messages/{messageId}": {
+      "schema": "WhatsAppGroupMessage",
+      "description": "Messages inside private multi-member group chats"
     }
   }
 }

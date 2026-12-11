@@ -45,6 +45,7 @@ import { VerifiedBadge } from '../utils/verifiedBadge';
 import { formatLastSeenArabic, isUserTrulyOnline } from '../utils/presenceStatus';
 import { formatArabicDate, getVipDurationInfo } from '../utils/dateFormat';
 import { toast } from '../utils/appToast';
+import { realtimeSocket } from '../services/realtimeSocket';
 
 interface UserProfileModalProps {
   user: User | null;
@@ -162,6 +163,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setIsAlreadyFriend(false);
     }
 
+    const unsubSocketFriendEvents =
+      currentUser?.id && targetUid !== currentUser.id
+        ? realtimeSocket.subscribeToFriendEvents((ev) => {
+            if (
+              ev.type === 'FRIEND_REMOVED' &&
+              ((ev.userId === currentUser.id && ev.friendId === targetUid) ||
+                (ev.userId === targetUid && ev.friendId === currentUser.id))
+            ) {
+              setIsAlreadyFriend(false);
+              setFriendRequestSent(false);
+            } else if (
+              ev.type === 'FRIENDS_LIST_UPDATED' &&
+              ev.userId === currentUser.id &&
+              Array.isArray(ev.friends)
+            ) {
+              setIsAlreadyFriend(ev.friends.some((f: any) => f?.friendId === targetUid || f?.id === targetUid));
+              if (ev.friendId === targetUid) {
+                setFriendRequestSent(false);
+              }
+            }
+          })
+        : () => {};
+
     if (user.id && currentUser?.id && user.id !== currentUser.id) {
       recordProfileVisit(user.id, currentUser).catch(() => {});
     }
@@ -170,6 +194,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       unsubFriends();
       unsubMyFriends();
       unsubOutgoing();
+      unsubSocketFriendEvents();
     };
   }, [user?.id, user?.ratingPoints, currentUser.id]);
 
