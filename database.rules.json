@@ -177,6 +177,13 @@
       "forum_feed": { ".indexOn": ["createdAt", "isPinned"] },
       "groups": { ".indexOn": ["lastTimestamp", "createdAt"] }
     },
-    "moderation": { ".read": false, ".write": "auth != null" }
+    "moderation": {
+      ".read": true,
+      ".write": "auth != null",
+      "broadcasts": { ".read": true, ".write": "auth != null" },
+      "banned_words": { ".read": true, ".write": "auth != null" },
+      "promotions": { ".read": true, ".write": "auth != null", ".indexOn": ["createdAt"] },
+      "admin_logs": { ".read": true, ".write": "auth != null", ".indexOn": ["timestamp", "createdAtMs"] }
+    }
   }
 }

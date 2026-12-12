@@ -90,6 +90,9 @@ class RealtimeSocketManager {
   private storiesUpdatedListeners: Set<(story: any) => void> = new Set();
   private adminTickerListeners: Set<(ticker: any | null) => void> = new Set();
   private latestAdminTicker: any | null = null;
+  private ownerBroadcastListeners: Set<(broadcast: any | null) => void> = new Set();
+  private latestOwnerBroadcast: any | null = null;
+  private promotionAnnouncedListeners: Set<(promotion: any) => void> = new Set();
   private globalGiftListeners: Set<(data: { gift: any; senderName: string; recipientName: string; roomId?: string | null; timestamp: number }) => void> = new Set();
   private chatGameListeners: Map<string, Set<(state: any) => void>> = new Map();
   private friendEventsListeners: Set<(event: { type: 'FRIENDS_LIST_UPDATED' | 'FRIEND_REMOVED' | 'FRIEND_REQUEST_RESOLVED' | 'FRIEND_ACCEPTED'; userId?: string; friendId?: string; friendName?: string; friendAvatar?: string; friends?: any[]; requestId?: string; status?: string }) => void> = new Set();
@@ -444,7 +447,12 @@ class RealtimeSocketManager {
         'MESSAGE_REACTION',
         'UPDATE_PROFILE',
         'DELETE_ROOM_MESSAGE',
-        'CLEAR_ROOM_MESSAGES'
+        'CLEAR_ROOM_MESSAGES',
+        'SET_PINNED_MESSAGE',
+        'ADMIN_ACTION',
+        'ADMIN_TICKER_UPDATE',
+        'OWNER_BROADCAST_UPDATE',
+        'PROMOTION_ANNOUNCED'
       ]);
       if (queueableTypes.has(type)) {
         if (type === 'JOIN_ROOM' || type === 'LEAVE_ROOM' || type === 'UPDATE_PROFILE') {
@@ -1015,6 +1023,19 @@ class RealtimeSocketManager {
       case 'ADMIN_TICKER_UPDATED': {
         this.latestAdminTicker = action.ticker || null;
         this.adminTickerListeners.forEach((cb) => cb(this.latestAdminTicker));
+        break;
+      }
+
+      case 'OWNER_BROADCAST_UPDATED': {
+        this.latestOwnerBroadcast = action.broadcast || null;
+        this.ownerBroadcastListeners.forEach((cb) => cb(this.latestOwnerBroadcast));
+        break;
+      }
+
+      case 'PROMOTION_ANNOUNCED': {
+        if (action.promotion) {
+          this.promotionAnnouncedListeners.forEach((cb) => cb(action.promotion));
+        }
         break;
       }
 
@@ -1859,6 +1880,38 @@ class RealtimeSocketManager {
     }
     return () => {
       this.adminTickerListeners.delete(callback);
+    };
+  }
+
+  sendOwnerBroadcastUpdate(broadcast: any | null) {
+    this.latestOwnerBroadcast = broadcast;
+    this.ownerBroadcastListeners.forEach((cb) => {
+      try {
+        cb(broadcast);
+      } catch {}
+    });
+    this.send('OWNER_BROADCAST_UPDATE', { broadcast });
+  }
+
+  subscribeToOwnerBroadcast(callback: (broadcast: any | null) => void): () => void {
+    this.ownerBroadcastListeners.add(callback);
+    if (this.latestOwnerBroadcast !== null) {
+      callback(this.latestOwnerBroadcast);
+    }
+    return () => {
+      this.ownerBroadcastListeners.delete(callback);
+    };
+  }
+
+  sendPromotionAnnounced(promotion: any) {
+    if (!promotion) return;
+    this.send('PROMOTION_ANNOUNCED', { promotion });
+  }
+
+  subscribeToPromotionAnnouncements(callback: (promotion: any) => void): () => void {
+    this.promotionAnnouncedListeners.add(callback);
+    return () => {
+      this.promotionAnnouncedListeners.delete(callback);
     };
   }
 

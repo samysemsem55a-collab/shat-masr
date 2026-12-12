@@ -28,11 +28,15 @@ export interface LudoReaction {
 
 export interface LudoMatchState {
   id: string;
+  roomId?: string;
   hostId: string;
   hostName: string;
   playerCount: LudoPlayerCount;
   wager: number;
-  status: 'lobby' | 'playing' | 'finished' | 'cancelled';
+  status: 'lobby' | 'waiting' | 'started' | 'playing' | 'finished' | 'cancelled';
+  type?: 'invite' | 'random';
+  players?: string[];
+  cancelledBy?: string;
   matchSource?: 'local' | 'invite' | 'random_control';
   seats: LudoSeat[];
   tokens: Record<LudoColor, number[]>;
@@ -54,7 +58,10 @@ export interface LudoMatchState {
 
 export interface LudoInvite {
   id: string;
+  roomId?: string;
   matchId: string;
+  fromId?: string;
+  toId?: string;
   hostId: string;
   hostName: string;
   hostAvatar?: string;
@@ -79,6 +86,7 @@ export interface LudoAcceptNotice {
 
 export interface LudoMatchmakingQueueEntry {
   id: string;
+  uid?: string;
   userId: string;
   name: string;
   avatar?: string;
@@ -93,6 +101,7 @@ export interface LudoMatchmakingQueueEntry {
   matchedHostId?: string;
   pairedWithId?: string;
   pairedWithName?: string;
+  joinedAt?: number;
   updatedAt: number;
 }
 

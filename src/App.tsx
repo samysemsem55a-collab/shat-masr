@@ -15,13 +15,14 @@ import { LudoGamePanel, ActiveLudoRef, PendingLudoStartRequest } from './modules
 import { GameChallengeInvite } from './modules/games/types';
 import { respondToGameChallenge } from './modules/games/gamesService';
 import { useIncomingGameChallenges } from './modules/games/useGamesHooks';
-import { LudoInvite, LudoAcceptNotice } from './modules/ludo/types';
+import { LudoInvite, LudoAcceptNotice, LudoMatchState } from './modules/ludo/types';
 import {
   respondToLudoInvite,
   createAndSendPendingLudoInvite,
   markLudoAcceptSeen,
 } from './modules/ludo/ludoService';
 import {
+  useHostStartedLudoRooms,
   useIncomingLudoInvites,
   useLudoAccepts,
 } from './modules/ludo/useLudoHooks';
@@ -154,7 +155,10 @@ import {
   updatePresenceCurrentPage,
   subscribeToOwnerBroadcast,
   OwnerBroadcastPayload,
+  subscribeToPromotions,
+  PromotionRecord,
 } from './services/firebase';
+import { isPaidMembershipRole } from './utils/userRanks';
 import {
   captureReferralFromUrl,
   checkFreeTrialUsed,
@@ -675,6 +679,8 @@ export default function App() {
   const [activeOwnerBroadcast, setActiveOwnerBroadcast] = useState<OwnerBroadcastPayload | null>(null);
   const [dismissedBroadcastId, setDismissedBroadcastId] = useState<string | null>(null);
   const seenBroadcastIdRef = useRef<string | null>(null);
+  const seenTickerIdRef = useRef<string | null>(null);
+  const seenPromotionIdsRef = useRef<Set<string>>(new Set());
   const liveFriendsSetRef = useRef<Set<string>>(new Set());
   const processedGlobalGiftKeysRef = useRef<Set<string>>(new Set());
   const [privateChatDraft, setPrivateChatDraft] = useState<string | null>(null);
@@ -931,6 +937,66 @@ export default function App() {
 
   const activeRoomRef = useRef<Room | null>(activeRoom);
   activeRoomRef.current = activeRoom;
+
+  const applyUserPatchGlobally = useCallback((targetUserId: string, patch: Partial<User>) => {
+    if (!targetUserId || !patch) return;
+    if (targetUserId === currentUserRef.current.id) {
+      setCurrentUser((prev) => (hasUserVisibleChange(prev, patch) ? { ...prev, ...patch } : prev));
+    }
+    setGlobalOnlineUsers((prev) => {
+      let changed = false;
+      const next = prev.map((u) => {
+        if (u.id === targetUserId && hasUserVisibleChange(u, patch)) {
+          changed = true;
+          return { ...u, ...patch };
+        }
+        return u;
+      });
+      return changed ? next : prev;
+    });
+    setAllRegisteredUsers((prev) => {
+      let found = false;
+      let changed = false;
+      const next = prev.map((u) => {
+        if (u.id === targetUserId) {
+          found = true;
+          if (hasUserVisibleChange(u, patch)) {
+            changed = true;
+            return { ...u, ...patch };
+          }
+        }
+        return u;
+      });
+      return found && changed ? next : prev;
+    });
+    if (patch.role !== undefined || patch.vipBadge !== undefined || patch.rank !== undefined || patch.nameColor !== undefined || patch.frameStyle !== undefined) {
+      setPaidRegisteredUsers((prev) => {
+        const idx = prev.findIndex((u) => u.id === targetUserId);
+        const baseUser =
+          (idx >= 0 ? prev[idx] : undefined) ||
+          allRegisteredUsersRef.current.find((u) => u.id === targetUserId) ||
+          globalOnlineUsersRef.current.find((u) => u.id === targetUserId);
+        if (!baseUser) return prev;
+        const merged = { ...baseUser, ...patch };
+        const isPaid = isPaidMembershipRole(merged.role);
+        if (isPaid) {
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = merged;
+            return copy;
+          }
+          return [merged, ...prev];
+        }
+        if (idx >= 0) {
+          return prev.filter((u) => u.id !== targetUserId);
+        }
+        return prev;
+      });
+    }
+    setSelectedProfileUser((prev) =>
+      prev && prev.id === targetUserId ? { ...prev, ...patch } : prev
+    );
+  }, []);
 
   // Dynamic Visual Viewport height sync (--app-height) + document scroll lock to eliminate mobile keyboard white gaps
   useEffect(() => {
@@ -1214,14 +1280,17 @@ export default function App() {
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
     let isBaseline = true;
+    let hadActiveBroadcast = false;
     const unsub = subscribeToOwnerBroadcast((b) => {
       setActiveOwnerBroadcast(b);
       if (b?.id && b.active && b.message) {
-        if (b.id !== seenBroadcastIdRef.current) {
+        hadActiveBroadcast = true;
+        const broadcastKey = `${b.id}::${b.message}`;
+        if (broadcastKey !== seenBroadcastIdRef.current) {
           const isNewAfterMount = !isBaseline || Date.now() - (b.createdAt || 0) < 25000;
-          seenBroadcastIdRef.current = b.id;
+          seenBroadcastIdRef.current = broadcastKey;
           setDismissedBroadcastId(null);
-          if (isNewAfterMount && b.senderId !== currentUser.id) {
+          if (isNewAfterMount) {
             sounds.playBroadcast();
             pushLiveAlertBanner({
               id: `owner-bcast-${b.id}`,
@@ -1235,13 +1304,92 @@ export default function App() {
                 setDismissedBroadcastId(b.id);
               },
             });
+            if (typeof document !== 'undefined' && document.hidden && b.senderId !== currentUser.id) {
+              triggerExternalBrowserNotification(
+                `📢 تعميم إداري من ${b.senderName || 'الإدارة العامة'}`,
+                b.message,
+                {},
+                () => {
+                  setDismissedBroadcastId(b.id);
+                }
+              );
+            }
           }
         }
+      } else if (!b && hadActiveBroadcast && !isBaseline) {
+        hadActiveBroadcast = false;
+        seenBroadcastIdRef.current = null;
+        sounds.playBroadcast();
+        pushLiveAlertBanner({
+          id: `owner-bcast-stop-${Date.now()}`,
+          senderId: currentUser.id,
+          senderName: 'الإدارة العامة',
+          senderAvatar: '',
+          preview: 'تم إيقاف الإعلان العام وإلغاء تثبيته من الغرف',
+          typeBadge: 'الآن • تحديث الإعلان الإداري ⏹️',
+          primaryLabel: 'إغلاق',
+          onPrimary: () => {},
+        });
       }
       isBaseline = false;
     });
     return () => unsub();
   }, [isProfileReady, currentUser.id, pushLiveAlertBanner]);
+
+  // Global top-level Promotion listener (updates color, badge, frame, rank & notifies all connected users immediately)
+  useEffect(() => {
+    if (!isProfileReady || !currentUser.id) return;
+    const unsubPromos = subscribeToPromotions((promo: PromotionRecord) => {
+      if (!promo?.id || seenPromotionIdsRef.current.has(promo.id)) return;
+      seenPromotionIdsRef.current.add(promo.id);
+
+      const patch: Partial<User> = {
+        role: promo.newRole,
+        vipBadge: promo.vipBadge,
+        rank: promo.rank,
+        nameColor: promo.nameColor,
+        frameStyle: promo.frameStyle,
+      };
+      applyUserPatchGlobally(promo.userId, patch);
+
+      const rankLabel = promo.rank || promo.vipBadge || promo.newRole;
+      const isSelf = promo.userId === currentUserRef.current.id;
+      sounds.playPromotion();
+
+      pushLiveAlertBanner({
+        id: `promo-${promo.id}`,
+        senderId: promo.userId,
+        senderName: promo.userName || 'عضو شات مصر',
+        senderAvatar: promo.userAvatar || '',
+        preview: isSelf
+          ? `مبروك! تم قبول ترقيتك إلى "${rankLabel}" بواسطة ${promo.actorName} 🎉`
+          : `تهانينا لـ ${promo.userName}! تمت ترقيته إلى "${rankLabel}" 🎉`,
+        typeBadge: isSelf ? 'الآن • تمت ترقيتك بنجاح 👑' : 'الآن • ترقية رتبة جديدة 👑',
+        primaryLabel: isSelf ? 'ملفي' : 'تهنئة',
+        onPrimary: () => {
+          if (!isSelf && promo.userId) {
+            handleOpenIncomingChat({
+              senderId: promo.userId,
+              senderName: promo.userName || 'عضو شات مصر',
+              senderAvatar: promo.userAvatar || '',
+            });
+          }
+        },
+      });
+
+      if (typeof document !== 'undefined' && document.hidden) {
+        triggerExternalBrowserNotification(
+          isSelf ? 'مبروك! تمت ترقية حسابك 👑' : `ترقية جديدة لـ ${promo.userName} 👑`,
+          isSelf
+            ? `تمت ترقيتك إلى "${rankLabel}" بواسطة ${promo.actorName}`
+            : `حصل ${promo.userName} على رتبة "${rankLabel}"`,
+          {},
+          () => {}
+        );
+      }
+    });
+    return () => unsubPromos();
+  }, [isProfileReady, currentUser.id, applyUserPatchGlobally, pushLiveAlertBanner]);
 
   const lastHiddenAtRef = useRef<number>(0);
   const hiddenOfflineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1400,22 +1548,9 @@ export default function App() {
       }
     });
 
-    // Listen to admin actions (instant VIP, ban, mute, coins)
+    // Listen to admin actions (instant VIP, ban, mute, coins, rank/color/frame)
     const unsubAdmin = realtimeSocket.subscribeToAdminEvents((targetUserId, updates) => {
-      if (targetUserId === currentUserRef.current.id) {
-        setCurrentUser(prev => (hasUserVisibleChange(prev, updates) ? { ...prev, ...updates } : prev));
-      }
-      setGlobalOnlineUsers(prev => {
-        let changed = false;
-        const next = prev.map(u => {
-          if (u.id === targetUserId && hasUserVisibleChange(u, updates)) {
-            changed = true;
-            return { ...u, ...updates };
-          }
-          return u;
-        });
-        return changed ? next : prev;
-      });
+      applyUserPatchGlobally(targetUserId, updates);
     });
 
     // Do NOT trigger join notifications upon app login — only inside active rooms
@@ -2527,10 +2662,28 @@ export default function App() {
     );
     useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts, reconcileEpoch);
 
+    // Direct RTDB onValue listener on /ludoRooms for host -> open immediately when status === 'started' (zero setTimeout)
+    const handleHostLudoRoomStarted = useCallback(
+      (room: LudoMatchState) => {
+        if (!room?.id || seenLudoAcceptIdsRef.current.has(room.id)) return;
+        seenLudoAcceptIdsRef.current.add(room.id);
+        sounds.playLudoInvite();
+        toast.success('🎲 تم قبول دعوتك! انطلقت طاولة اللودو');
+        setAcceptedLudoMatchRef({ hostId: room.hostId || currentUser.id, matchId: room.id });
+        closeAllModals();
+        setActiveRoom(null);
+        setCurrentTab('games');
+        setIsLudoFullWindowOpen(true);
+      },
+      [currentUser.id]
+    );
+    useHostStartedLudoRooms(currentUser.id, isProfileReady, handleHostLudoRoomStarted, reconcileEpoch);
+
     useEffect(() => {
       if (!isProfileReady || !currentUser.id) return;
       const unsubWsInvite = realtimeSocket.subscribeToLudoInvites((rawInv) => {
-        if (!rawInv || rawInv.targetId !== currentUser.id || rawInv.hostId === currentUser.id) return;
+        const targetUid = rawInv?.toId || rawInv?.targetId;
+        if (!rawInv || targetUid !== currentUser.id || rawInv.hostId === currentUser.id) return;
         if (dismissedLudoInviteIdsRef.current.has(rawInv.matchId)) return;
         setIncomingLudoInvite((prev) => {
           if (prev?.matchId !== rawInv.matchId) {
@@ -3439,14 +3592,66 @@ export default function App() {
     return () => unsub();
   }, [currentUser.id, isProfileReady]);
 
-  // Subscribe to Admin Global Animated Ticker (real-time + offline recovery)
+  // Subscribe to Admin Global Animated Ticker (real-time + offline recovery + sound & live alert)
   useEffect(() => {
     if (!isProfileReady) return;
+    let isTickerBaseline = true;
+    let hadActiveTicker = false;
     const unsubTicker = subscribeToAdminTicker((ticker) => {
       setActiveAdminTicker(ticker);
+      if (ticker && ticker.active && ticker.text) {
+        hadActiveTicker = true;
+        const tickerKey = `${ticker.id}::${ticker.text}`;
+        if (tickerKey !== seenTickerIdRef.current) {
+          const isNewAfterMount = !isTickerBaseline || Date.now() - (ticker.createdAt || 0) < 25000;
+          seenTickerIdRef.current = tickerKey;
+          setDismissedTickerId(null);
+          if (isNewAfterMount) {
+            sounds.playBroadcast();
+            pushLiveAlertBanner({
+              id: `admin-ticker-${ticker.id}`,
+              senderId: currentUserRef.current.id,
+              senderName: ticker.senderName || 'الإدارة العامة',
+              senderAvatar: '',
+              preview: ticker.text,
+              typeBadge:
+                ticker.category === 'promotion'
+                  ? 'الآن • إعلان ترقية وعروض ✨'
+                  : ticker.category === 'alert'
+                  ? 'الآن • تنبيه إداري هام 🚨'
+                  : 'الآن • شريط إخباري إداري 📢',
+              primaryLabel: 'حسناً',
+              onPrimary: () => setDismissedTickerId(ticker.id),
+            });
+            if (typeof document !== 'undefined' && document.hidden) {
+              triggerExternalBrowserNotification(
+                `📢 ${ticker.senderName || 'إدارة شات مصر'}`,
+                ticker.text,
+                {},
+                () => {}
+              );
+            }
+          }
+        }
+      } else if (!ticker && hadActiveTicker && !isTickerBaseline) {
+        hadActiveTicker = false;
+        seenTickerIdRef.current = null;
+        sounds.playBroadcast();
+        pushLiveAlertBanner({
+          id: `admin-ticker-stop-${Date.now()}`,
+          senderId: currentUserRef.current.id,
+          senderName: 'الإدارة العامة',
+          senderAvatar: '',
+          preview: 'تم إيقاف الشريط الإخباري الإداري',
+          typeBadge: 'الآن • تحديث الإدارة ⏹️',
+          primaryLabel: 'إغلاق',
+          onPrimary: () => {},
+        });
+      }
+      isTickerBaseline = false;
     });
     return () => unsubTicker();
-  }, [isProfileReady]);
+  }, [isProfileReady, pushLiveAlertBanner]);
 
   // Client-side auto-hide when Admin Ticker expires
   useEffect(() => {
@@ -5877,7 +6082,6 @@ export default function App() {
           closeAllModals();
           setActiveRoom(null);
           setCurrentTab('games');
-          setQuickLudoInviteUser(target);
           createAndSendPendingLudoInvite({
             hostUser: currentUserRef.current,
             targetUser: target,
@@ -5935,10 +6139,7 @@ export default function App() {
             onlineUsersList={trulyOnlineUsers}
             onUserModified={(updated) => {
               realtimeSocket.sendAdminAction(updated.id, updated);
-              if (updated.id === currentUser.id) {
-                setCurrentUser(prev => ({ ...prev, ...updated }));
-              }
-              setGlobalOnlineUsers(prev => prev.map(u => u.id === updated.id ? { ...u, ...updated } : u));
+              applyUserPatchGlobally(updated.id, updated);
             }}
           />
         </SectionErrorBoundary>

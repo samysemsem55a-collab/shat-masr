@@ -154,6 +154,17 @@ function isAdminTickerActive(t: AdminTickerState | null | undefined, nowMs = Dat
 let currentAdminTicker: AdminTickerState | null = null;
 const adminTickerOfflineQueue: AdminTickerState[] = [];
 const deliveredTickerIdsByUser: Map<string, Set<string>> = new Map();
+
+interface OwnerBroadcastState {
+  id: string;
+  message: string;
+  senderId: string;
+  senderName: string;
+  timestamp: number;
+  active: boolean;
+}
+let currentOwnerBroadcast: OwnerBroadcastState | null = null;
+
 const socketToUser: Map<WebSocket, { userId: string; sessionId?: string; roomId?: string; lastHeartbeatAt?: number }> = new Map();
 // Global map of connected sockets by userId
 const connectedUsers: Map<string, { ws: WebSocket; user: UserProfile; lastSeen: number }> = new Map();
@@ -563,6 +574,12 @@ wss.on('connection', (ws: WebSocket) => {
     ws.send(JSON.stringify({
       type: 'APP_UPDATE_NOTICE',
       notice: latestAppUpdateNotice
+    }));
+  }
+  if (currentOwnerBroadcast && currentOwnerBroadcast.active) {
+    ws.send(JSON.stringify({
+      type: 'OWNER_BROADCAST_UPDATED',
+      broadcast: currentOwnerBroadcast
     }));
   }
 
@@ -1542,6 +1559,48 @@ wss.on('connection', (ws: WebSocket) => {
           break;
         }
 
+        case 'OWNER_BROADCAST_UPDATE': {
+          const b = payload?.broadcast as OwnerBroadcastState | null;
+          if (b && b.active !== false && b.message && String(b.message).trim()) {
+            currentOwnerBroadcast = {
+              id: String(b.id || `bcast_${Date.now()}`),
+              message: String(b.message).trim().slice(0, 1000),
+              senderId: String(b.senderId || ''),
+              senderName: String(b.senderName || 'الإدارة'),
+              timestamp: Number(b.timestamp) || Date.now(),
+              active: true,
+            };
+          } else {
+            currentOwnerBroadcast = null;
+          }
+          persistOwnerBroadcast();
+          broadcastToAll({
+            type: 'OWNER_BROADCAST_UPDATED',
+            broadcast: currentOwnerBroadcast,
+          });
+          break;
+        }
+
+        case 'PROMOTION_ANNOUNCED': {
+          const promotion = payload?.promotion || payload;
+          if (promotion && promotion.userId) {
+            const target = usersStore.get(promotion.userId);
+            if (target) {
+              if (promotion.newRole) target.role = promotion.newRole;
+              if (promotion.vipBadge !== undefined) target.vipBadge = promotion.vipBadge;
+              if (promotion.rank) (target as any).rank = promotion.rank;
+              if (promotion.nameColor) (target as any).nameColor = promotion.nameColor;
+              if (promotion.frameStyle) (target as any).frameStyle = promotion.frameStyle;
+              usersStore.set(promotion.userId, target);
+            }
+            broadcastToAll({
+              type: 'PROMOTION_ANNOUNCED',
+              promotion,
+            });
+          }
+          break;
+        }
+
         case 'CLEAR_ROOM_MESSAGES': {
           const { roomId } = payload || {};
           if (roomId) {
@@ -2036,6 +2095,7 @@ const DIRECT_CHATS_FILE = path.resolve(__dirname, '.direct-chats-store.json');
 const FORUM_COMMENTS_FILE = path.resolve(__dirname, '.forum-comments.json');
 const STORY_COMMENTS_FILE = path.resolve(__dirname, '.story-comments.json');
 const ADMIN_TICKER_FILE = path.resolve(__dirname, '.admin-ticker.json');
+const OWNER_BROADCAST_FILE = path.resolve(__dirname, '.owner-broadcast.json');
 const CHAT_GAMES_FILE = path.resolve(__dirname, '.chat-games.json');
 
 let forumPostsStoreMap: Map<string, any> = new Map();
@@ -2156,6 +2216,16 @@ try {
 } catch {}
 
 try {
+  if (fs.existsSync(OWNER_BROADCAST_FILE)) {
+    const raw = fs.readFileSync(OWNER_BROADCAST_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.active !== false && parsed.message) {
+      currentOwnerBroadcast = parsed;
+    }
+  }
+} catch {}
+
+try {
   if (fs.existsSync(CHAT_GAMES_FILE)) {
     const raw = fs.readFileSync(CHAT_GAMES_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
@@ -2220,6 +2290,16 @@ function persistAdminTicker() {
     fs.writeFileSync(
       ADMIN_TICKER_FILE,
       JSON.stringify({ current: currentAdminTicker, queue: adminTickerOfflineQueue.slice(-12) }, null, 2),
+      'utf-8'
+    );
+  } catch {}
+}
+
+function persistOwnerBroadcast() {
+  try {
+    fs.writeFileSync(
+      OWNER_BROADCAST_FILE,
+      JSON.stringify(currentOwnerBroadcast, null, 2),
       'utf-8'
     );
   } catch {}
@@ -2643,6 +2723,39 @@ app.delete('/api/admin/ticker', (_req: Request, res: Response) => {
   currentAdminTicker = null;
   persistAdminTicker();
   broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker: null });
+  res.json({ ok: true });
+});
+
+// Owner Broadcast Endpoints
+app.get('/api/admin/broadcast', (_req: Request, res: Response) => {
+  res.json({ ok: true, broadcast: currentOwnerBroadcast });
+});
+
+app.post('/api/admin/broadcast', (req: Request, res: Response) => {
+  const src = req.body?.broadcast && typeof req.body.broadcast === 'object' ? req.body.broadcast : req.body;
+  const cleanMessage = String(src?.message || '').trim().slice(0, 1000);
+  if (!cleanMessage) {
+    return res.status(400).json({ ok: false, error: 'يرجى كتابة نص الإعلان' });
+  }
+  const now = Date.now();
+  const broadcast: OwnerBroadcastState = {
+    id: String(src?.id || `bcast_${now}`),
+    message: cleanMessage,
+    senderId: String(src?.senderId || ''),
+    senderName: String(src?.senderName || 'الإدارة'),
+    timestamp: Number(src?.timestamp) || now,
+    active: true,
+  };
+  currentOwnerBroadcast = broadcast;
+  persistOwnerBroadcast();
+  broadcastToAll({ type: 'OWNER_BROADCAST_UPDATED', broadcast });
+  res.json({ ok: true, broadcast });
+});
+
+app.delete('/api/admin/broadcast', (_req: Request, res: Response) => {
+  currentOwnerBroadcast = null;
+  persistOwnerBroadcast();
+  broadcastToAll({ type: 'OWNER_BROADCAST_UPDATED', broadcast: null });
   res.json({ ok: true });
 });
 

@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import {
+  subscribeToHostStartedLudoRooms,
   subscribeToIncomingLudoInvites,
   subscribeToLudoAccepts,
   subscribeToLudoMatch,
   subscribeToLudoMatchmakingQueue,
+  subscribeToStartedRandomLudoRooms,
 } from './ludoService';
 import {
   LudoAcceptNotice,
@@ -70,6 +72,47 @@ export function useLudoAccepts(
       unsubscribe();
     };
   }, [hostId, enabled, reconcileEpoch]);
+}
+
+export function useHostStartedLudoRooms(
+  hostUserId: string | undefined,
+  enabled: boolean,
+  onRoomStarted: (room: LudoMatchState) => void,
+  reconcileEpoch: number = 0
+): void {
+  const cbRef = useRef(onRoomStarted);
+  cbRef.current = onRoomStarted;
+
+  useEffect(() => {
+    if (!hostUserId || !enabled) return;
+    const unsubscribe = subscribeToHostStartedLudoRooms(hostUserId, (room) => {
+      cbRef.current(room);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [hostUserId, enabled, reconcileEpoch]);
+}
+
+export function useStartedRandomLudoRooms(
+  userId: string | undefined,
+  enabled: boolean,
+  sinceMs: number,
+  onRoomMatched: (room: LudoMatchState) => void,
+  reconcileEpoch: number = 0
+): void {
+  const cbRef = useRef(onRoomMatched);
+  cbRef.current = onRoomMatched;
+
+  useEffect(() => {
+    if (!userId || !enabled) return;
+    const unsubscribe = subscribeToStartedRandomLudoRooms(userId, sinceMs, (room) => {
+      cbRef.current(room);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [userId, enabled, sinceMs, reconcileEpoch]);
 }
 
 export function useLudoMatchmakingQueue(

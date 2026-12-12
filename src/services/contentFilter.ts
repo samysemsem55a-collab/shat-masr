@@ -38,17 +38,43 @@ function notifyListeners() {
   }
 }
 
+function persistBannedWordsToRtdb(words: string[]) {
+  if (!rtdb) return;
+  try {
+    set(ref(rtdb, 'app_config/banned_words'), words).catch(() => {});
+  } catch {}
+  try {
+    set(ref(rtdb, 'moderation/banned_words'), words).catch(() => {});
+  } catch {}
+}
+
 // Sync with Firebase RTDB if available
 if (rtdb) {
   try {
+    const appConfigWordsRef = ref(rtdb, 'app_config/banned_words');
+    onValue(
+      appConfigWordsRef,
+      (snapshot) => {
+        const val = snapshot.val();
+        if (Array.isArray(val) && val.length > 0) {
+          activeBannedWords = Array.from(new Set([...val]));
+          notifyListeners();
+        }
+      },
+      () => {}
+    );
     const wordsRef = ref(rtdb, 'moderation/banned_words');
-    onValue(wordsRef, (snapshot) => {
-      const val = snapshot.val();
-      if (Array.isArray(val) && val.length > 0) {
-        activeBannedWords = Array.from(new Set([...DEFAULT_BANNED_WORDS, ...val]));
-        notifyListeners();
-      }
-    });
+    onValue(
+      wordsRef,
+      (snapshot) => {
+        const val = snapshot.val();
+        if (Array.isArray(val) && val.length > 0) {
+          activeBannedWords = Array.from(new Set([...val]));
+          notifyListeners();
+        }
+      },
+      () => {}
+    );
   } catch (e) {
     console.warn('Firebase banned words sync notice:', e);
   }
@@ -64,15 +90,7 @@ export function addBannedWord(word: string): boolean {
 
   activeBannedWords = [clean, ...activeBannedWords];
   notifyListeners();
-
-  if (rtdb) {
-    try {
-      const wordsRef = ref(rtdb, 'moderation/banned_words');
-      set(wordsRef, activeBannedWords);
-    } catch (e) {
-      console.warn('Error saving to Firebase:', e);
-    }
-  }
+  persistBannedWordsToRtdb(activeBannedWords);
   return true;
 }
 
@@ -82,27 +100,14 @@ export function removeBannedWord(word: string): boolean {
 
   activeBannedWords = activeBannedWords.filter(w => w !== clean);
   notifyListeners();
-
-  if (rtdb) {
-    try {
-      const wordsRef = ref(rtdb, 'moderation/banned_words');
-      set(wordsRef, activeBannedWords);
-    } catch (e) {
-      console.warn('Error updating Firebase:', e);
-    }
-  }
+  persistBannedWordsToRtdb(activeBannedWords);
   return true;
 }
 
 export function resetDefaultBannedWords(): void {
   activeBannedWords = [...DEFAULT_BANNED_WORDS];
   notifyListeners();
-  if (rtdb) {
-    try {
-      const wordsRef = ref(rtdb, 'moderation/banned_words');
-      set(wordsRef, activeBannedWords);
-    } catch (e) {}
-  }
+  persistBannedWordsToRtdb(activeBannedWords);
 }
 
 export function subscribeToBannedWords(callback: (words: string[]) => void): () => void {

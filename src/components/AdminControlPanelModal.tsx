@@ -83,6 +83,7 @@ import { AdminBadWordsManager } from './AdminBadWordsManager';
 import { ActivityReport } from './ActivityReport';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { maskPhone } from '../utils/maskData';
+import { toast } from '../utils/appToast';
 
 const ROLE_OPTIONS: Array<{ value: UserRole; label: string; badge: string }> = [
   { value: 'guest', label: 'زائر', badge: '' },
@@ -655,6 +656,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Approve Pending Payment (Coins or VIP)
   const handleApprovePayment = async (order: PendingPaymentOrder) => {
+    const cleanUserId = String(order?.userId || '').trim();
+    if (!cleanUserId || cleanUserId.includes('/')) {
+      const msg = 'معرف العضو غير صالح — تعذر تنفيذ الترقية';
+      toast.error(msg);
+      showNotification(msg);
+      return;
+    }
+
     const vipBonus = order.vipTierId
       ? VIP_TIERS.find((t) => t.id === order.vipTierId)?.coinsBonus || 0
       : 0;
@@ -674,34 +683,59 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             ? 25000
             : Math.round(order.amount * 25)));
 
-    await approvePendingPayment(
-      order.id,
-      order.userId,
-      coinsToAdd,
-      order.vipTierId,
-      order.durationDays,
-      order.offerType
-    );
-    setPendingPayments((prev) =>
-      prev.map((p) => (p.id === order.id ? { ...p, status: 'approved' } : p))
-    );
-    showNotification(
-      order.vipTierId
-        ? `تمت الموافقة وتفعيل ترقية ${order.itemName || order.vipTierId}${coinsToAdd > 0 ? ` + ${coinsToAdd.toLocaleString()} كوينز` : ''} بنجاح! 👑`
-        : `تمت الموافقة وإيداع +${coinsToAdd.toLocaleString()} كوينز في حساب العضو بنجاح! 🪙`
-    );
+    try {
+      await approvePendingPayment(
+        order.id,
+        cleanUserId,
+        coinsToAdd,
+        order.vipTierId,
+        order.durationDays,
+        order.offerType,
+        {
+          id: currentUser.id,
+          name: currentUser.name,
+          avatar: currentUser.avatar,
+        }
+      );
+      setPendingPayments((prev) =>
+        prev.map((p) => (p.id === order.id ? { ...p, status: 'approved' } : p))
+      );
+      showNotification(
+        order.vipTierId
+          ? `تمت الموافقة وتفعيل ترقية ${order.itemName || order.vipTierId}${coinsToAdd > 0 ? ` + ${coinsToAdd.toLocaleString()} كوينز` : ''} بنجاح! 👑`
+          : `تمت الموافقة وإيداع +${coinsToAdd.toLocaleString()} كوينز في حساب العضو بنجاح! 🪙`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر حفظ اعتماد الطلب والترقية في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   const handleRejectPayment = async (orderId: string) => {
-    await rejectPendingPayment(orderId);
-    setPendingPayments((prev) =>
-      prev.map((p) => (p.id === orderId ? { ...p, status: 'rejected' } : p))
-    );
-    showNotification('تم رفض طلب الشحن.');
+    try {
+      await rejectPendingPayment(orderId);
+      setPendingPayments((prev) =>
+        prev.map((p) => (p.id === orderId ? { ...p, status: 'rejected' } : p))
+      );
+      showNotification('تم رفض طلب الشحن.');
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر رفض الطلب';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   // Upgrade User VIP / Admin Tier
   const handleSetRole = async (targetUser: User, newRole: UserRole, badgeName: string) => {
+    const cleanTargetId = String(targetUser?.id || '').trim();
+    if (!cleanTargetId || cleanTargetId.includes('/')) {
+      const msg = 'معرف العضو غير صالح — تعذر تعديل الرتبة';
+      toast.error(msg);
+      showNotification(msg);
+      return;
+    }
+
     const frameStyle =
       newRole === 'owner'
         ? 'border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.85)]'
@@ -717,27 +751,46 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         ? 'border-orange-400 shadow-[0_0_12px_rgba(249,115,22,0.5)]'
         : '';
 
+    const rankMeta = getRankDisplayMeta(newRole);
+    const resolvedRank =
+      badgeName ||
+      (newRole === 'owner'
+        ? 'المالك 👑'
+        : newRole === 'admin'
+        ? 'مشرف عام 🛡️'
+        : newRole === 'member'
+        ? 'عضو'
+        : 'زائر');
+
     const updates: Partial<User> = {
       role: newRole,
+      rank: resolvedRank,
       vipBadge: badgeName,
+      nameColor: rankMeta.nameColorClass,
       frameStyle,
     };
 
-    await adminUpdateUser(targetUser.id, updates, {
-      actorId: currentUser.id,
-      actorName: currentUser.name,
-      actorAvatar: currentUser.avatar,
-      targetUserName: targetUser.name,
-      actionType: 'role_change',
-      reason: badgeName || newRole,
-    });
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(
-      newRole === 'member'
-        ? `تم تعيين ${targetUser.name} كعضو عادي`
-        : `تمت ترقية ${targetUser.name} إلى ${badgeName} بنجاح! ⭐`
-    );
+    try {
+      await adminUpdateUser(cleanTargetId, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: 'role_change',
+        reason: badgeName || newRole,
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === cleanTargetId ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: cleanTargetId, ...updates });
+      showNotification(
+        newRole === 'member'
+          ? `تم تعيين ${targetUser.name} كعضو عادي`
+          : `تمت ترقية ${targetUser.name} إلى ${badgeName || resolvedRank} بنجاح! ⭐`
+      );
+    } catch (err: any) {
+      const msg = err?.message || `تعذر حفظ ترقية ${targetUser.name} في قاعدة البيانات`;
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   const isMemberBannedNow = (u: User): boolean =>
@@ -745,31 +798,47 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Permanent Ban / Unban
   const handleToggleBan = async (targetUser: User, reason?: string) => {
+    const cleanTargetId = String(targetUser?.id || '').trim();
+    if (!cleanTargetId || cleanTargetId.includes('/')) {
+      toast.error('معرف العضو غير صالح');
+      return;
+    }
     const currentlyBanned = isMemberBannedNow(targetUser);
     const finalReason = reason?.trim() || 'مخالفة قوانين المنصة';
     const updates: Partial<User> = currentlyBanned
       ? { isBanned: false, bannedUntil: null, banReason: '' }
       : { isBanned: true, bannedUntil: null, banReason: finalReason };
 
-    await adminUpdateUser(targetUser.id, updates, {
-      actorId: currentUser.id,
-      actorName: currentUser.name,
-      actorAvatar: currentUser.avatar,
-      targetUserName: targetUser.name,
-      actionType: currentlyBanned ? 'unban_user' : 'ban_user',
-      reason: currentlyBanned ? 'فك حظر من الإدارة' : finalReason,
-    });
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(
-      !currentlyBanned
-        ? `تم حظر ${targetUser.name} من المنصة فورياً 🚫`
-        : `تم فك حظر ${targetUser.name} بنجاح ✅`
-    );
+    try {
+      await adminUpdateUser(cleanTargetId, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: currentlyBanned ? 'unban_user' : 'ban_user',
+        reason: currentlyBanned ? 'فك حظر من الإدارة' : finalReason,
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === cleanTargetId ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: cleanTargetId, ...updates });
+      showNotification(
+        !currentlyBanned
+          ? `تم حظر ${targetUser.name} من المنصة فورياً 🚫`
+          : `تم فك حظر ${targetUser.name} بنجاح ✅`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر تنفيذ إجراء الحظر في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   // Temporary Ban (1h / 24h / 7d)
   const handleTempBan = async (targetUser: User, durationMs: number, label: string, reason?: string) => {
+    const cleanTargetId = String(targetUser?.id || '').trim();
+    if (!cleanTargetId || cleanTargetId.includes('/')) {
+      toast.error('معرف العضو غير صالح');
+      return;
+    }
     const bannedUntil = Date.now() + durationMs;
     const finalReason = reason?.trim() || `حظر مؤقت (${label})`;
     const updates: Partial<User> = {
@@ -777,17 +846,23 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       bannedUntil,
       banReason: finalReason,
     };
-    await adminUpdateUser(targetUser.id, updates, {
-      actorId: currentUser.id,
-      actorName: currentUser.name,
-      actorAvatar: currentUser.avatar,
-      targetUserName: targetUser.name,
-      actionType: 'temp_ban_user',
-      reason: finalReason,
-    });
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(`تم حظر ${targetUser.name} مؤقتاً لمدة ${label} ⏳`);
+    try {
+      await adminUpdateUser(cleanTargetId, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: 'temp_ban_user',
+        reason: finalReason,
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === cleanTargetId ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: cleanTargetId, ...updates });
+      showNotification(`تم حظر ${targetUser.name} مؤقتاً لمدة ${label} ⏳`);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر تنفيذ الحظر المؤقت في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   // Open Full Member Editor Modal
@@ -846,42 +921,64 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Mute / Unmute
   const handleToggleMute = async (targetUser: User) => {
+    const cleanTargetId = String(targetUser?.id || '').trim();
+    if (!cleanTargetId || cleanTargetId.includes('/')) {
+      toast.error('معرف العضو غير صالح');
+      return;
+    }
     const isNowMuted = !targetUser.isMuted;
     const updates = { isMuted: isNowMuted };
 
-    await adminUpdateUser(targetUser.id, updates, {
-      actorId: currentUser.id,
-      actorName: currentUser.name,
-      actorAvatar: currentUser.avatar,
-      targetUserName: targetUser.name,
-      actionType: isNowMuted ? 'mute_user' : 'unmute_user',
-      reason: isNowMuted ? 'كتم فوري من لوحة الإدارة' : 'فك الكتم من الإدارة',
-    });
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(
-      isNowMuted ? `تم كتم صوت ورسائل ${targetUser.name} 🔇` : `تم إلغاء كتم ${targetUser.name} 🔊`
-    );
+    try {
+      await adminUpdateUser(cleanTargetId, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: isNowMuted ? 'mute_user' : 'unmute_user',
+        reason: isNowMuted ? 'كتم فوري من لوحة الإدارة' : 'فك الكتم من الإدارة',
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === cleanTargetId ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: cleanTargetId, ...updates });
+      showNotification(
+        isNowMuted ? `تم كتم صوت ورسائل ${targetUser.name} 🔇` : `تم إلغاء كتم ${targetUser.name} 🔊`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر تنفيذ إجراء الكتم في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   // Toggle Verified Account Blue Check (Primary Owner Only)
   const handleToggleVerified = async (targetUser: User) => {
     if (!isPrimaryOwner) return;
+    const cleanTargetId = String(targetUser?.id || '').trim();
+    if (!cleanTargetId || cleanTargetId.includes('/')) {
+      toast.error('معرف العضو غير صالح');
+      return;
+    }
     const isNowVerified = !targetUser.verified;
     const updates = { verified: isNowVerified };
 
-    await adminUpdateUser(targetUser.id, updates, {
-      actorId: currentUser.id,
-      actorName: currentUser.name,
-      actorAvatar: currentUser.avatar,
-      targetUserName: targetUser.name,
-      actionType: 'verify_badge',
-    });
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(
-      isNowVerified ? `تم توثيق حساب ${targetUser.name} بشارة الزرقاء ✓` : `تم إلغاء توثيق حساب ${targetUser.name}`
-    );
+    try {
+      await adminUpdateUser(cleanTargetId, updates, {
+        actorId: currentUser.id,
+        actorName: currentUser.name,
+        actorAvatar: currentUser.avatar,
+        targetUserName: targetUser.name,
+        actionType: 'verify_badge',
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === cleanTargetId ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: cleanTargetId, ...updates });
+      showNotification(
+        isNowVerified ? `تم توثيق حساب ${targetUser.name} بشارة الزرقاء ✓` : `تم إلغاء توثيق حساب ${targetUser.name}`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر حفظ شارة التوثيق في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
+    }
   };
 
   // Backup Create / Restore Handlers (Primary Owner Only)

@@ -317,26 +317,44 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       description: `خصم ${isOwner ? 0 : gift.cost} كوينز من رصيدك`
     });
 
-    sendDirectMessage(currentUser.id, activeContact.id, {
+    const giftNow = Date.now();
+    const giftTempId = `dm_gift_${giftNow}_${Math.random().toString(36).slice(2, 7)}`;
+    const giftMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
+      id: giftTempId,
+      tempId: giftTempId,
+      clientId: giftTempId,
+      roomId: getConversationId(currentUser.id, activeContact.id),
       senderId: currentUser.id,
       senderName: currentUser.name,
       senderAvatar: currentUser.avatar,
       senderRole: currentUser.role,
       senderVipBadge: currentUser.vipBadge,
+      recipientId: activeContact.id,
+      receiverId: activeContact.id,
       recipientName: activeContact.name,
       recipientAvatar: activeContact.avatar,
       recipientSessionId: getActivePeerSessionId(),
       type: 'gift',
       content: `أرسل هدية ${gift.name} بقيمة ${gift.cost} كوينز!`,
+      text: `أرسل هدية ${gift.name} بقيمة ${gift.cost} كوينز!`,
       gift: {
         giftId: gift.id,
         name: gift.name,
         icon: gift.icon,
         cost: gift.cost,
         recipientName: activeContact.name,
-      }
-    }).catch((err) => {
+      },
+      createdAt: giftNow,
+      timestamp: giftNow,
+      isRead: false,
+      status: 'sent',
+    };
+    isNearBottomRef.current = true;
+    setMessages(prev => [...prev, giftMsg as Message]);
+
+    sendDirectMessage(currentUser.id, activeContact.id, giftMsg).catch((err) => {
       console.warn('Direct gift send error:', err);
+      setMessages(prev => prev.map(m => (m.id === giftTempId || m.tempId === giftTempId ? { ...m, status: 'failed' } : m)));
       toast.error('تعذر إرسال الهدية في المحادثة الخاصة');
     });
 
@@ -512,7 +530,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           });
           if (retainedOptimistic.length === 0) return next;
           return [...next, ...retainedOptimistic].sort(
-            (a, b) => Number(a.timestamp || a.createdAt || 0) - Number(b.timestamp || b.createdAt || 0)
+            (a, b) => Number(a.createdAt || a.timestamp || 0) - Number(b.createdAt || b.timestamp || 0)
           );
         });
 
@@ -1042,7 +1060,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         setMessages(prev => prev.map(m => (m.id === tempId || m.tempId === tempId) ? { ...m, uploadProgress: scaled } : m));
       });
       sounds.playMessageSent();
-      const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+      const sendNow = Date.now();
+      const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
         id: tempId,
         tempId,
         clientId: tempId,
@@ -1052,6 +1071,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         senderRole: currentUser.role,
         senderVipBadge: currentUser.vipBadge,
         recipientId: activeContact.id,
+        receiverId: activeContact.id,
         recipientName: activeContact.name,
         recipientAvatar: activeContact.avatar,
         recipientSessionId: getActivePeerSessionId(),
@@ -1061,7 +1081,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         imageUrl: mediaType === 'image' ? url : undefined,
         content: mediaType === 'video' ? '🎥 مقطع فيديو' : '🖼️ صورة مرفقة',
         text: mediaType === 'video' ? '🎥 مقطع فيديو' : '🖼️ صورة مرفقة',
-        timestamp: Date.now(),
+        createdAt: now,
+        timestamp: sendNow,
+        isRead: false,
         status: 'sent'
       };
       const sent = await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
@@ -1107,7 +1129,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         const locText = `📍 موقعي الحالي على الخريطة\nhttps://maps.google.com/?q=${lat},${lng}`;
         const now = Date.now();
         const tempId = `dm_loc_${now}_${Math.random().toString(36).slice(2, 7)}`;
-        const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+        const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
           id: tempId,
           tempId,
           clientId: tempId,
@@ -1118,6 +1140,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           senderRole: currentUser.role,
           senderVipBadge: currentUser.vipBadge,
           recipientId: activeContact.id,
+          receiverId: activeContact.id,
           recipientName: activeContact.name,
           recipientAvatar: activeContact.avatar,
           recipientSessionId: getActivePeerSessionId(),
@@ -1126,6 +1149,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           text: locText,
           createdAt: now,
           timestamp: now,
+          isRead: false,
           status: 'sent',
         };
         isNearBottomRef.current = true;
@@ -1135,6 +1159,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
           toast.success('تم إرسال موقعك الحالي بنجاح 📍');
         } catch {
+          setMessages((prev) => prev.map((m) => (m.id === tempId || m.tempId === tempId ? { ...m, status: 'failed' } : m)));
           toast.error('تعذر إرسال الموقع');
         }
       },
@@ -1228,7 +1253,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     }
 
     const tempId = `dm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+    const sentAt = Date.now();
+    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
       id: tempId,
       tempId,
       clientId: tempId,
@@ -1238,6 +1264,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       senderRole: currentUser.role,
       senderVipBadge: currentUser.vipBadge,
       recipientId: activeContact.id,
+      receiverId: activeContact.id,
       recipientName: activeContact.name,
       recipientAvatar: activeContact.avatar,
       recipientSessionId: getActivePeerSessionId(),
@@ -1245,8 +1272,9 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       content: content,
       text: content,
       replyTo: activeReply,
-      createdAt: Date.now(),
-      timestamp: Date.now(),
+      createdAt: sentAt,
+      timestamp: sentAt,
+      isRead: false,
       status: 'sent'
     };
 
@@ -1296,8 +1324,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       }));
     } catch (err) {
       console.warn('Direct message send failed:', err);
-      toast.error('تعذر إرسال الرسالة — اضغط على 🌍❌ لإعادة المحاولة');
-      setMessages(prev => prev.map(m => (m.id === tempId ? { ...m, status: 'failed' } : m)));
+      toast.error('تعذر حفظ وإرسال الرسالة — اضغط على 🌍❌ لإعادة المحاولة');
+      setMessages(prev => prev.map(m => (m.id === tempId || m.tempId === tempId ? { ...m, status: 'failed' } : m)));
     }
   };
 
@@ -1387,7 +1415,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     const now = Date.now();
     const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
     const convId = getConversationId(currentUser.id, activeContact.id);
-    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
       id: tempId,
       tempId,
       clientId: tempId,
@@ -1398,6 +1426,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       senderRole: currentUser.role,
       senderVipBadge: currentUser.vipBadge,
       recipientId: activeContact.id,
+      receiverId: activeContact.id,
       recipientName: activeContact.name,
       recipientAvatar: activeContact.avatar,
       recipientSessionId: getActivePeerSessionId(),
@@ -1408,6 +1437,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       text: `تسجيل صوتي (${durationSec} ثانية) 🎙️`,
       createdAt: now,
       timestamp: now,
+      isRead: false,
       status: 'sent'
     };
 
@@ -1437,7 +1467,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     const now = Date.now();
     const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
     const convId = getConversationId(currentUser.id, activeContact.id);
-    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string } = {
+    const newMsg: Partial<Message> & { recipientName?: string; recipientAvatar?: string; recipientSessionId?: string; receiverId?: string; isRead?: boolean } = {
       id: tempId,
       tempId,
       clientId: tempId,
@@ -1448,6 +1478,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       senderRole: currentUser.role,
       senderVipBadge: currentUser.vipBadge,
       recipientId: activeContact.id,
+      receiverId: activeContact.id,
       recipientName: activeContact.name,
       recipientAvatar: activeContact.avatar,
       recipientSessionId: getActivePeerSessionId(),
@@ -1457,6 +1488,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       audioDuration: 4,
       createdAt: now,
       timestamp: now,
+      isRead: false,
       status: 'sent'
     };
 

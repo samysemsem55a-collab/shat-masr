@@ -65,8 +65,17 @@ service cloud.firestore {
         && isValidBoundedText(data, 'country', 100)
         && isValidBoundedText(data, 'countryFlag', 16)
         && isValidBoundedText(data, 'role', 32)
+        && isValidBoundedText(data, 'rank', 80)
+        && isValidBoundedText(data, 'nameColor', 64)
         && isValidBoundedText(data, 'vipBadge', 64)
         && isValidBoundedText(data, 'frameStyle', 64)
+        && isValidBoundedText(data, 'banReason', 300)
+        && isValidBoundedText(data, 'muteReason', 300)
+        && isValidBoundedText(data, 'kickReason', 300)
+        && isValidOptionalNumber(data, 'bannedUntil')
+        && isValidOptionalNumber(data, 'mutedUntil')
+        && isValidOptionalNumber(data, 'warningsCount')
+        && isValidOptionalNumber(data, 'vipDurationDays')
         && isValidBoundedText(data, 'status', 24)
         && (!('role' in data) || data.role != 'super_admin')
         && (!('role' in data) || data.role != 'owner' || isVerifiedOwner());
@@ -190,11 +199,77 @@ service cloud.firestore {
         && isValidBoundedText(data, 'lastSenderName', 120);
     }
 
+    function isValidAdminLog(data) {
+      return data.size() <= 24
+        && isValidBoundedText(data, 'action', 64)
+        && isValidBoundedText(data, 'actorId', 160)
+        && isValidBoundedText(data, 'actorName', 120)
+        && isValidBoundedText(data, 'targetUserId', 160)
+        && isValidBoundedText(data, 'targetName', 120)
+        && isValidBoundedText(data, 'details', 1000)
+        && isValidOptionalNumber(data, 'timestamp')
+        && isValidOptionalNumber(data, 'createdAtMs');
+    }
+
+    function isValidPromotion(data) {
+      return data.size() <= 28
+        && isValidBoundedText(data, 'id', 200)
+        && isValidBoundedText(data, 'userId', 160)
+        && isValidBoundedText(data, 'userName', 120)
+        && isValidBoundedText(data, 'newRole', 48)
+        && isValidBoundedText(data, 'previousRole', 48)
+        && isValidBoundedText(data, 'rank', 80)
+        && isValidBoundedText(data, 'vipBadge', 64)
+        && isValidBoundedText(data, 'nameColor', 64)
+        && isValidBoundedText(data, 'frameStyle', 64)
+        && isValidBoundedText(data, 'actorId', 160)
+        && isValidBoundedText(data, 'actorName', 120)
+        && isValidBoundedText(data, 'source', 64)
+        && isValidOptionalNumber(data, 'createdAt');
+    }
+
+    function isValidSharedAppConfigDoc(docId, data) {
+      return (docId == 'owner_broadcast'
+          && data.size() <= 16
+          && isValidBoundedText(data, 'id', 160)
+          && isValidBoundedText(data, 'message', 1000)
+          && isValidBoundedText(data, 'senderId', 160)
+          && isValidBoundedText(data, 'senderName', 120)
+          && isValidOptionalBool(data, 'active')
+          && isValidOptionalNumber(data, 'timestamp'))
+        || (docId == 'admin_ticker'
+          && data.size() <= 16
+          && isValidBoundedText(data, 'id', 160)
+          && isValidBoundedText(data, 'text', 400)
+          && isValidBoundedText(data, 'category', 40)
+          && isValidBoundedText(data, 'senderName', 120)
+          && isValidOptionalBool(data, 'active')
+          && isValidOptionalNumber(data, 'createdAt'))
+        || (docId == 'banned_words'
+          && data.size() <= 8
+          && isValidBoundedText(data, 'updatedBy', 160)
+          && isValidOptionalNumber(data, 'updatedAt'));
+    }
+
     // 1. Immutable Owner Moderation Audit Logs (written strictly by verified Cloud Functions)
     match /owner_audit_logs/{logId} {
       allow get: if isVerifiedOwner() && isValidId(logId);
       allow list: if isVerifiedOwner();
       allow write: if false;
+    }
+
+    match /adminLogs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if isActiveRequest();
+      allow create, update: if isSignedIn() && isValidId(logId) && isValidAdminLog(incoming());
+      allow delete: if isVerifiedOwner();
+    }
+
+    match /promotions/{promoId} {
+      allow get: if isValidId(promoId);
+      allow list: if isActiveRequest();
+      allow create, update: if isSignedIn() && isValidId(promoId) && isValidPromotion(incoming());
+      allow delete: if isVerifiedOwner();
     }
 
     // 2. Users Directory (PII-free public profiles + strictly isolated subcollections)
@@ -423,7 +498,9 @@ service cloud.firestore {
     match /app_config/{docId} {
       allow get: if isValidId(docId);
       allow list: if isActiveRequest();
-      allow write: if isVerifiedOwner();
+      allow create, update: if isVerifiedOwner()
+        || (isSignedIn() && isValidId(docId) && isValidSharedAppConfigDoc(docId, incoming()));
+      allow delete: if isVerifiedOwner();
     }
 
     // 6. Chat Rooms, Messages & Room Presence

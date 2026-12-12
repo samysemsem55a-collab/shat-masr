@@ -13,8 +13,8 @@ import {
   refreshLudoMatchmakingHeartbeat,
   tryPairWithWaitingLudoPlayer,
 } from './ludoService';
-import { useLudoMatchmakingQueue } from './useLudoHooks';
-import { ActiveLudoRef, LudoMatchmakingQueueEntry, LudoPlayerCount } from './types';
+import { useLudoMatchmakingQueue, useStartedRandomLudoRooms } from './useLudoHooks';
+import { ActiveLudoRef, LudoMatchmakingQueueEntry, LudoMatchState, LudoPlayerCount } from './types';
 
 interface LudoControlMatchmakerProps {
   currentUser: User;
@@ -31,6 +31,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   const [isQueued, setIsQueued] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [isPairing, setIsPairing] = useState(false);
+  const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [opponentCount, setOpponentCount] = useState<1 | 2 | 3>(1);
   const desiredPlayerCount: LudoPlayerCount = (opponentCount + 1) as LudoPlayerCount;
   const desiredPlayerCountRef = useRef<LudoPlayerCount>(desiredPlayerCount);
@@ -124,6 +125,54 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
 
   useLudoMatchmakingQueue(Boolean(currentUser?.id), handleQueueUpdate);
 
+  const handleStartedRandomRoom = useCallback(
+    (room: LudoMatchState) => {
+      if (!room?.id || !room?.hostId) return;
+      if (!isQueuedRef.current && !isPairing) return;
+      if (consumedMatchIdsRef.current.has(room.id)) return;
+      consumedMatchIdsRef.current.add(room.id);
+      isQueuedRef.current = false;
+      queuedSinceRef.current = 0;
+      setIsQueued(false);
+      setIsPairing(false);
+      sounds.playLudoInvite();
+      const oppSeat = (room.seats || []).find((s) => s.playerType === 'human' && s.userId !== currentUser.id);
+      toast.success(
+        oppSeat?.name
+          ? `⚡ تم التوصيل مع ${oppSeat.name}! انطلقت الطاولة`
+          : '⚡ تم إيجاد منافس عشوائي! انطلقت الطاولة'
+      );
+      onMatchFound({
+        hostId: room.hostId,
+        matchId: room.id,
+      });
+    },
+    [currentUser.id, isPairing, onMatchFound]
+  );
+
+  useStartedRandomLudoRooms(
+    currentUser?.id,
+    Boolean(currentUser?.id && (isQueued || isPairing)),
+    queuedSinceRef.current || mountedAtRef.current,
+    handleStartedRandomRoom
+  );
+
+  useEffect(() => {
+    const onRequeue = () => {
+      const nowMs = getServerNowMs();
+      mountedAtRef.current = nowMs;
+      queuedSinceRef.current = nowMs;
+      isQueuedRef.current = true;
+      setIsPairing(false);
+      setSearchElapsedSec(0);
+      setIsQueued(true);
+    };
+    window.addEventListener('shatmasr:ludo_requeue', onRequeue);
+    return () => {
+      window.removeEventListener('shatmasr:ludo_requeue', onRequeue);
+    };
+  }, []);
+
   // Instant WebSocket LUDO_MATCHED handler so pairing opens board with zero delay
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -149,7 +198,17 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   }, [currentUser?.id, isPairing, onMatchFound]);
 
   useEffect(() => {
-    if (!isQueued || !currentUser?.id) return;
+    if (!isQueued || !currentUser?.id) {
+      setSearchElapsedSec(0);
+      return;
+    }
+    if (!queuedSinceRef.current) {
+      queuedSinceRef.current = getServerNowMs();
+    }
+    const elapsedTimer = setInterval(() => {
+      const startMs = queuedSinceRef.current || getServerNowMs();
+      setSearchElapsedSec(Math.max(0, Math.floor((getServerNowMs() - startMs) / 1000)));
+    }, 1000);
     const heartbeatTimer = setInterval(() => {
       refreshLudoMatchmakingHeartbeat(currentUser.id).catch(() => {});
     }, 12000);
@@ -165,6 +224,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       }
     }, 2200);
     return () => {
+      clearInterval(elapsedTimer);
       clearInterval(heartbeatTimer);
       clearInterval(pairFallbackTimer);
     };
@@ -315,10 +375,21 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
 
       {isQueued && (
         <div className="px-3 py-2 rounded-xl bg-cyan-500/15 border border-cyan-300/35 flex items-center justify-between gap-2 text-[11px] font-bold text-cyan-100">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300 shrink-0" />
-            <span>أنت الآن في طابور الكنترول ({desiredPlayerCount} لاعبين) — سيتم توصيلك فور انضمام المنافسين!</span>
+            <span className="truncate">
+              {searchElapsedSec >= 30
+                ? `لسه بندور... (${desiredPlayerCount} لاعبين)`
+                : `جاري البحث عن خصم... (${desiredPlayerCount} لاعبين)`}
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={handleToggleQueue}
+            className="px-2 py-1 rounded-lg bg-rose-500/90 hover:bg-rose-500 text-white text-[10px] font-black shrink-0 cursor-pointer"
+          >
+            إلغاء
+          </button>
         </div>
       )}
 

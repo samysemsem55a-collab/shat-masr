@@ -19,7 +19,8 @@ import {
   ShieldAlert,
   X,
   Share2,
-  Search
+  Search,
+  Loader2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { User } from '../../types/chat';
@@ -60,7 +61,9 @@ import {
   rotateCoords,
 } from './constants';
 import {
+  cancelLudoRoomBeforeStart,
   createLudoMatch,
+  joinLudoMatchmakingQueue,
   sendLudoInvite,
   sendLudoLiveEvent,
   sendLudoReaction,
@@ -72,6 +75,12 @@ import { LudoControlMatchmaker } from './LudoControlMatchmaker';
 import { useAdaptiveRefreshRate } from '../../utils/adaptiveRefresh';
 
 export type { ActiveLudoRef, PendingLudoStartRequest };
+
+const isMatchPlaying = (status?: LudoMatchState['status']): boolean =>
+  status === 'playing' || status === 'started';
+
+const isMatchWaiting = (status?: LudoMatchState['status']): boolean =>
+  status === 'lobby' || status === 'waiting';
 
 const FUNNY_LUDO_CAPTURE_REACTIONS: Array<{ emoji: string; boardLabel: string; chatLabel: string }> = [
   { emoji: '🤣', boardLabel: '🤣 باي باي يا نجم!', chatLabel: 'باي باي يا نجم! رجعت البيت 😂' },
@@ -931,6 +940,36 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   useLudoMatchSubscription(onlineHostRef?.hostId, onlineHostRef?.matchId, (match) => {
     if (!match) return;
 
+    if (match.status === 'cancelled') {
+      if (botTimerRef.current) clearTimeout(botTimerRef.current);
+      if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
+      if (remoteRollTimeoutRef.current) clearTimeout(remoteRollTimeoutRef.current);
+      clearStepTimers();
+      stopLudoMic();
+      setIsRolling(false);
+      setIsStepping(false);
+      setSteppingTokens({});
+      setVerifiedWinCoins(0);
+      setActiveMatch(null);
+      setOnlineHostRef(null);
+      setShowInvitePicker(false);
+      setInvitedTargetIds(new Set());
+
+      if (match.cancelledBy !== currentUser.id) {
+        const isRandomRoom = match.type === 'random' || match.matchSource === 'random_control';
+        if (isRandomRoom) {
+          toast.info('غادر الخصم قبل بدء اللعب — تمت إعادتك لقائمة البحث عن خصم');
+          joinLudoMatchmakingQueue(currentUser, match.wager || 0, match.playerCount || 2).catch(() => {});
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('shatmasr:ludo_requeue'));
+          }
+        } else {
+          toast.info('غادر اللاعب قبل بدء اللعب');
+        }
+      }
+      return;
+    }
+
     const prev = prevCommittedTokensRef.current;
     if (prev && match.tokens) {
       let remoteMoved: { color: LudoColor; tokenIdx: number; from: number; to: number } | null = null;
@@ -977,6 +1016,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   useEffect(() => {
     if (!externalLudoMatchRef) return;
     setMatchMode('online');
+    setActiveMatch((prev) => (prev?.id === externalLudoMatchRef.matchId ? prev : null));
     setOnlineHostRef(externalLudoMatchRef);
     onConsumeExternalLudoMatchRef?.();
   }, [externalLudoMatchRef, onConsumeExternalLudoMatchRef]);
@@ -1197,11 +1237,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     }
     const match: LudoMatchState = {
       id: matchId,
+      roomId: matchId,
       hostId: currentUser.id,
       hostName: currentUser.name,
       playerCount: count,
       wager: activeWager,
-      status: 'lobby',
+      status: 'waiting',
+      type: 'invite',
+      players: [currentUser.id],
+      matchSource: 'invite',
       seats,
       tokens: createInitialTokens(),
       turnIndex: 0,
@@ -1242,7 +1286,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     if (
       activeMatch &&
       matchMode === 'online' &&
-      activeMatch.status === 'lobby' &&
+      isMatchWaiting(activeMatch.status) &&
       activeMatch.hostId === currentUser.id
     ) {
       return activeMatch;
@@ -1303,7 +1347,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const hasOpenLobby = Boolean(
       activeMatch &&
       matchMode === 'online' &&
-      activeMatch.status === 'lobby' &&
+      isMatchWaiting(activeMatch.status) &&
       activeMatch.hostId === currentUser.id
     );
     let lobby = hasOpenLobby
@@ -1313,7 +1357,6 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
     const seatIdx = lobby.seats.findIndex((s, i) => i > 0 && !s.joined && !s.userId);
     const chosenSeat = seatIdx >= 0 ? lobby.seats[seatIdx] : lobby.seats[1];
-    const writes: Promise<unknown>[] = [];
 
     if (seatIdx >= 0) {
       const updatedSeats = lobby.seats.map((s, idx) =>
@@ -1328,23 +1371,18 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             }
           : s
       );
-      lobby = { ...lobby, seats: updatedSeats };
+      const updatedPlayers = Array.from(
+        new Set([...(lobby.players || [lobby.hostId]), lobby.hostId, target.id])
+      );
+      lobby = { ...lobby, seats: updatedSeats, players: updatedPlayers };
       if (hasOpenLobby) {
         setActiveMatch(lobby);
       }
-      writes.push(updateLudoMatch(lobby.hostId, lobby.id, { seats: updatedSeats }));
+      await updateLudoMatch(lobby.hostId, lobby.id, {
+        seats: updatedSeats,
+        players: updatedPlayers,
+      });
     }
-
-    writes.push(
-      sendLudoInvite({
-        matchId: lobby.id,
-        hostUser: currentUser,
-        targetUserId: target.id,
-        seatColor: chosenSeat?.color || 'yellow',
-        playerCount: lobby.playerCount,
-        wager: lobby.wager,
-      })
-    );
 
     setInvitedTargetIds((prev) => new Set([...prev, target.id]));
     toast.success(
@@ -1356,7 +1394,15 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       setShowInvitePicker(false);
       onCloseWindow();
     }
-    await Promise.all(writes);
+
+    await sendLudoInvite({
+      matchId: lobby.id,
+      hostUser: currentUser,
+      targetUserId: target.id,
+      seatColor: chosenSeat?.color || 'yellow',
+      playerCount: lobby.playerCount,
+      wager: lobby.wager,
+    });
   };
 
   const fillEmptySeatsWithBotsAndStart = async () => {
@@ -1385,7 +1431,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     });
     const patch: Partial<LudoMatchState> = {
       seats: nextSeats,
-      status: 'playing',
+      status: 'started',
       turnIndex: 0,
       phase: 'roll',
       diceValue: null,
@@ -1439,7 +1485,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   );
   const isMyTurn = Boolean(
     activeMatch &&
-      activeMatch.status === 'playing' &&
+      isMatchPlaying(activeMatch.status) &&
       currentSeat &&
       !isCurrentSeatFinished &&
       currentSeat.playerType === 'human' &&
@@ -1449,7 +1495,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   const movableTokenIndices = useMemo(() => {
     if (
       !activeMatch ||
-      activeMatch.status !== 'playing' ||
+      !isMatchPlaying(activeMatch.status) ||
       activeMatch.phase !== 'move' ||
       !activeMatch.diceValue ||
       activeMatch.diceValue === 7 ||
@@ -1525,7 +1571,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const executeGolden7StrikeOpponent = (matchSnapshot: LudoMatchState) => {
-    if (isStepping || matchSnapshot.status !== 'playing' || matchSnapshot.diceValue !== 7) return;
+    if (isStepping || !isMatchPlaying(matchSnapshot.status) || matchSnapshot.diceValue !== 7) return;
     const seat = matchSnapshot.seats[matchSnapshot.turnIndex];
     if (!seat) return;
     const { strikeTarget } = getGolden7Capabilities(matchSnapshot);
@@ -1558,7 +1604,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const executeGolden7SafeJump = (matchSnapshot: LudoMatchState) => {
-    if (isStepping || matchSnapshot.status !== 'playing' || matchSnapshot.diceValue !== 7) return;
+    if (isStepping || !isMatchPlaying(matchSnapshot.status) || matchSnapshot.diceValue !== 7) return;
     const seat = matchSnapshot.seats[matchSnapshot.turnIndex];
     if (!seat) return;
     const { safeJumpTarget } = getGolden7Capabilities(matchSnapshot);
@@ -1778,7 +1824,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const performDiceRoll = (matchSnapshot: LudoMatchState) => {
-    if (isRolling || isStepping || matchSnapshot.status !== 'playing' || matchSnapshot.phase !== 'roll') return;
+    if (isRolling || isStepping || !isMatchPlaying(matchSnapshot.status) || matchSnapshot.phase !== 'roll') return;
     const seat = matchSnapshot.seats[matchSnapshot.turnIndex];
     if (!seat || (matchSnapshot.finishOrder || []).includes(seat.color)) return;
 
@@ -1949,7 +1995,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   useEffect(() => {
-    if (!activeMatch || activeMatch.status !== 'playing' || activeMatch.phase !== 'move') return;
+    if (!activeMatch || !isMatchPlaying(activeMatch.status) || activeMatch.phase !== 'move') return;
     if (!isMyTurn || isStepping || isRolling) return;
     if (!activeMatch.diceValue || activeMatch.diceValue === 7) return;
     if (movableTokenIndices.length === 0) return;
@@ -1973,7 +2019,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   }, [activeMatch, isMyTurn, isStepping, isRolling, movableTokenIndices]);
 
   useEffect(() => {
-    if (!activeMatch || activeMatch.status !== 'playing' || isStepping || isRolling) return;
+    if (!activeMatch || !isMatchPlaying(activeMatch.status) || isStepping || isRolling) return;
     if (matchMode === 'online' && activeMatch.hostId !== currentUser.id) return;
     const seat = activeMatch.seats[activeMatch.turnIndex];
     if (!seat) return;
@@ -2030,7 +2076,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
 
   // 60-second active turn countdown + automatic turn skip on timeout (with clean cleanup)
   useEffect(() => {
-    if (!activeMatch || activeMatch.status !== 'playing') {
+    if (!activeMatch || !isMatchPlaying(activeMatch.status)) {
       setTurnSecondsLeft(LUDO_TURN_SECONDS);
       return;
     }
@@ -2108,6 +2154,22 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   };
 
   const handleExitMatch = () => {
+    if (matchMode === 'online' && activeMatch && activeMatch.status !== 'finished' && activeMatch.status !== 'cancelled') {
+      const allTokensInYard = (activeMatch.seats || []).every((s) =>
+        (activeMatch.tokens?.[s.color] || []).every((p) => p === -1)
+      );
+      const isBeforePlayStart =
+        isMatchWaiting(activeMatch.status) ||
+        (isMatchPlaying(activeMatch.status) &&
+          activeMatch.diceValue === null &&
+          activeMatch.turnIndex === 0 &&
+          allTokensInYard);
+      if (isBeforePlayStart) {
+        cancelLudoRoomBeforeStart(activeMatch.id, activeMatch.hostId, currentUser.id).catch(() => {});
+      }
+    } else if (matchMode === 'online' && onlineHostRef && !activeMatch) {
+      cancelLudoRoomBeforeStart(onlineHostRef.matchId, onlineHostRef.hostId, currentUser.id).catch(() => {});
+    }
     if (botTimerRef.current) clearTimeout(botTimerRef.current);
     if (noMoveTimerRef.current) clearTimeout(noMoveTimerRef.current);
     if (remoteRollTimeoutRef.current) clearTimeout(remoteRollTimeoutRef.current);
@@ -2432,6 +2494,40 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     </div>
   );
 
+  if (!activeMatch && matchMode === 'online' && onlineHostRef) {
+    return (
+      <div
+        dir="rtl"
+        className={
+          fullWindow
+            ? 'w-full h-full flex flex-col items-center justify-center bg-[radial-gradient(circle_at_center,#1852bc_0%,#0c3178_56%,#061b48_100%)] p-6 text-white'
+            : 'rounded-2xl p-8 bg-gradient-to-br from-[#0b2f75] via-[#1448a8] to-[#082154] border-2 border-amber-300/60 text-white flex flex-col items-center justify-center shadow-xl'
+        }
+      >
+        <div className="w-full max-w-sm rounded-3xl bg-white/10 border border-amber-300/40 backdrop-blur-md p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
+          <LudoRoyalLogo className="w-16 h-16" />
+          <div className="flex items-center gap-2 text-base font-black text-amber-200">
+            <Loader2 className="w-5 h-5 animate-spin text-amber-300" />
+            <span>Joining game...</span>
+          </div>
+          <p className="text-xs font-bold text-sky-100/90">
+            جاري الانضمام لطاولة اللودو وتجهيز اللاعبين الآن...
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              handleExitMatch();
+              if (fullWindow) onCloseWindow?.();
+            }}
+            className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-black cursor-pointer transition"
+          >
+            إلغاء والرجوع
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!activeMatch) {
     return (
       <div
@@ -2577,7 +2673,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
     const finishOrder = Array.isArray(activeMatch.finishOrder) ? activeMatch.finishOrder : [];
     const finishRankIdx = finishOrder.indexOf(seat.color);
     const isFinishedSeat = finishRankIdx >= 0;
-    const isTurn = activeMatch.status === 'playing' && activeMatch.turnIndex === seatIdx && !isFinishedSeat;
+    const isTurn = isMatchPlaying(activeMatch.status) && activeMatch.turnIndex === seatIdx && !isFinishedSeat;
     const isSelfSeat = seat.userId === currentUser.id;
     const finishedCount = (activeMatch.tokens[seat.color] || []).filter((p) => p === 56).length;
     const isReacting = visibleReaction && visibleReaction.color === seat.color;
@@ -2968,7 +3064,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
           </span>
         </div>
 
-        {(!fullWindow || activeMatch.status === 'lobby') && (
+        {(!fullWindow || isMatchWaiting(activeMatch.status)) && (
           <div className="bg-gradient-to-l from-[#FFFBEB]/96 via-[#FEF9E7]/96 to-[#FFFDF5]/96 border border-amber-300/80 rounded-xl px-2.5 py-1.5 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0 text-slate-900">
             <div className="flex items-center gap-2 min-w-0">
               <LudoRoyalLogo className="w-7 h-7" />
@@ -3005,7 +3101,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             fullWindow
               ? {
                   width:
-                    activeMatch.status === 'lobby'
+                    isMatchWaiting(activeMatch.status)
                       ? 'min(calc(100vw - 24px), calc(100dvh - 405px), 380px)'
                       : 'min(calc(100vw - 24px), calc(100dvh - 345px), 392px)',
                   minWidth: '220px',
@@ -3023,7 +3119,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             const isInYard = token.progress < 0;
             const currentTurnColor = activeMatch.seats[activeMatch.turnIndex]?.color;
             const isActiveTurnToken =
-              activeMatch.status === 'playing' &&
+              isMatchPlaying(activeMatch.status) &&
               token.color === currentTurnColor &&
               !token.isInactiveSeat;
             const pinSizeClass = isInYard
@@ -3133,7 +3229,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       </div>
 
       <div className="w-full max-w-[450px] mx-auto space-y-1.5 shrink-0 overflow-visible relative z-30">
-        {activeMatch.status === 'playing' &&
+        {isMatchPlaying(activeMatch.status) &&
           activeMatch.phase === 'move' &&
           activeMatch.diceValue === 7 &&
           isMyTurn &&
