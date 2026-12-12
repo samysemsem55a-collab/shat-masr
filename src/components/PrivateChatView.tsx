@@ -387,6 +387,62 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     return () => unsub();
   }, [currentUser?.id, reconcileEpoch]);
 
+  const mergedChatsList = React.useMemo(() => {
+    const mergedChatsMap = new Map<string, any>();
+    const isValidPeer = (pid?: string | null) => {
+      const clean = String(pid || '').trim();
+      return Boolean(clean && clean !== 'null' && clean !== 'undefined' && clean !== 'usr' && clean !== currentUser.id);
+    };
+
+    recentChats.forEach((c) => {
+      if (!c || !isValidPeer(c.peerId)) return;
+      const peerId = String(c.peerId).trim();
+      const canonChatId = getConversationId(currentUser.id, peerId);
+      const existing = mergedChatsMap.get(peerId);
+      if (!existing || (c.lastTimestamp || 0) >= (existing.lastTimestamp || 0)) {
+        mergedChatsMap.set(peerId, {
+          ...existing,
+          ...c,
+          chatId: canonChatId,
+          peerId,
+          unreadCount: Math.max(Number(existing?.unreadCount) || 0, Number(c.unreadCount) || 0),
+        });
+      }
+    });
+
+    unreadMessagesBySender.forEach((u) => {
+      if (!u || !isValidPeer(u.senderId)) return;
+      const peerId = String(u.senderId).trim();
+      const canonChatId = getConversationId(currentUser.id, peerId);
+      const existing = mergedChatsMap.get(peerId);
+      const existingTs = existing?.lastTimestamp || 0;
+      if (!existing) {
+        mergedChatsMap.set(peerId, {
+          chatId: canonChatId,
+          peerId,
+          peerName: u.senderName,
+          peerAvatar: u.senderAvatar,
+          lastMessage: u.lastMessage,
+          lastTimestamp: u.lastTimestamp,
+          lastSenderId: peerId,
+          unreadCount: u.count,
+        });
+      } else if ((u.lastTimestamp || 0) >= existingTs) {
+        mergedChatsMap.set(peerId, {
+          ...existing,
+          chatId: canonChatId,
+          lastMessage: u.lastMessage || existing.lastMessage,
+          lastTimestamp: Math.max(u.lastTimestamp || 0, existingTs),
+          unreadCount: Math.max(Number(existing.unreadCount) || 0, u.count || 0),
+        });
+      }
+    });
+
+    return Array.from(mergedChatsMap.values()).sort(
+      (a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0)
+    );
+  }, [recentChats, unreadMessagesBySender, currentUser.id]);
+
   // 3. Handle External Navigation & Reconciliation from UserProfileModal / OnlineUsersModal / App
   useEffect(() => {
     if (targetUser && targetUser.id && targetUser.id !== currentUser.id) {
@@ -1693,7 +1749,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
               }`}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>المحادثات ({recentChats.length})</span>
+              <span>المحادثات ({mergedChatsList.length})</span>
             </button>
 
             <button
@@ -1725,39 +1781,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           </div>
 
           {/* Tab 1: Recent Active Direct Chats (DB + live unread WS/RTDB fallback) */}
-          {activeTab === 'chats' && (() => {
-            const mergedChatsMap = new Map<string, any>();
-            recentChats.forEach((c) => {
-              if (c?.peerId) mergedChatsMap.set(c.peerId, c);
-            });
-            unreadMessagesBySender.forEach((u) => {
-              if (!u?.senderId) return;
-              const existing = mergedChatsMap.get(u.senderId);
-              const existingTs = existing?.lastTimestamp || 0;
-              if (!existing) {
-                mergedChatsMap.set(u.senderId, {
-                  chatId: getConversationId(currentUser.id, u.senderId),
-                  peerId: u.senderId,
-                  peerName: u.senderName,
-                  peerAvatar: u.senderAvatar,
-                  lastMessage: u.lastMessage,
-                  lastTimestamp: u.lastTimestamp,
-                  lastSenderId: u.senderId,
-                  unreadCount: u.count,
-                });
-              } else if ((u.lastTimestamp || 0) >= existingTs) {
-                mergedChatsMap.set(u.senderId, {
-                  ...existing,
-                  lastMessage: u.lastMessage || existing.lastMessage,
-                  lastTimestamp: Math.max(u.lastTimestamp || 0, existingTs),
-                  unreadCount: Math.max(Number(existing.unreadCount) || 0, u.count || 0),
-                });
-              }
-            });
-            const mergedChatsList = Array.from(mergedChatsMap.values()).sort(
-              (a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0)
-            );
-            return (
+          {activeTab === 'chats' && (
             <div className={`space-y-2 flex-1 overflow-y-auto overscroll-contain ${isDrawer ? 'pb-4' : 'pb-[calc(64px+env(safe-area-inset-bottom,0px))]'}`}>
               {mergedChatsList.length === 0 ? (
                 <div className="p-8 text-center rounded-3xl bg-white border border-slate-200/90 space-y-3 mt-4 shadow-sm">
@@ -1893,8 +1917,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 })
               )}
             </div>
-            );
-          })()}
+          )}
 
           {/* Tab 2: Friends List (Connected to Firestore /users/{uid}/friends with onSnapshot) */}
           {activeTab === 'friends' && (

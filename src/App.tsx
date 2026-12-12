@@ -2064,6 +2064,20 @@ export default function App() {
   useEffect(() => {
     const getConvId = (u1: string, u2: string) => [u1, u2].sort().join('_');
 
+    const getDmNotifPrefs = (me: User) => {
+      let dmNotifsEnabled = me.notificationPrefs?.directMessages !== false;
+      let giftNotifsEnabled = me.notificationPrefs?.gifts !== false;
+      try {
+        const prefsRaw = localStorage.getItem(`user_notification_prefs_${me.id}`);
+        if (prefsRaw) {
+          const parsedPrefs = JSON.parse(prefsRaw);
+          dmNotifsEnabled = parsedPrefs.directMessages !== false;
+          giftNotifsEnabled = parsedPrefs.gifts !== false;
+        }
+      } catch {}
+      return { dmNotifsEnabled, giftNotifsEnabled };
+    };
+
     const handleIncomingDm = (rawMsg: any) => {
       if (!rawMsg) return;
       const me = currentUserRef.current;
@@ -2072,7 +2086,7 @@ export default function App() {
         rawMsg.receiverId === me.id ||
         (!!me.sessionId && (rawMsg.recipientId === me.sessionId || rawMsg.receiverId === me.sessionId));
 
-      if (rawMsg.senderId !== me.id && isForMe) {
+      if (rawMsg.senderId && rawMsg.senderId !== me.id && isForMe) {
         const convId = getConvId(me.id, rawMsg.senderId);
         if (rawMsg.id && rawMsg.senderId) {
           acknowledgePrivateMessageDelivered(convId, rawMsg.id).catch(() => {});
@@ -2084,6 +2098,10 @@ export default function App() {
           (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
           isInsidePrivateChatRef.current &&
           activePeerId === rawMsg.senderId;
+
+        if (isViewingThisSender) {
+          resetDirectChatUnreadInDB(me.id, rawMsg.senderId).catch(() => {});
+        }
 
         const rawPreviewCandidate =
           rawMsg.type === 'gift' && rawMsg.gift
@@ -2145,15 +2163,16 @@ export default function App() {
           const recentKey = `recent_direct_chats_${me.id}`;
           const savedRecent = localStorage.getItem(recentKey);
           const recents: any[] = savedRecent ? JSON.parse(savedRecent) : [];
+          const existingRecent = recents.find((c) => c.chatId === convId || c.peerId === rawMsg.senderId);
           const nextRecent = [
             {
               chatId: convId,
               peerId: rawMsg.senderId,
-              peerName: rawMsg.senderName || 'عضو شات مصر',
-              peerAvatar: rawMsg.senderAvatar || '',
+              peerName: rawMsg.senderName || existingRecent?.peerName || 'عضو شات مصر',
+              peerAvatar: rawMsg.senderAvatar || existingRecent?.peerAvatar || '',
               lastMessage: isCipher ? msgPreview : (rawMsg.content || rawMsg.text || msgPreview),
               lastTimestamp: rawMsg.timestamp || Date.now(),
-              unreadCount: isViewingThisSender ? 0 : 1,
+              unreadCount: isViewingThisSender ? 0 : (Number(existingRecent?.unreadCount) || 0) + 1,
               isOnline: true
             },
             ...recents.filter((c) => c.chatId !== convId && c.peerId !== rawMsg.senderId)
@@ -2161,17 +2180,7 @@ export default function App() {
           localStorage.setItem(recentKey, JSON.stringify(nextRecent.slice(0, 60)));
         } catch {}
 
-        // Check user notification preferences for DMs & Gifts
-        let dmNotifsEnabled = me.notificationPrefs?.directMessages !== false;
-        let giftNotifsEnabled = me.notificationPrefs?.gifts !== false;
-        try {
-          const prefsRaw = localStorage.getItem(`user_notification_prefs_${me.id}`);
-          if (prefsRaw) {
-            const parsedPrefs = JSON.parse(prefsRaw);
-            dmNotifsEnabled = parsedPrefs.directMessages !== false;
-            giftNotifsEnabled = parsedPrefs.gifts !== false;
-          }
-        } catch {}
+        const { dmNotifsEnabled, giftNotifsEnabled } = getDmNotifPrefs(me);
 
         const toastPayload = {
           senderId: rawMsg.senderId,
@@ -2271,88 +2280,127 @@ export default function App() {
     const unsubDm = realtimeSocket.subscribeToGlobalDirectMessages(handleIncomingDm);
 
     // 2. Real-time Firestore + RTDB Unread Counter listener (privateChats + user_direct_chats)
-    let unreadDbBaselineLoaded = false;
+    const mountTimeMs = Date.now();
+    const lastSeenCountBySender = new Map<string, number>();
+    const lastSeenMsgIdBySender = new Map<string, string>();
+    const pendingCipherBannerIds = new Set<string>();
+
     const unsubDbUnread = isProfileReady && currentUser.id
       ? subscribeToUnreadMessagesCount(currentUser.id, (records) => {
           const now = Date.now();
           const serverNow = getServerNowMs();
           if (now - recentlyClearedAllAtRef.current < 2500) return;
 
+          const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
+          const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+          const me = currentUserRef.current;
+          const { dmNotifsEnabled } = getDmNotifPrefs(me);
+
+          const activeRecordMap = new Map<string, typeof records[number]>();
+          const notificationsToFire: Array<{
+            id: string;
+            senderId: string;
+            senderName: string;
+            senderAvatar: string;
+            preview: string;
+          }> = [];
+          const cipherUpdates: Array<{ id: string; preview: string }> = [];
+          const activeSenderIds = new Set<string>();
+
+          records.forEach((rec) => {
+            if (!rec?.senderId || rec.senderId === currentUser.id) return;
+            const clearedAt = recentlyClearedPeerRef.current.get(rec.senderId) || 0;
+            if (now - clearedAt < 2500) return;
+            const isViewingPeer =
+              isAppVisible &&
+              (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
+              isInsidePrivateChatRef.current &&
+              activePeerId === rec.senderId;
+            if (isViewingPeer) {
+              resetDirectChatUnreadInDB(currentUser.id, rec.senderId).catch(() => {});
+              return;
+            }
+
+            activeSenderIds.add(rec.senderId);
+            activeRecordMap.set(rec.senderId, rec);
+
+            const msgIdKey = rec.lastMessageId || `dm_db_${rec.senderId}_${rec.lastTimestamp || 0}`;
+            const rawMsgText = String(rec.lastMessage || '').trim();
+            const isCipherPlaceholder = rawMsgText === '🔒 رسالة خاصة مشفرة';
+
+            if (!isCipherPlaceholder && rawMsgText && pendingCipherBannerIds.has(msgIdKey)) {
+              pendingCipherBannerIds.delete(msgIdKey);
+              cipherUpdates.push({ id: msgIdKey, preview: rawMsgText.slice(0, 90) });
+            }
+
+            const prevCount = lastSeenCountBySender.get(rec.senderId) ?? 0;
+            const prevMsgId = lastSeenMsgIdBySender.get(rec.senderId);
+            const isNewMsgId = Boolean(rec.lastMessageId && rec.lastMessageId !== prevMsgId);
+            const isCountIncreased = rec.count > prevCount;
+            const msgTs = rec.lastTimestamp || 0;
+            const ageMs = msgTs ? Math.abs(serverNow - msgTs) : 0;
+            const arrivedAroundOrAfterOpen =
+              !msgTs || msgTs >= mountTimeMs - 30000 || ageMs < 30000;
+            const isBrandNewLiveUpdate =
+              prevCount > 0 || prevMsgId !== undefined
+                ? (isNewMsgId || isCountIncreased)
+                : arrivedAroundOrAfterOpen;
+
+            lastSeenCountBySender.set(rec.senderId, rec.count);
+            if (rec.lastMessageId) {
+              lastSeenMsgIdBySender.set(rec.senderId, rec.lastMessageId);
+            }
+
+            if (
+              msgIdKey &&
+              isBrandNewLiveUpdate &&
+              !processedUnreadDmIdsRef.current.has(msgIdKey) &&
+              !processedBannerDmIdsRef.current.has(msgIdKey)
+            ) {
+              processedUnreadDmIdsRef.current.add(msgIdKey);
+              processedBannerDmIdsRef.current.add(msgIdKey);
+              if (dmNotifsEnabled) {
+                const safePreview = (!rawMsgText || isCipherPlaceholder ? 'رسالة جديدة' : rawMsgText).slice(0, 90);
+                if (isCipherPlaceholder) {
+                  pendingCipherBannerIds.add(msgIdKey);
+                }
+                notificationsToFire.push({
+                  id: msgIdKey,
+                  senderId: rec.senderId,
+                  senderName: rec.senderName || 'عضو شات مصر',
+                  senderAvatar: rec.senderAvatar || '',
+                  preview: safePreview,
+                });
+              }
+            } else if (msgIdKey && !isBrandNewLiveUpdate) {
+              processedUnreadDmIdsRef.current.add(msgIdKey);
+            }
+          });
+
+          // Prune senders who were marked read so subsequent messages trigger cleanly
+          Array.from(lastSeenCountBySender.keys()).forEach((sid) => {
+            if (!activeSenderIds.has(sid)) {
+              lastSeenCountBySender.delete(sid);
+              lastSeenMsgIdBySender.delete(sid);
+            }
+          });
+
           setUnreadSendersMap((prev) => {
             const next: Record<string, UnreadSenderSummary> = {};
             const dbIds = new Set<string>();
 
-            records.forEach((rec) => {
-              const clearedAt = recentlyClearedPeerRef.current.get(rec.senderId) || 0;
-              if (now - clearedAt < 2500) return;
-              const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
-              const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
-              const isViewingPeer =
-                isAppVisible &&
-                (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
-                isInsidePrivateChatRef.current &&
-                activePeerId === rec.senderId;
-              if (isViewingPeer) return;
-
-              dbIds.add(rec.senderId);
-              const prevEntry = prev[rec.senderId];
-              next[rec.senderId] = {
-                senderId: rec.senderId,
+            activeRecordMap.forEach((rec, senderId) => {
+              dbIds.add(senderId);
+              const prevEntry = prev[senderId];
+              next[senderId] = {
+                senderId,
                 senderName: rec.senderName || prevEntry?.senderName || 'عضو شات مصر',
                 senderAvatar: rec.senderAvatar || prevEntry?.senderAvatar || '',
                 count: rec.count,
                 lastMessage: rec.lastMessage || prevEntry?.lastMessage || 'رسالة خاصة',
                 lastTimestamp: Math.max(rec.lastTimestamp || 0, prevEntry?.lastTimestamp || 0)
               };
-
-              // Sound cue + top banner + browser notification when a brand-new message arrives via RTDB/Firestore sync
-              const msgIdKey = rec.lastMessageId || `dm_db_${rec.senderId}_${rec.lastTimestamp || 0}`;
-              const ageMs = Math.abs(serverNow - (rec.lastTimestamp || 0));
-              const isFreshMsg = !rec.lastTimestamp || ageMs < 120000;
-              const allowOnFirstHydrate = !unreadDbBaselineLoaded ? ageMs < 18000 : true;
-              if (
-                msgIdKey &&
-                allowOnFirstHydrate &&
-                isFreshMsg &&
-                !processedUnreadDmIdsRef.current.has(msgIdKey) &&
-                !processedBannerDmIdsRef.current.has(msgIdKey)
-              ) {
-                processedUnreadDmIdsRef.current.add(msgIdKey);
-                processedBannerDmIdsRef.current.add(msgIdKey);
-                const dmNotifsEnabled = currentUserRef.current.notificationPrefs?.directMessages !== false;
-                if (dmNotifsEnabled) {
-                  const senderDisplayName = rec.senderName || prevEntry?.senderName || 'عضو شات مصر';
-                  const senderAvatarUrl = rec.senderAvatar || prevEntry?.senderAvatar || '';
-                  const safePreview = (rec.lastMessage || prevEntry?.lastMessage || 'رسالة جديدة').trim().slice(0, 90);
-                  sounds.playPrivateMessageReceived();
-                  pushDmBanner({
-                    id: msgIdKey,
-                    senderId: rec.senderId,
-                    senderName: senderDisplayName,
-                    senderAvatar: senderAvatarUrl,
-                    preview: safePreview,
-                  });
-                  if (!processedBrowserNotifDmIdsRef.current.has(msgIdKey)) {
-                    processedBrowserNotifDmIdsRef.current.add(msgIdKey);
-                    triggerExternalBrowserNotification(
-                      `رسالة خاصة من ${senderDisplayName}`,
-                      safePreview,
-                      { senderId: rec.senderId },
-                      () =>
-                        handleOpenIncomingChat({
-                          senderId: rec.senderId,
-                          senderName: senderDisplayName,
-                          senderAvatar: senderAvatarUrl,
-                        })
-                    );
-                  }
-                }
-              } else if (!unreadDbBaselineLoaded && msgIdKey) {
-                processedUnreadDmIdsRef.current.add(msgIdKey);
-              }
             });
-
-            unreadDbBaselineLoaded = true;
 
             // Keep any live WS-only unread entries briefly while Firestore/RTDB sync catches up
             Object.entries(prev).forEach(([peerId, entry]) => {
@@ -2365,6 +2413,40 @@ export default function App() {
             });
 
             return next;
+          });
+
+          if (cipherUpdates.length > 0) {
+            setDmBannerList((prev) =>
+              prev.map((item) => {
+                const match = cipherUpdates.find((u) => u.id === item.id);
+                return match ? { ...item, preview: match.preview } : item;
+              })
+            );
+          }
+
+          notificationsToFire.forEach((notif) => {
+            sounds.playPrivateMessageReceived();
+            pushDmBanner({
+              id: notif.id,
+              senderId: notif.senderId,
+              senderName: notif.senderName,
+              senderAvatar: notif.senderAvatar,
+              preview: notif.preview,
+            });
+            if (!processedBrowserNotifDmIdsRef.current.has(notif.id)) {
+              processedBrowserNotifDmIdsRef.current.add(notif.id);
+              triggerExternalBrowserNotification(
+                `رسالة خاصة من ${notif.senderName}`,
+                notif.preview,
+                { senderId: notif.senderId },
+                () =>
+                  handleOpenIncomingChat({
+                    senderId: notif.senderId,
+                    senderName: notif.senderName,
+                    senderAvatar: notif.senderAvatar,
+                  })
+              );
+            }
           });
         })
       : () => {};

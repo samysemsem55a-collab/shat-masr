@@ -7179,7 +7179,23 @@ export async function logOutUser(): Promise<void> {
 // 14. DIRECT MESSAGING (Unified `privateChats/{chatId}/messages`)
 // ==========================================
 export function getConversationId(userId1: string, userId2: string): string {
-  return [userId1, userId2].sort().join('_');
+  return [String(userId1 || '').trim(), String(userId2 || '').trim()].sort().join('_');
+}
+
+export function convIdHasUser(convId: string, userId: string): boolean {
+  if (!convId || !userId) return false;
+  return convId.startsWith(`${userId}_`) || convId.endsWith(`_${userId}`);
+}
+
+export function extractPeerIdFromConvId(convId: string, currentUserId: string): string {
+  if (!convId || !currentUserId) return '';
+  if (convId.startsWith(`${currentUserId}_`)) {
+    return convId.slice(currentUserId.length + 1);
+  }
+  if (convId.endsWith(`_${currentUserId}`)) {
+    return convId.slice(0, convId.length - currentUserId.length - 1);
+  }
+  return '';
 }
 
 function mapFirestoreDirectMessage(
@@ -7262,7 +7278,7 @@ export function subscribeToDirectMessages(
         if (!m || !id || deletedIds.has(id)) return;
         const clientKey = m.tempId || m.clientId;
         const mappedRealId = clientKey ? tempIdToRealId.get(clientKey) : undefined;
-        if (mappedRealId && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
+        if (mappedRealId && mappedRealId !== id && (fsMsgsMap.has(mappedRealId) || rtdbMsgsMap.has(mappedRealId))) return;
         merged.set(id, mergeTwoMessages(merged.get(id), m));
       });
     });
@@ -7386,8 +7402,24 @@ export function subscribeToDirectMessages(
 
   if (rtdb) {
     try {
-      const dmRtdbQ = rtdbQuery(ref(rtdb, `privateMessages/${convId}`), orderByChild('createdAt'), limitToLast(initialLimit));
-      rtdbUnsub = onValue(dmRtdbQ, (snap) => parseRtdbDmSnap(snap, rtdbMsgsMap), () => {});
+      const dmRtdbRef = ref(rtdb, `privateMessages/${convId}`);
+      const dmRtdbQ = rtdbQuery(dmRtdbRef, orderByChild('createdAt'), limitToLast(initialLimit));
+      let rtdbFallbackAttached = false;
+      rtdbUnsub = onValue(
+        dmRtdbQ,
+        (snap) => parseRtdbDmSnap(snap, rtdbMsgsMap),
+        () => {
+          if (disposed || rtdbFallbackAttached) return;
+          rtdbFallbackAttached = true;
+          try {
+            rtdbUnsub = onValue(
+              dmRtdbRef,
+              (snap) => parseRtdbDmSnap(snap, rtdbMsgsMap),
+              () => {}
+            );
+          } catch {}
+        }
+      );
     } catch {}
   }
 
@@ -7396,74 +7428,86 @@ export function subscribeToDirectMessages(
   if (db) {
     try {
       const msgsCol = collection(db, 'privateChats', convId, 'messages');
-      const dmQuery = query(msgsCol, orderBy('createdAt', 'desc'), limit(initialLimit));
-      firestoreUnsub = onSnapshot(
-        dmQuery,
-        (snapshot) => {
-          if (snapshot.metadata?.fromCache && snapshot.empty && (fsMsgsMap.size > 0 || rtdbMsgsMap.size > 0 || wsMsgsMap.size > 0)) {
+      const handleFsDmSnapshot = (snapshot: any, reversed: boolean) => {
+        if (snapshot.metadata?.fromCache && snapshot.empty && (fsMsgsMap.size > 0 || rtdbMsgsMap.size > 0 || wsMsgsMap.size > 0)) {
+          return;
+        }
+        const nextFsIds = new Set<string>();
+        fsMsgsMap.clear();
+
+        const orderedDocs = reversed ? [...snapshot.docs].reverse() : [...snapshot.docs];
+        let oldestServerTs = Infinity;
+        let dmCleanupCount = 0;
+
+        orderedDocs.forEach((docSnap: any) => {
+          const msgItem = mapFirestoreDirectMessage(docSnap);
+          if (deletedIds.has(msgItem.id)) return;
+          if (isMsgExpired(msgItem, DM_MESSAGE_TTL_MS)) {
+            localMsgsMap.delete(msgItem.id);
+            wsMsgsMap.delete(msgItem.id);
+            rtdbMsgsMap.delete(msgItem.id);
+            if (!snapshot.metadata?.fromCache && dmCleanupCount < 4) {
+              dmCleanupCount++;
+              deleteDoc(doc(db!, 'privateChats', convId, 'messages', msgItem.id)).catch(() => {});
+            }
             return;
           }
-          const nextFsIds = new Set<string>();
-          fsMsgsMap.clear();
-
-          const orderedDocs = [...snapshot.docs].reverse();
-          let oldestServerTs = Infinity;
-          let dmCleanupCount = 0;
-
-          orderedDocs.forEach((docSnap) => {
-            const msgItem = mapFirestoreDirectMessage(docSnap);
-            if (deletedIds.has(msgItem.id)) return;
-            if (isMsgExpired(msgItem, DM_MESSAGE_TTL_MS)) {
-              localMsgsMap.delete(msgItem.id);
-              wsMsgsMap.delete(msgItem.id);
-              rtdbMsgsMap.delete(msgItem.id);
-              if (!snapshot.metadata?.fromCache && dmCleanupCount < 4) {
-                dmCleanupCount++;
-                deleteDoc(doc(db!, 'privateChats', convId, 'messages', msgItem.id)).catch(() => {});
-              }
-              return;
-            }
-            nextFsIds.add(msgItem.id);
-            const itemTs = msgItem.createdAt || msgItem.timestamp || 0;
-            if (itemTs > 0 && itemTs < oldestServerTs) oldestServerTs = itemTs;
-            if (msgItem.tempId) {
-              tempIdToRealId.set(msgItem.tempId, msgItem.id);
-              localMsgsMap.delete(msgItem.tempId);
-            }
-            if (msgItem.clientId && msgItem.clientId !== msgItem.tempId) {
-              tempIdToRealId.set(msgItem.clientId, msgItem.id);
-              localMsgsMap.delete(msgItem.clientId);
-            }
-            if (msgItem.senderId !== userId1 && msgItem.status === 'sent') {
-              acknowledgePrivateMessageDelivered(convId, msgItem.id).catch(() => {});
-            }
-            fsMsgsMap.set(msgItem.id, msgItem);
-          });
-
-          if (!snapshot.metadata.fromCache) {
-            const nowMs = Date.now();
-            seenFsIds.forEach((oldId) => {
-              if (!nextFsIds.has(oldId) && snapshot.docs.length < initialLimit) {
-                localMsgsMap.delete(oldId);
-                wsMsgsMap.delete(oldId);
-              }
-            });
-            Array.from(localMsgsMap.entries()).forEach(([localId, localMsg]) => {
-              if (nextFsIds.has(localId)) return;
-              if (wsMsgsMap.has(localId) || rtdbMsgsMap.has(localId)) return;
-              if (localMsg.status === 'pending_offline' || localMsg.status === 'failed') return;
-              const localTs = localMsg.createdAt || localMsg.timestamp || 0;
-              if (localTs > 0 && nowMs - localTs < 20000) return;
-              if (seenFsIds.has(localId) && (snapshot.docs.length < initialLimit || localTs >= oldestServerTs)) {
-                localMsgsMap.delete(localId);
-              }
-            });
-            seenFsIds = nextFsIds;
+          nextFsIds.add(msgItem.id);
+          const itemTs = msgItem.createdAt || msgItem.timestamp || 0;
+          if (itemTs > 0 && itemTs < oldestServerTs) oldestServerTs = itemTs;
+          if (msgItem.tempId) {
+            tempIdToRealId.set(msgItem.tempId, msgItem.id);
+            localMsgsMap.delete(msgItem.tempId);
           }
-          emit({ fromFirestore: true, fromCache: snapshot.metadata.fromCache });
-        },
+          if (msgItem.clientId && msgItem.clientId !== msgItem.tempId) {
+            tempIdToRealId.set(msgItem.clientId, msgItem.id);
+            localMsgsMap.delete(msgItem.clientId);
+          }
+          if (msgItem.senderId !== userId1 && msgItem.status === 'sent') {
+            acknowledgePrivateMessageDelivered(convId, msgItem.id).catch(() => {});
+          }
+          fsMsgsMap.set(msgItem.id, msgItem);
+        });
+
+        if (!snapshot.metadata.fromCache) {
+          const nowMs = Date.now();
+          seenFsIds.forEach((oldId) => {
+            if (!nextFsIds.has(oldId) && snapshot.docs.length < initialLimit) {
+              localMsgsMap.delete(oldId);
+              wsMsgsMap.delete(oldId);
+            }
+          });
+          Array.from(localMsgsMap.entries()).forEach(([localId, localMsg]) => {
+            if (nextFsIds.has(localId)) return;
+            if (wsMsgsMap.has(localId) || rtdbMsgsMap.has(localId)) return;
+            if (localMsg.status === 'pending_offline' || localMsg.status === 'failed') return;
+            const localTs = localMsg.createdAt || localMsg.timestamp || 0;
+            if (localTs > 0 && nowMs - localTs < 20000) return;
+            if (seenFsIds.has(localId) && (snapshot.docs.length < initialLimit || localTs >= oldestServerTs)) {
+              localMsgsMap.delete(localId);
+            }
+          });
+          seenFsIds = nextFsIds;
+        }
+        emit({ fromFirestore: true, fromCache: snapshot.metadata.fromCache });
+      };
+
+      const dmQuery = query(msgsCol, orderBy('createdAt', 'desc'), limit(initialLimit));
+      let fsFallbackAttached = false;
+      firestoreUnsub = onSnapshot(
+        dmQuery,
+        (snapshot) => handleFsDmSnapshot(snapshot, true),
         (error) => {
           handleFirestoreError(error, OperationType.LIST, `privateChats/${convId}/messages`);
+          if (disposed || fsFallbackAttached) return;
+          fsFallbackAttached = true;
+          try {
+            firestoreUnsub = onSnapshot(
+              msgsCol,
+              (snapshot) => handleFsDmSnapshot(snapshot, false),
+              () => {}
+            );
+          } catch {}
         }
       );
     } catch (e) {
@@ -7474,10 +7518,12 @@ export function subscribeToDirectMessages(
   // 2. WebSocket instant incoming DM sync (covers open chat immediately)
   const ingestSocketDm = (incoming: Message, msgConvId?: string) => {
     if (!incoming || !incoming.id || deletedIds.has(incoming.id)) return;
+    const rawRecip = incoming.recipientId || (incoming as any).receiverId;
     const isDirectPairMatch =
       msgConvId === convId ||
-      (incoming.senderId === userId2 && (incoming.recipientId === userId1 || !incoming.recipientId)) ||
-      (incoming.senderId === userId1 && incoming.recipientId === userId2);
+      (Boolean(msgConvId) && convIdHasUser(msgConvId!, userId1) && convIdHasUser(msgConvId!, userId2)) ||
+      (incoming.senderId === userId2 && (rawRecip === userId1 || !rawRecip)) ||
+      (incoming.senderId === userId1 && rawRecip === userId2);
     if (!isDirectPairMatch) return;
     const normalized: Message = {
       ...incoming,
@@ -7489,6 +7535,9 @@ export function subscribeToDirectMessages(
       status: incoming.status || 'delivered'
     };
     wsMsgsMap.set(normalized.id, mergeTwoMessages(wsMsgsMap.get(normalized.id), normalized));
+    if (normalized.senderId !== userId1 && normalized.status === 'sent') {
+      acknowledgePrivateMessageDelivered(convId, normalized.id).catch(() => {});
+    }
     emit();
   };
 
@@ -7618,11 +7667,12 @@ export async function resetDirectChatUnreadInDB(
   liveChatBus?.postMessage({
     type: 'DIRECT_CHATS_UPDATED',
     convId,
+    peerId,
     unreadZeroForUserId: currentUserId
   });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('shat_masr_sync_event', {
-      detail: { type: 'DIRECT_CHATS_UPDATED', convId, unreadZeroForUserId: currentUserId }
+      detail: { type: 'DIRECT_CHATS_UPDATED', convId, peerId, unreadZeroForUserId: currentUserId }
     }));
   }
 }
@@ -8259,54 +8309,71 @@ export function subscribeToUnreadMessagesCount(
     }
   };
 
-  const ensureRtdbConvWatcher = (convId: string) => {
-    if (!rtdb || disposed || !convId || perConvRtdbUnsubs.has(convId)) return;
+  const ensureRtdbConvWatcher = (rawConvId: string) => {
+    if (!rtdb || disposed || !rawConvId) return;
+    const parsedPeerId = extractPeerIdFromConvId(rawConvId, currentUserId);
+    const convId = parsedPeerId ? getConversationId(currentUserId, parsedPeerId) : rawConvId;
+    if (perConvRtdbUnsubs.has(convId)) return;
     if (perConvRtdbUnsubs.size >= 40) return;
     try {
-      const convQ = rtdbQuery(ref(rtdb, `privateMessages/${convId}`), orderByChild('createdAt'), limitToLast(1));
+      const convRef = ref(rtdb, `privateMessages/${convId}`);
+      const convQ = rtdbQuery(convRef, orderByChild('createdAt'), limitToLast(1));
+      const handleSnap = (snap: any) => {
+        const val = snap.val();
+        if (!val || typeof val !== 'object') return;
+        const entries = Object.entries(val).sort(([, a]: [string, any], [, b]: [string, any]) => {
+          const tsA = resolveTimestampMs(a?.timestamp ?? a?.createdAt ?? a?.createdAtMs) ?? 0;
+          const tsB = resolveTimestampMs(b?.timestamp ?? b?.createdAt ?? b?.createdAtMs) ?? 0;
+          return tsA - tsB;
+        });
+        if (entries.length === 0) return;
+        const [msgId, raw]: [string, any] = entries[entries.length - 1];
+        if (!raw || typeof raw !== 'object') return;
+        const senderId = String(raw.senderId || '');
+        if (!senderId || senderId === currentUserId) {
+          const peerId = extractPeerIdFromConvId(convId, currentUserId);
+          if (peerId && rtdbDirectConvRecords.delete(peerId)) {
+            emitCombined();
+          }
+          return;
+        }
+        if (raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read') {
+          if (rtdbDirectConvRecords.delete(senderId)) {
+            emitCombined();
+          }
+          return;
+        }
+        const resolvedId = String(raw.id || msgId);
+        const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+        if (raw.status === 'sent') {
+          acknowledgePrivateMessageDelivered(convId, resolvedId).catch(() => {});
+        }
+        const prev = rtdbDirectConvRecords.get(senderId);
+        if (prev?.lastMessageId === resolvedId) return;
+        rtdbDirectConvRecords.set(senderId, {
+          senderId,
+          senderName: raw.senderName || prev?.senderName || 'عضو شات مصر',
+          senderAvatar: raw.senderAvatar || prev?.senderAvatar || '',
+          count: (prev?.count || 0) + 1,
+          lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
+          lastMessageId: resolvedId,
+          lastSenderId: senderId,
+          lastTimestamp: ts,
+        });
+        emitCombined();
+      };
+      let fallbackAttached = false;
       const unsub = onValue(
         convQ,
-        (snap) => {
-          const val = snap.val();
-          if (!val || typeof val !== 'object') return;
-          const entries = Object.entries(val);
-          if (entries.length === 0) return;
-          const [msgId, raw]: [string, any] = entries[entries.length - 1];
-          if (!raw || typeof raw !== 'object') return;
-          const senderId = String(raw.senderId || '');
-          if (!senderId || senderId === currentUserId) {
-            const peerId = convId.split('_').find((p) => p && p !== currentUserId);
-            if (peerId && rtdbDirectConvRecords.delete(peerId)) {
-              emitCombined();
-            }
-            return;
-          }
-          if (raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read') {
-            if (rtdbDirectConvRecords.delete(senderId)) {
-              emitCombined();
-            }
-            return;
-          }
-          const resolvedId = String(raw.id || msgId);
-          const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
-          if (raw.status === 'sent') {
-            acknowledgePrivateMessageDelivered(convId, resolvedId).catch(() => {});
-          }
-          const prev = rtdbDirectConvRecords.get(senderId);
-          if (prev?.lastMessageId === resolvedId) return;
-          rtdbDirectConvRecords.set(senderId, {
-            senderId,
-            senderName: raw.senderName || prev?.senderName || 'عضو شات مصر',
-            senderAvatar: raw.senderAvatar || prev?.senderAvatar || '',
-            count: (prev?.count || 0) + 1,
-            lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
-            lastMessageId: resolvedId,
-            lastSenderId: senderId,
-            lastTimestamp: ts,
-          });
-          emitCombined();
-        },
-        () => {}
+        handleSnap,
+        () => {
+          if (disposed || fallbackAttached) return;
+          fallbackAttached = true;
+          try {
+            const fbUnsub = onValue(convRef, handleSnap, () => {});
+            perConvRtdbUnsubs.set(convId, fbUnsub);
+          } catch {}
+        }
       );
       perConvRtdbUnsubs.set(convId, unsub);
     } catch {}
@@ -8318,7 +8385,12 @@ export function subscribeToUnreadMessagesCount(
       const parsed = JSON.parse(rawRecents);
       if (Array.isArray(parsed)) {
         parsed.slice(0, 25).forEach((c: any) => {
-          if (c?.chatId) ensureRtdbConvWatcher(String(c.chatId));
+          const pid = String(c?.peerId || '').trim();
+          if (pid && pid !== currentUserId && pid !== 'usr' && pid !== 'null') {
+            ensureRtdbConvWatcher(getConversationId(currentUserId, pid));
+          } else if (c?.chatId) {
+            ensureRtdbConvWatcher(String(c.chatId));
+          }
         });
       }
     }
@@ -8346,18 +8418,19 @@ export function subscribeToUnreadMessagesCount(
       fsAllChatsByConv.clear();
       docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
         const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-        ensureRtdbConvWatcher(docSnap.id);
         const participants: string[] = Array.isArray(data.participants)
           ? data.participants
-          : docSnap.id.includes('_')
-          ? docSnap.id.split('_')
           : [];
-        const peerId = participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
-        if (!peerId) return;
+        const peerId =
+          participants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) ||
+          extractPeerIdFromConvId(docSnap.id, currentUserId);
+        if (!peerId || peerId === currentUserId) return;
+        const canonConvId = getConversationId(currentUserId, peerId);
+        ensureRtdbConvWatcher(canonConvId);
 
         if (data.lastSenderId && data.lastSenderId !== currentUserId) {
           if (data.lastMessageStatus === 'sent' && data.lastMessageId) {
-            acknowledgePrivateMessageDelivered(docSnap.id, String(data.lastMessageId)).catch(() => {});
+            acknowledgePrivateMessageDelivered(canonConvId, String(data.lastMessageId)).catch(() => {});
           }
         }
 
@@ -8366,7 +8439,7 @@ export function subscribeToUnreadMessagesCount(
           resolveTimestampMs(data.updatedAt) ??
           resolveTimestampMs(data.lastTimestamp) ??
           Date.now();
-        fsAllChatsByConv.set(docSnap.id, {
+        fsAllChatsByConv.set(canonConvId, {
           unreadCount: count,
           lastMessageId: data.lastMessageId,
           lastTimestamp: ts,
@@ -8400,15 +8473,15 @@ export function subscribeToUnreadMessagesCount(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([convId, data]: [string, any]) => {
               if (!data || typeof data !== 'object') return;
-              ensureRtdbConvWatcher(convId);
-              const peerId = String(
-                data.peerId ||
-                  convId.split('_').find((p) => p && p !== currentUserId) ||
-                  ''
-              );
-              if (!peerId) return;
+              const rawPeer = String(data.peerId || '').trim();
+              const peerId =
+                (rawPeer && rawPeer !== 'usr' && rawPeer !== 'null' && rawPeer !== currentUserId ? rawPeer : '') ||
+                extractPeerIdFromConvId(convId, currentUserId);
+              if (!peerId || peerId === currentUserId) return;
+              const canonConvId = getConversationId(currentUserId, peerId);
+              ensureRtdbConvWatcher(canonConvId);
               if (data.lastSenderId && data.lastSenderId !== currentUserId && data.lastMessageStatus === 'sent' && data.lastMessageId) {
-                acknowledgePrivateMessageDelivered(convId, String(data.lastMessageId)).catch(() => {});
+                acknowledgePrivateMessageDelivered(canonConvId, String(data.lastMessageId)).catch(() => {});
               }
               const count = Math.max(0, Number(data.unreadCount) || 0);
               if (count <= 0 || data.lastSenderId === currentUserId) return;
@@ -8433,11 +8506,13 @@ export function subscribeToUnreadMessagesCount(
 
   const unsubSocketDm = realtimeSocket.subscribeToGlobalDirectMessages((msg, convId) => {
     if (!msg || !msg.senderId || msg.senderId === currentUserId) return;
+    const rawRecip = msg.recipientId || (msg as any).receiverId;
     const isForMe =
-      msg.recipientId === currentUserId ||
-      (convId && convId.split('_').includes(currentUserId));
+      rawRecip === currentUserId ||
+      (convId && convIdHasUser(convId, currentUserId));
     if (!isForMe) return;
-    ensureRtdbConvWatcher(convId || getConversationId(currentUserId, msg.senderId));
+    const canonConvId = getConversationId(currentUserId, msg.senderId);
+    ensureRtdbConvWatcher(canonConvId);
     const prev = socketRecordsBySender.get(msg.senderId);
     if (prev?.lastMessageId === msg.id) return;
     socketRecordsBySender.set(msg.senderId, {
@@ -8453,9 +8528,9 @@ export function subscribeToUnreadMessagesCount(
     emitCombined();
   });
 
-  const clearUnreadForConv = (convId?: string, zeroUserId?: string) => {
-    if (!convId || zeroUserId !== currentUserId) return;
-    const peerId = convId.split('_').find((p) => p && p !== currentUserId);
+  const clearUnreadForConv = (convId?: string, zeroUserId?: string, explicitPeerId?: string) => {
+    if (zeroUserId !== currentUserId) return;
+    const peerId = explicitPeerId || (convId ? extractPeerIdFromConvId(convId, currentUserId) : '');
     if (peerId) {
       socketRecordsBySender.delete(peerId);
       rtdbRecordsBySender.delete(peerId);
@@ -8467,13 +8542,13 @@ export function subscribeToUnreadMessagesCount(
 
   const handleUnreadBus = (e: MessageEvent) => {
     if (e.data?.type === 'DIRECT_CHATS_UPDATED') {
-      clearUnreadForConv(e.data?.convId, e.data?.unreadZeroForUserId);
+      clearUnreadForConv(e.data?.convId, e.data?.unreadZeroForUserId, e.data?.peerId);
     }
   };
   const handleUnreadWin = (e: Event) => {
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'DIRECT_CHATS_UPDATED') {
-      clearUnreadForConv(detail?.convId, detail?.unreadZeroForUserId);
+      clearUnreadForConv(detail?.convId, detail?.unreadZeroForUserId, detail?.peerId);
     }
   };
   liveChatBus?.addEventListener('message', handleUnreadBus);
@@ -8513,21 +8588,28 @@ export function subscribeToUserRecentDirectChats(
   const perConvRtdbUnsubs = new Map<string, () => void>();
   let disposed = false;
 
+  const isValidPeerId = (pid?: string | null) => {
+    const clean = String(pid || '').trim();
+    return Boolean(clean && clean !== 'null' && clean !== 'undefined' && clean !== 'usr' && clean !== currentUserId);
+  };
+
   const emit = () => {
     if (disposed) return;
-    const merged = new Map<string, any>();
+    const mergedByPeer = new Map<string, any>();
     [localMap, socketMap, rtdbMap, rtdbMsgMap, privateFsMap].forEach((source) => {
-      source.forEach((chat, chatId) => {
-        if (!chat || !chat.peerId || chat.peerId === 'null') return;
-        const prev = merged.get(chatId);
-        const fsEntry = privateFsMap.get(chatId);
+      source.forEach((chat) => {
+        if (!chat || !isValidPeerId(chat.peerId)) return;
+        const peerId = String(chat.peerId).trim();
+        const canonChatId = getConversationId(currentUserId, peerId);
+        const prev = mergedByPeer.get(peerId);
+        const fsEntry = privateFsMap.get(canonChatId);
         const isAuthoritativeFs = source === privateFsMap;
         if (!prev || isAuthoritativeFs || (chat.lastTimestamp || 0) >= (prev.lastTimestamp || 0)) {
           let nextUnread = Number(chat.unreadCount) || 0;
           if (fsEntry && isAuthoritativeFs) {
-            const wsEntry = socketMap.get(chatId);
-            const rtEntry = rtdbMap.get(chatId);
-            const rtMsgEntry = rtdbMsgMap.get(chatId);
+            const wsEntry = socketMap.get(canonChatId);
+            const rtEntry = rtdbMap.get(canonChatId);
+            const rtMsgEntry = rtdbMsgMap.get(canonChatId);
             const fresherRemote = [wsEntry, rtEntry, rtMsgEntry].find(
               (cand) =>
                 cand &&
@@ -8542,9 +8624,11 @@ export function subscribeToUserRecentDirectChats(
           } else if (prev) {
             nextUnread = Math.max(nextUnread, Number(prev.unreadCount) || 0);
           }
-          merged.set(chatId, {
+          mergedByPeer.set(peerId, {
             ...prev,
             ...chat,
+            chatId: canonChatId,
+            peerId,
             unreadCount: nextUnread
           });
         }
@@ -8552,7 +8636,7 @@ export function subscribeToUserRecentDirectChats(
     });
 
     const pendingDecrypts: Promise<void>[] = [];
-    const list = Array.from(merged.values())
+    const list = Array.from(mergedByPeer.values())
       .map((c: any) => {
         if (!isEncryptedPayload(c.lastMessage)) return c;
         const scopeId = `dm:${c.chatId}`;
@@ -8582,41 +8666,62 @@ export function subscribeToUserRecentDirectChats(
     }
   };
 
-  const ensureRecentRtdbWatcher = (convId: string) => {
-    if (!rtdb || disposed || !convId || perConvRtdbUnsubs.has(convId)) return;
+  const ensureRecentRtdbWatcher = (rawConvId: string) => {
+    if (!rtdb || disposed || !rawConvId) return;
+    const parsedPeer = extractPeerIdFromConvId(rawConvId, currentUserId);
+    const convId = parsedPeer ? getConversationId(currentUserId, parsedPeer) : rawConvId;
+    if (perConvRtdbUnsubs.has(convId)) return;
     if (perConvRtdbUnsubs.size >= 40) return;
     try {
-      const convQ = rtdbQuery(ref(rtdb, `privateMessages/${convId}`), orderByChild('createdAt'), limitToLast(1));
+      const convRef = ref(rtdb, `privateMessages/${convId}`);
+      const convQ = rtdbQuery(convRef, orderByChild('createdAt'), limitToLast(1));
+      const handleSnap = (snap: any) => {
+        const val = snap.val();
+        if (!val || typeof val !== 'object') return;
+        const entries = Object.entries(val).sort(([, a]: [string, any], [, b]: [string, any]) => {
+          const tsA = resolveTimestampMs(a?.timestamp ?? a?.createdAt ?? a?.createdAtMs) ?? 0;
+          const tsB = resolveTimestampMs(b?.timestamp ?? b?.createdAt ?? b?.createdAtMs) ?? 0;
+          return tsA - tsB;
+        });
+        if (entries.length === 0) return;
+        const [msgId, raw]: [string, any] = entries[entries.length - 1];
+        if (!raw || typeof raw !== 'object') return;
+        const rawSender = String(raw.senderId || '').trim();
+        const rawRecip = String(raw.recipientId || raw.receiverId || '').trim();
+        const peerFromMsg = rawSender && rawSender !== currentUserId ? rawSender : (rawRecip && rawRecip !== currentUserId ? rawRecip : '');
+        const peerId = peerFromMsg || extractPeerIdFromConvId(convId, currentUserId);
+        if (!isValidPeerId(peerId)) return;
+        const canonConvId = getConversationId(currentUserId, peerId);
+        const isFromPeer = raw.senderId && raw.senderId !== currentUserId;
+        const isRead = raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read';
+        const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+        const prev = rtdbMsgMap.get(canonConvId);
+        rtdbMsgMap.set(canonConvId, {
+          chatId: canonConvId,
+          peerId,
+          peerName: (isFromPeer ? raw.senderName : raw.recipientName) || prev?.peerName || 'عضو شات مصر',
+          peerAvatar: (isFromPeer ? raw.senderAvatar : raw.recipientAvatar) || prev?.peerAvatar || '',
+          lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
+          lastMessageId: String(raw.id || msgId),
+          lastSenderId: raw.senderId,
+          lastSenderName: raw.senderName,
+          lastTimestamp: ts,
+          unreadCount: isFromPeer && !isRead ? Math.max(1, prev?.unreadCount || 0) : 0,
+        });
+        emit();
+      };
+      let fallbackAttached = false;
       const unsub = onValue(
         convQ,
-        (snap) => {
-          const val = snap.val();
-          if (!val || typeof val !== 'object') return;
-          const entries = Object.entries(val);
-          if (entries.length === 0) return;
-          const [msgId, raw]: [string, any] = entries[entries.length - 1];
-          if (!raw || typeof raw !== 'object') return;
-          const peerId = convId.split('_').find((p) => p && p !== currentUserId) || '';
-          if (!peerId || peerId === 'null') return;
-          const isFromPeer = raw.senderId && raw.senderId !== currentUserId;
-          const isRead = raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read';
-          const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
-          const prev = rtdbMsgMap.get(convId);
-          rtdbMsgMap.set(convId, {
-            chatId: convId,
-            peerId,
-            peerName: (isFromPeer ? raw.senderName : raw.recipientName) || prev?.peerName || 'عضو شات مصر',
-            peerAvatar: (isFromPeer ? raw.senderAvatar : raw.recipientAvatar) || prev?.peerAvatar || '',
-            lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
-            lastMessageId: String(raw.id || msgId),
-            lastSenderId: raw.senderId,
-            lastSenderName: raw.senderName,
-            lastTimestamp: ts,
-            unreadCount: isFromPeer && !isRead ? Math.max(1, prev?.unreadCount || 0) : 0,
-          });
-          emit();
-        },
-        () => {}
+        handleSnap,
+        () => {
+          if (disposed || fallbackAttached) return;
+          fallbackAttached = true;
+          try {
+            const fbUnsub = onValue(convRef, handleSnap, () => {});
+            perConvRtdbUnsubs.set(convId, fbUnsub);
+          } catch {}
+        }
       );
       perConvRtdbUnsubs.set(convId, unsub);
     } catch {}
@@ -8626,9 +8731,10 @@ export function subscribeToUserRecentDirectChats(
     const raw = localStorage.getItem(localKey);
     const parsed = raw ? JSON.parse(raw) : [];
     parsed.forEach((c: any) => {
-      if (c && c.chatId && c.peerId && c.peerId !== 'null') {
-        localMap.set(c.chatId, c);
-        ensureRecentRtdbWatcher(String(c.chatId));
+      if (c && isValidPeerId(c.peerId)) {
+        const canonId = getConversationId(currentUserId, String(c.peerId));
+        localMap.set(canonId, { ...c, chatId: canonId });
+        ensureRecentRtdbWatcher(canonId);
       }
     });
   } catch {}
@@ -8649,9 +8755,12 @@ export function subscribeToUserRecentDirectChats(
     .then((res) => {
       if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
         res.chats.forEach((c: any) => {
-          if (c?.chatId && c?.peerId && c.peerId !== 'null' && !privateFsMap.has(c.chatId)) {
-            ensureRecentRtdbWatcher(String(c.chatId));
-            socketMap.set(c.chatId, { ...c, ...socketMap.get(c.chatId) });
+          if (c && isValidPeerId(c.peerId)) {
+            const canonId = getConversationId(currentUserId, String(c.peerId));
+            if (!privateFsMap.has(canonId)) {
+              ensureRecentRtdbWatcher(canonId);
+              socketMap.set(canonId, { ...c, chatId: canonId, ...socketMap.get(canonId) });
+            }
           }
         });
         emit();
@@ -8666,21 +8775,23 @@ export function subscribeToUserRecentDirectChats(
     privateFsMap.clear();
     docs.forEach((docSnap: QueryDocumentSnapshot<DocumentData>) => {
       const data = docSnap.data({ serverTimestamps: 'estimate' }) || {};
-      ensureRecentRtdbWatcher(docSnap.id);
       const rawParticipants: any[] = Array.isArray(data.participants)
         ? data.participants
-        : docSnap.id.split('_');
+        : [];
       const peerId =
-        rawParticipants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) || '';
-      if (!peerId) return;
+        rawParticipants.find((id) => typeof id === 'string' && id.trim() && id !== currentUserId) ||
+        extractPeerIdFromConvId(docSnap.id, currentUserId);
+      if (!isValidPeerId(peerId)) return;
+      const canonId = getConversationId(currentUserId, peerId);
+      ensureRecentRtdbWatcher(canonId);
       const peerMeta = data.participantDetails?.[peerId] || {};
       const ts =
         resolveTimestampMs(data.updatedAt) ??
         resolveTimestampMs(data.lastTimestamp) ??
         Date.now();
       const fsUnread = Math.max(0, Number(data[`unread_${currentUserId}`]) || 0);
-      privateFsMap.set(docSnap.id, {
-        chatId: docSnap.id,
+      privateFsMap.set(canonId, {
+        chatId: canonId,
         peerId,
         peerName: peerMeta.name || (data.lastSenderId === peerId ? data.lastSenderName : '') || 'عضو شات مصر',
         peerAvatar: peerMeta.avatar || '',
@@ -8692,6 +8803,7 @@ export function subscribeToUserRecentDirectChats(
         unreadCount: fsUnread
       });
       if (!fromCache) {
+        localMap.delete(canonId);
         localMap.delete(docSnap.id);
       }
     });
@@ -8709,15 +8821,15 @@ export function subscribeToUserRecentDirectChats(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([convId, data]: [string, any]) => {
               if (!data || typeof data !== 'object') return;
-              ensureRecentRtdbWatcher(convId);
-              const peerId = String(
-                data.peerId ||
-                  convId.split('_').find((p) => p && p !== currentUserId) ||
-                  ''
-              );
-              if (!peerId || peerId === 'null') return;
-              rtdbMap.set(convId, {
-                chatId: convId,
+              const rawPeer = String(data.peerId || '').trim();
+              const peerId =
+                (isValidPeerId(rawPeer) ? rawPeer : '') ||
+                extractPeerIdFromConvId(convId, currentUserId);
+              if (!isValidPeerId(peerId)) return;
+              const canonId = getConversationId(currentUserId, peerId);
+              ensureRecentRtdbWatcher(canonId);
+              rtdbMap.set(canonId, {
+                chatId: canonId,
                 peerId,
                 peerName: data.peerName || (data.lastSenderId === peerId ? data.lastSenderName : '') || 'عضو شات مصر',
                 peerAvatar: data.peerAvatar || (data.lastSenderId === peerId ? data.senderAvatar : '') || '',
@@ -8738,46 +8850,68 @@ export function subscribeToUserRecentDirectChats(
   }
 
   const unsubSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, convId) => {
+    if (!msg) return;
+    const rawRecip = msg.recipientId || (msg as any).receiverId;
+    const involvesMe =
+      msg.senderId === currentUserId ||
+      rawRecip === currentUserId ||
+      (Boolean(convId) && convIdHasUser(convId, currentUserId));
+    if (!involvesMe) return;
     const isPeer = msg.senderId !== currentUserId;
-    const peerId = isPeer ? msg.senderId : msg.recipientId;
-    if (!peerId) return;
-    ensureRecentRtdbWatcher(convId);
-    socketMap.set(convId, {
-      chatId: convId,
+    const peerId = isPeer ? msg.senderId : rawRecip;
+    if (!isValidPeerId(peerId)) return;
+    const canonId = getConversationId(currentUserId, peerId);
+    ensureRecentRtdbWatcher(canonId);
+    const prev = socketMap.get(canonId);
+    socketMap.set(canonId, {
+      chatId: canonId,
       peerId,
-      peerName: isPeer ? msg.senderName : (msg as any).recipientName || 'عضو شات مصر',
-      peerAvatar: isPeer ? msg.senderAvatar : (msg as any).recipientAvatar || '',
-      lastMessage: msg.content || 'رسالة خاصة',
+      peerName: isPeer ? msg.senderName : (msg as any).recipientName || prev?.peerName || 'عضو شات مصر',
+      peerAvatar: isPeer ? msg.senderAvatar : (msg as any).recipientAvatar || prev?.peerAvatar || '',
+      lastMessage: msg.content || msg.text || 'رسالة خاصة',
       lastMessageId: msg.id,
       lastSenderId: msg.senderId,
-      lastTimestamp: msg.timestamp || Date.now(),
-      unreadCount: isPeer ? 1 : 0
+      lastTimestamp: msg.timestamp || msg.createdAt || Date.now(),
+      unreadCount: isPeer ? Math.max(1, (prev?.unreadCount || 0) + (prev?.lastMessageId === msg.id ? 0 : 1)) : 0
     });
     emit();
   });
 
-  const applyUnreadZero = (convId?: string, zeroUserId?: string) => {
-    if (!convId || zeroUserId !== currentUserId) return;
+  const applyUnreadZero = (convId?: string, zeroUserId?: string, explicitPeerId?: string) => {
+    if (zeroUserId !== currentUserId) return;
+    const peerId = explicitPeerId || (convId ? extractPeerIdFromConvId(convId, currentUserId) : '');
+    const canonId = peerId ? getConversationId(currentUserId, peerId) : convId;
+    if (!canonId && !peerId) return;
     let changed = false;
     [localMap, socketMap, rtdbMap, rtdbMsgMap, privateFsMap].forEach((m) => {
-      const existing = m.get(convId);
-      if (existing && (existing.unreadCount || 0) > 0) {
-        m.set(convId, { ...existing, unreadCount: 0 });
-        changed = true;
+      const targetKeys = new Set<string>();
+      if (canonId && m.has(canonId)) targetKeys.add(canonId);
+      if (convId && m.has(convId)) targetKeys.add(convId);
+      if (peerId) {
+        m.forEach((v, k) => {
+          if (v?.peerId === peerId) targetKeys.add(k);
+        });
       }
+      targetKeys.forEach((k) => {
+        const existing = m.get(k);
+        if (existing && (existing.unreadCount || 0) > 0) {
+          m.set(k, { ...existing, unreadCount: 0 });
+          changed = true;
+        }
+      });
     });
     if (changed) emit();
   };
 
   const handleRecentBus = (e: MessageEvent) => {
     if (e.data?.type === 'DIRECT_CHATS_UPDATED') {
-      applyUnreadZero(e.data?.convId, e.data?.unreadZeroForUserId);
+      applyUnreadZero(e.data?.convId, e.data?.unreadZeroForUserId, e.data?.peerId);
     }
   };
   const handleRecentWindowSync = (e: Event) => {
     const detail = (e as CustomEvent)?.detail;
     if (detail?.type === 'DIRECT_CHATS_UPDATED') {
-      applyUnreadZero(detail?.convId, detail?.unreadZeroForUserId);
+      applyUnreadZero(detail?.convId, detail?.unreadZeroForUserId, detail?.peerId);
     }
   };
   liveChatBus?.addEventListener('message', handleRecentBus);
