@@ -4375,11 +4375,13 @@ export async function sendFriendRequest(
     id: reqId,
     fromUid: sender.id,
     fromId: sender.id,
+    fromUserId: sender.id,
     fromName: senderName,
     fromPhoto: senderAvatar,
     fromAvatar: senderAvatar,
     toUid: receiverId,
     toId: receiverId,
+    toUserId: receiverId,
     senderId: sender.id,
     senderName,
     senderAvatar,
@@ -4387,7 +4389,7 @@ export async function sendFriendRequest(
     timestamp: now,
     createdAt: now,
     status: 'pending'
-  };
+  } as FriendRequest;
 
   trackPendingRequestId(sender.id, receiverId, reqId);
 
@@ -4417,115 +4419,23 @@ export async function sendFriendRequest(
     throw new Error('BLOCKED_USER');
   }
 
-  if (db) {
+  // Fast RTDB pre-check so already-friends or 24h declined cooldown are respected immediately without blocking on slow Firestore
+  if (rtdb) {
     try {
-      const [friendSnap, canonicalFriendSnap, existingReqSnap, reverseReqSnap, senderSnap, receiverSnap] = await Promise.all([
-        getDoc(doc(db, 'users', sender.id, 'friends', receiverId)),
-        getDoc(doc(db, 'friends', sender.id, 'items', receiverId)),
-        getDoc(doc(db, 'friendRequests', reqId)),
-        getDoc(doc(db, 'friendRequests', `freq_${receiverId}_${sender.id}`)),
-        getDoc(doc(db, 'users', sender.id)).catch(() => null),
-        getDoc(doc(db, 'users', receiverId)).catch(() => null),
+      const [rtdbFriendSnap, rtdbExistingSnap] = await Promise.race([
+        Promise.all([
+          get(ref(rtdb, `friends/${sender.id}/${receiverId}`)).catch(() => null),
+          get(ref(rtdb, `friendRequests/${receiverId}/${reqId}`)).catch(() => null),
+        ]),
+        new Promise<[null, null]>((resolve) => setTimeout(() => resolve([null, null]), 1200)),
       ]);
-      const receiverDocName = String(receiverSnap?.data()?.name || '').trim();
-      if (receiverDocName && resolvedTargetName === 'عضو شات مصر') {
-        resolvedTargetName = receiverDocName;
-      }
-      const senderBlocked: string[] = Array.isArray(senderSnap?.data()?.blockedUsers) ? senderSnap!.data()!.blockedUsers : [];
-      const receiverBlocked: string[] = Array.isArray(receiverSnap?.data()?.blockedUsers) ? receiverSnap!.data()!.blockedUsers : [];
-      if (senderBlocked.includes(receiverId) || receiverBlocked.includes(sender.id)) {
-        throw new Error('BLOCKED_USER');
-      }
-      if (friendSnap.exists() || canonicalFriendSnap.exists()) {
+      if (rtdbFriendSnap?.exists()) {
         return true;
       }
-      if (existingReqSnap.exists()) {
-        const reqData = existingReqSnap.data();
-        if (reqData?.status === 'pending') {
-          const refreshPayload = {
-            id: reqId,
-            fromUid: sender.id,
-            fromId: sender.id,
-            fromName: senderName,
-            fromPhoto: senderAvatar,
-            fromAvatar: senderAvatar,
-            toUid: receiverId,
-            toId: receiverId,
-            toName: resolvedTargetName,
-            senderId: sender.id,
-            senderName,
-            senderAvatar,
-            receiverId,
-            status: 'pending',
-            timestamp: now,
-            createdAtMs: now,
-            updatedAt: serverTimestamp(),
-          };
-          await Promise.allSettled([
-            setDoc(doc(db, 'friendRequests', reqId), refreshPayload, { merge: true }),
-            setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), refreshPayload, { merge: true }),
-          ]);
-          if (rtdb) {
-            const rtdbReqPayload = {
-              id: reqId,
-              fromUid: sender.id,
-              fromId: sender.id,
-              fromName: senderName,
-              fromPhoto: senderAvatar,
-              fromAvatar: senderAvatar,
-              toUid: receiverId,
-              toId: receiverId,
-              toName: resolvedTargetName,
-              senderId: sender.id,
-              senderName,
-              senderAvatar,
-              receiverId,
-              status: 'pending',
-              createdAt: now,
-              timestamp: now,
-            };
-            Promise.allSettled([
-              set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
-              set(ref(rtdb, `friendRequests/${reqId}`), rtdbReqPayload).catch(() => {}),
-              set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
-                id: reqId,
-                fromId: sender.id,
-                toId: receiverId,
-                receiverId,
-                fromName: senderName,
-                toName: resolvedTargetName,
-                status: 'pending',
-                createdAt: now,
-              }),
-            ]).catch(() => {});
-          }
-          fetch('/api/friend-requests/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ request: req }),
-          }).catch(() => {});
-          realtimeSocket.sendFriendRequest(req);
-          liveChatBus?.postMessage({ type: 'NEW_FRIEND_REQUEST', request: req });
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('shat_masr_sync_event', { detail: { type: 'NEW_FRIEND_REQUEST', request: req } }));
-          }
-          sendUserRealtimeNotification({
-            targetUserId: receiverId,
-            actorId: sender.id,
-            actorName: senderName,
-            actorAvatar: senderAvatar,
-            kind: 'friend_request',
-            message: `أرسل لك ${senderName} طلب صداقة جديد 🤝`,
-            refId: reqId
-          }).catch(() => {});
-          return true;
-        }
-        if (reqData?.status === 'declined' || reqData?.status === 'rejected') {
-          const respondedMs =
-            resolveTimestampMs(reqData.respondedAtMs) ||
-            resolveTimestampMs(reqData.respondedAt) ||
-            resolveTimestampMs(reqData.updatedAt) ||
-            0;
+      if (rtdbExistingSnap?.exists()) {
+        const existingVal = rtdbExistingSnap.val() || {};
+        if ((existingVal.status === 'declined' || existingVal.status === 'rejected')) {
+          const respondedMs = resolveTimestampMs(existingVal.respondedAt ?? existingVal.rejectedAt) ?? 0;
           if (respondedMs > 0 && now - respondedMs < 24 * 60 * 60 * 1000) {
             try {
               localStorage.setItem(localCooldownKey, String(respondedMs));
@@ -4534,57 +4444,81 @@ export async function sendFriendRequest(
           }
         }
       }
-      if (reverseReqSnap.exists() && reverseReqSnap.data()?.status === 'pending') {
-        return true;
+    } catch (err: any) {
+      if (err?.message === 'FRIEND_COOLDOWN_24H') throw err;
+    }
+  }
+
+  // Fast non-blocking Firestore pre-check (bounded to 1400ms and skipped if quota-exceeded)
+  if (db && !isFirestoreQuotaExceeded) {
+    try {
+      const fsCheckPromise = Promise.all([
+        getDoc(doc(db, 'users', sender.id, 'friends', receiverId)).catch(() => null),
+        getDoc(doc(db, 'friends', sender.id, 'items', receiverId)).catch(() => null),
+        getDoc(doc(db, 'friendRequests', reqId)).catch(() => null),
+        getDoc(doc(db, 'friendRequests', `freq_${receiverId}_${sender.id}`)).catch(() => null),
+        getDoc(doc(db, 'users', sender.id)).catch(() => null),
+        getDoc(doc(db, 'users', receiverId)).catch(() => null),
+      ]);
+      const snaps = await Promise.race([
+        fsCheckPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
+      ]);
+      if (snaps) {
+        const [friendSnap, canonicalFriendSnap, existingReqSnap, reverseReqSnap, senderSnap, receiverSnap] = snaps;
+        const receiverDocName = String(receiverSnap?.data()?.name || '').trim();
+        if (receiverDocName && resolvedTargetName === 'عضو شات مصر') {
+          resolvedTargetName = receiverDocName;
+        }
+        const senderBlocked: string[] = Array.isArray(senderSnap?.data()?.blockedUsers) ? senderSnap!.data()!.blockedUsers : [];
+        const receiverBlocked: string[] = Array.isArray(receiverSnap?.data()?.blockedUsers) ? receiverSnap!.data()!.blockedUsers : [];
+        if (senderBlocked.includes(receiverId) || receiverBlocked.includes(sender.id)) {
+          throw new Error('BLOCKED_USER');
+        }
+        if (friendSnap?.exists() || canonicalFriendSnap?.exists()) {
+          return true;
+        }
+        if (existingReqSnap?.exists()) {
+          const reqData = existingReqSnap.data();
+          if (reqData?.status === 'declined' || reqData?.status === 'rejected') {
+            const respondedMs =
+              resolveTimestampMs(reqData.respondedAtMs) ||
+              resolveTimestampMs(reqData.respondedAt) ||
+              resolveTimestampMs(reqData.updatedAt) ||
+              0;
+            if (respondedMs > 0 && now - respondedMs < 24 * 60 * 60 * 1000) {
+              try {
+                localStorage.setItem(localCooldownKey, String(respondedMs));
+              } catch {}
+              throw new Error('FRIEND_COOLDOWN_24H');
+            }
+          }
+        }
+        if (reverseReqSnap?.exists() && reverseReqSnap.data()?.status === 'pending') {
+          return true;
+        }
       }
     } catch (err: any) {
       if (err?.message === 'FRIEND_COOLDOWN_24H' || err?.message === 'BLOCKED_USER') {
         throw err;
       }
     }
-    const firestoreReqPayload = {
-      id: reqId,
-      fromUid: sender.id,
-      fromId: sender.id,
-      fromName: senderName,
-      fromPhoto: senderAvatar,
-      fromAvatar: senderAvatar,
-      toUid: receiverId,
-      toId: receiverId,
-      toName: resolvedTargetName,
-      senderId: sender.id,
-      senderName,
-      senderAvatar,
-      receiverId,
-      status: 'pending',
-      respondedAt: null,
-      requestNonce: `${now}_${Math.random().toString(36).slice(2, 7)}`,
-      timestamp: now,
-      createdAtMs: now,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    try {
-      await Promise.allSettled([
-        setDoc(doc(db, 'friendRequests', reqId), firestoreReqPayload),
-        setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), firestoreReqPayload),
-      ]);
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `friendRequests/${reqId}`);
-    }
   }
 
+  // 1. Write immediately to Firebase RTDB `/friendRequests` so recipient receives it in real time via onValue
   if (rtdb) {
     try {
       const rtdbReqPayload = {
         id: reqId,
         fromUid: sender.id,
         fromId: sender.id,
+        fromUserId: sender.id,
         fromName: senderName,
         fromPhoto: senderAvatar,
         fromAvatar: senderAvatar,
         toUid: receiverId,
         toId: receiverId,
+        toUserId: receiverId,
         toName: resolvedTargetName,
         senderId: sender.id,
         senderName,
@@ -4600,7 +4534,9 @@ export async function sendFriendRequest(
         set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
           id: reqId,
           fromId: sender.id,
+          fromUserId: sender.id,
           toId: receiverId,
+          toUserId: receiverId,
           receiverId,
           fromName: senderName,
           toName: resolvedTargetName,
@@ -4609,6 +4545,38 @@ export async function sendFriendRequest(
         }),
       ]);
     } catch {}
+  }
+
+  // 2. Best-effort Firestore mirror (skipped when quota exceeded, non-blocking)
+  if (db && !isFirestoreQuotaExceeded) {
+    const firestoreReqPayload = {
+      id: reqId,
+      fromUid: sender.id,
+      fromId: sender.id,
+      fromUserId: sender.id,
+      fromName: senderName,
+      fromPhoto: senderAvatar,
+      fromAvatar: senderAvatar,
+      toUid: receiverId,
+      toId: receiverId,
+      toUserId: receiverId,
+      toName: resolvedTargetName,
+      senderId: sender.id,
+      senderName,
+      senderAvatar,
+      receiverId,
+      status: 'pending',
+      respondedAt: null,
+      requestNonce: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: now,
+      createdAtMs: now,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    Promise.allSettled([
+      setDoc(doc(db, 'friendRequests', reqId), firestoreReqPayload),
+      setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), firestoreReqPayload),
+    ]).catch(() => {});
   }
 
   fetch('/api/friend-requests/send', {
@@ -4635,7 +4603,8 @@ export async function sendFriendRequest(
     actorAvatar: senderAvatar,
     kind: 'friend_request',
     message: `أرسل لك ${senderName} طلب صداقة جديد 🤝`,
-    refId: reqId
+    refId: reqId,
+    dedupeKey: `freq_${sender.id}_${receiverId}`
   }).catch(() => {});
 
   return true;
@@ -5759,8 +5728,77 @@ export async function acceptFriendRequestInDB(
     chatId,
   };
 
-  // 1. Persist to Firestore FIRST: add BOTH users to friends & update processed requests status to 'accepted' in friendRequests
-  if (db) {
+  // 1. Instant RTDB persistence FIRST: update friends, friendRequests status -> 'accepted', and mark friend_request notifications read
+  const effectiveReqId = requestId || `freq_${friendId}_${currentUserId}`;
+  let rtdbCommitted = false;
+  if (rtdb) {
+    try {
+      const rtdbUpdates: Promise<unknown>[] = [
+        set(ref(rtdb, `friends/${currentUserId}/${friendId}`), { ...currentFriendRecord, chatId }),
+        set(ref(rtdb, `friends/${friendId}/${currentUserId}`), { ...peerFriendRecord, chatId }),
+        set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), { ...currentFriendRecord, chatId }),
+        set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), { ...peerFriendRecord, chatId }),
+        update(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), {
+          id: effectiveReqId,
+          fromId: friendId,
+          fromUserId: friendId,
+          toId: currentUserId,
+          toUserId: currentUserId,
+          receiverId: currentUserId,
+          fromName: currentFriendRecord.name,
+          toName: peerFriendRecord.name,
+          responderName: peerFriendRecord.name,
+          responderAvatar: peerFriendRecord.avatar || '',
+          status: 'accepted',
+          acceptedAt: now,
+          respondedAt: now,
+        }),
+        set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null),
+        update(ref(rtdb, `user_direct_chats/${currentUserId}/${chatId}`), {
+          chatId,
+          peerId: friendId,
+          peerName: currentFriendRecord.name,
+          peerAvatar: currentFriendRecord.avatar || '',
+        }),
+        update(ref(rtdb, `user_direct_chats/${friendId}/${chatId}`), {
+          chatId,
+          peerId: currentUserId,
+          peerName: peerFriendRecord.name,
+          peerAvatar: peerFriendRecord.avatar || '',
+        }),
+      ];
+      candidateReqIds.forEach((id) => {
+        const acceptRtdbPayload = {
+          id,
+          fromId: friendId,
+          fromUid: friendId,
+          fromUserId: friendId,
+          senderId: friendId,
+          toId: currentUserId,
+          toUid: currentUserId,
+          toUserId: currentUserId,
+          receiverId: currentUserId,
+          toName: peerFriendRecord.name,
+          responderName: peerFriendRecord.name,
+          responderAvatar: peerFriendRecord.avatar || '',
+          ...acceptedPatch,
+        };
+        rtdbUpdates.push(
+          update(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), acceptRtdbPayload),
+          update(ref(rtdb!, `friendRequests/${id}`), acceptRtdbPayload).catch(() => {})
+        );
+      });
+      await Promise.allSettled(rtdbUpdates);
+      rtdbCommitted = true;
+      markUserNotificationsRead(
+        currentUserId,
+        Array.from(new Set([...candidateReqIds, `freq_${friendId}_${currentUserId}`]))
+      ).catch(() => {});
+    } catch {}
+  }
+
+  // 2. Best-effort Firestore mirror (skipped if quota-exceeded; never blocks RTDB accept)
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const lookupPromise = Promise.allSettled([
         getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', friendId))),
@@ -5770,7 +5808,7 @@ export async function acceptFriendRequestInDB(
         getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', friendId), where('fromUid', '==', currentUserId))),
         getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', friendId), where('senderId', '==', currentUserId))),
       ]);
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1600));
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400));
       const lookupResults = await Promise.race([lookupPromise, timeoutPromise]);
       if (Array.isArray(lookupResults)) {
         const [byTo, byToUid, byReceiver, revByTo, revByToUid, revByReceiver] = lookupResults;
@@ -5817,9 +5855,11 @@ export async function acceptFriendRequestInDB(
             id,
             fromId: friendId,
             fromUid: friendId,
+            fromUserId: friendId,
             senderId: friendId,
             toId: currentUserId,
             toUid: currentUserId,
+            toUserId: currentUserId,
             receiverId: currentUserId,
             ...acceptedPatch,
             updatedAt: serverTimestamp(),
@@ -5832,9 +5872,11 @@ export async function acceptFriendRequestInDB(
             id,
             fromId: friendId,
             fromUid: friendId,
+            fromUserId: friendId,
             senderId: friendId,
             toId: currentUserId,
             toUid: currentUserId,
+            toUserId: currentUserId,
             receiverId: currentUserId,
             ...acceptedPatch,
             updatedAt: serverTimestamp(),
@@ -5856,9 +5898,11 @@ export async function acceptFriendRequestInDB(
               id,
               fromId: friendId,
               fromUid: friendId,
+              fromUserId: friendId,
               senderId: friendId,
               toId: currentUserId,
               toUid: currentUserId,
+              toUserId: currentUserId,
               receiverId: currentUserId,
               ...acceptedPatch,
               updatedAt: serverTimestamp(),
@@ -5873,9 +5917,11 @@ export async function acceptFriendRequestInDB(
               id,
               fromId: friendId,
               fromUid: friendId,
+              fromUserId: friendId,
               senderId: friendId,
               toId: currentUserId,
               toUid: currentUserId,
+              toUserId: currentUserId,
               receiverId: currentUserId,
               ...acceptedPatch,
               updatedAt: serverTimestamp(),
@@ -5913,14 +5959,11 @@ export async function acceptFriendRequestInDB(
       }
     }
 
-    if (!firestoreCommitted && fatalError) {
+    if (!firestoreCommitted && !rtdbCommitted && fatalError) {
       handleFirestoreError(fatalError, OperationType.WRITE, `friendRequests/accept/${friendId}`);
       throw fatalError;
     }
 
-    activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
-
-    // Best-effort mark matching friend_request notifications as read in user notifications
     try {
       const notifSnap = await getDocs(
         query(collection(db, 'users', currentUserId, 'notifications'), where('kind', '==', 'friend_request'))
@@ -5936,62 +5979,8 @@ export async function acceptFriendRequestInDB(
     } catch {}
   }
 
-  // Dual-mirror accepted friend entries to RTDB & update friendRequests status to 'accepted' + prepare unified chatId
-  const effectiveReqId = requestId || `freq_${friendId}_${currentUserId}`;
-  if (rtdb) {
-    const rtdbUpdates: Promise<unknown>[] = [
-      set(ref(rtdb, `friends/${currentUserId}/${friendId}`), { ...currentFriendRecord, chatId }),
-      set(ref(rtdb, `friends/${friendId}/${currentUserId}`), { ...peerFriendRecord, chatId }),
-      set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), { ...currentFriendRecord, chatId }),
-      set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), { ...peerFriendRecord, chatId }),
-      update(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), {
-        id: effectiveReqId,
-        fromId: friendId,
-        toId: currentUserId,
-        receiverId: currentUserId,
-        fromName: currentFriendRecord.name,
-        toName: peerFriendRecord.name,
-        responderName: peerFriendRecord.name,
-        responderAvatar: peerFriendRecord.avatar || '',
-        status: 'accepted',
-        acceptedAt: now,
-        respondedAt: now,
-      }),
-      set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null),
-      update(ref(rtdb, `user_direct_chats/${currentUserId}/${chatId}`), {
-        chatId,
-        peerId: friendId,
-        peerName: currentFriendRecord.name,
-        peerAvatar: currentFriendRecord.avatar || '',
-      }),
-      update(ref(rtdb, `user_direct_chats/${friendId}/${chatId}`), {
-        chatId,
-        peerId: currentUserId,
-        peerName: peerFriendRecord.name,
-        peerAvatar: peerFriendRecord.avatar || '',
-      }),
-    ];
-    candidateReqIds.forEach((id) => {
-      const acceptRtdbPayload = {
-        id,
-        fromId: friendId,
-        fromUid: friendId,
-        senderId: friendId,
-        toId: currentUserId,
-        toUid: currentUserId,
-        receiverId: currentUserId,
-        toName: peerFriendRecord.name,
-        responderName: peerFriendRecord.name,
-        responderAvatar: peerFriendRecord.avatar || '',
-        ...acceptedPatch,
-      };
-      rtdbUpdates.push(
-        update(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), acceptRtdbPayload),
-        update(ref(rtdb!, `friendRequests/${id}`), acceptRtdbPayload).catch(() => {})
-      );
-    });
-    Promise.allSettled(rtdbUpdates).catch(() => {});
-  }
+  activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
+
   fetch('/api/friend-requests/respond', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -6023,6 +6012,7 @@ export async function acceptFriendRequestInDB(
     kind: 'friend_accept',
     message: `قبل ${currentUserData?.name || 'عضو شات مصر'} طلب صداقتك! أصبحتما أصدقاء الآن 🎉`,
     refId: currentUserId,
+    dedupeKey: `friend_accept_${currentUserId}_${friendId}`,
   }).catch(() => {});
 
   if (typeof window !== 'undefined') {
@@ -6038,7 +6028,7 @@ export async function acceptFriendRequestInDB(
     );
   }
 
-  // 2. Commit local cache updates cleanly
+  // Commit local cache updates cleanly
   try {
     const localKey = `user_friends_${currentUserId}`;
     const raw = localStorage.getItem(localKey);
@@ -6141,47 +6131,18 @@ export async function declineFriendRequestInDB(
     if (trackedIds) trackedIds.forEach((id) => candidateReqIds.add(id));
   }
 
-  if (db) {
-    try {
-      if (senderId) {
-        try {
-          const [byTo, byToUid, byReceiver] = await Promise.all([
-            getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', senderId))),
-            getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', currentUserId), where('fromUid', '==', senderId))),
-            getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', senderId))),
-          ]);
-          byTo.docs.forEach((d) => candidateReqIds.add(d.id));
-          byToUid.docs.forEach((d) => candidateReqIds.add(d.id));
-          byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
-        } catch {}
-      }
-
-      if (senderId) {
-        try {
-          localStorage.setItem(`shat_masr_freq_cooldown_${senderId}_${currentUserId}`, String(now));
-        } catch {}
-      }
-      const batch = writeBatch(db);
-      candidateReqIds.forEach((id) => {
-        batch.delete(doc(db!, 'friendRequests', id));
-        batch.delete(doc(db!, 'friendRequests', currentUserId, 'requests', id));
-      });
-      await batch.commit();
-      if (senderId) {
-        activePendingReqIdsByPair.delete(`${senderId}_${currentUserId}`);
-      }
-    } catch (e) {
-      handleFirestoreError(e, OperationType.WRITE, `friendRequests/decline/${requestId}`);
-      throw e;
-    }
-  }
-
   let resolvedSenderId = senderId || '';
   if (!resolvedSenderId && requestId) {
     const match = requestId.match(/^freq_(.+)_([^_]+)$/);
     if (match?.[1]) resolvedSenderId = match[1];
   }
+  if (resolvedSenderId) {
+    try {
+      localStorage.setItem(`shat_masr_freq_cooldown_${resolvedSenderId}_${currentUserId}`, String(now));
+    } catch {}
+  }
 
+  let rtdbCommitted = false;
   if (rtdb) {
     let responderName = 'عضو شات مصر';
     try {
@@ -6197,6 +6158,7 @@ export async function declineFriendRequestInDB(
         id,
         toId: currentUserId,
         toUid: currentUserId,
+        toUserId: currentUserId,
         receiverId: currentUserId,
         toName: responderName,
         responderName,
@@ -6207,6 +6169,7 @@ export async function declineFriendRequestInDB(
       if (resolvedSenderId) {
         rejectPayload.fromId = resolvedSenderId;
         rejectPayload.fromUid = resolvedSenderId;
+        rejectPayload.fromUserId = resolvedSenderId;
         rejectPayload.senderId = resolvedSenderId;
       }
       rtdbRejectTasks.push(
@@ -6219,7 +6182,9 @@ export async function declineFriendRequestInDB(
         update(ref(rtdb, `users/${resolvedSenderId}/outgoing_friend_requests/${currentUserId}`), {
           id: requestId || `freq_${resolvedSenderId}_${currentUserId}`,
           fromId: resolvedSenderId,
+          fromUserId: resolvedSenderId,
           toId: currentUserId,
+          toUserId: currentUserId,
           receiverId: currentUserId,
           toName: responderName,
           responderName,
@@ -6229,7 +6194,46 @@ export async function declineFriendRequestInDB(
         }).catch(() => {})
       );
     }
-    Promise.allSettled(rtdbRejectTasks).catch(() => {});
+    try {
+      await Promise.allSettled(rtdbRejectTasks);
+      rtdbCommitted = true;
+      markUserNotificationsRead(
+        currentUserId,
+        Array.from(new Set([...candidateReqIds, ...(resolvedSenderId ? [`freq_${resolvedSenderId}_${currentUserId}`] : [])]))
+      ).catch(() => {});
+    } catch {}
+  }
+
+  if (db && !isFirestoreQuotaExceeded) {
+    try {
+      if (senderId) {
+        try {
+          const [byTo, byToUid, byReceiver] = await Promise.all([
+            getDocs(query(collection(db, 'friendRequests'), where('toId', '==', currentUserId), where('fromId', '==', senderId))),
+            getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', currentUserId), where('fromUid', '==', senderId))),
+            getDocs(query(collection(db, 'friendRequests'), where('receiverId', '==', currentUserId), where('senderId', '==', senderId))),
+          ]);
+          byTo.docs.forEach((d) => candidateReqIds.add(d.id));
+          byToUid.docs.forEach((d) => candidateReqIds.add(d.id));
+          byReceiver.docs.forEach((d) => candidateReqIds.add(d.id));
+        } catch {}
+      }
+
+      const batch = writeBatch(db);
+      candidateReqIds.forEach((id) => {
+        batch.delete(doc(db!, 'friendRequests', id));
+        batch.delete(doc(db!, 'friendRequests', currentUserId, 'requests', id));
+      });
+      await batch.commit();
+      if (senderId) {
+        activePendingReqIdsByPair.delete(`${senderId}_${currentUserId}`);
+      }
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, `friendRequests/decline/${requestId}`);
+      if (!rtdbCommitted) throw e;
+    }
+  } else if (senderId) {
+    activePendingReqIdsByPair.delete(`${senderId}_${currentUserId}`);
   }
 
   if (requestId || resolvedSenderId) {
@@ -11281,7 +11285,7 @@ export async function createStory(
     body: JSON.stringify({ story })
   }).catch(() => {});
 
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(doc(db, 'stories', id), story);
     } catch (err) {
@@ -11295,6 +11299,43 @@ export async function createStory(
     createdAt: now,
     expiresAt: now + STORY_TTL_MS,
   }).catch(() => {});
+
+  // Single-source friend notification for newly published story with deterministic dedupeKey
+  if (rtdb) {
+    (async () => {
+      try {
+        const [canonSnap, legacySnap] = await Promise.all([
+          get(ref(rtdb!, `friends/${user.id}`)).catch(() => null),
+          get(ref(rtdb!, `users/${user.id}/friends`)).catch(() => null),
+        ]);
+        const friendIds = new Set<string>();
+        [canonSnap?.val(), legacySnap?.val()].forEach((val) => {
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([k, v]: [string, any]) => {
+              const fid = String(v?.friendId || v?.id || k || '').trim();
+              if (fid && fid !== user.id) friendIds.add(fid);
+            });
+          }
+        });
+        const storyMsg =
+          payload.mediaType === 'image'
+            ? `نشر ${story.userName} قصة مصورة جديدة 📸`
+            : `نشر ${story.userName} قصة جديدة ✨`;
+        friendIds.forEach((fid) => {
+          sendUserRealtimeNotification({
+            targetUserId: fid,
+            actorId: user.id,
+            actorName: story.userName,
+            actorAvatar: story.userAvatar,
+            kind: 'story',
+            message: storyMsg,
+            refId: id,
+            dedupeKey: `story_${id}`,
+          }).catch(() => {});
+        });
+      } catch {}
+    })();
+  }
   return story;
 }
 
@@ -11479,6 +11520,17 @@ export async function toggleStoryLike(
         updatedAt: getServerNowMs(),
       };
     }).catch(() => {});
+  }
+
+  if (!resolvedOwnerId && rtdb) {
+    try {
+      const feedSnap = await get(ref(rtdb, `app_config/stories_feed/${storyId}`));
+      if (feedSnap.exists()) {
+        const sData = feedSnap.val() || {};
+        const ownerCandidate = sData.userId || sData.ownerId || sData.authorId;
+        if (ownerCandidate) resolvedOwnerId = String(ownerCandidate);
+      }
+    } catch {}
   }
 
   if (addedLike && resolvedOwnerId && resolvedOwnerId !== user.id) {
@@ -11672,7 +11724,18 @@ export async function addStoryComment(
       .catch(() => {});
   }
 
-  if (db) {
+  if (!resolvedOwnerId && rtdb) {
+    try {
+      const feedSnap = await get(ref(rtdb, `app_config/stories_feed/${storyId}`));
+      if (feedSnap.exists()) {
+        const sData = feedSnap.val() || {};
+        const ownerCandidate = sData.userId || sData.ownerId || sData.authorId;
+        if (ownerCandidate) resolvedOwnerId = String(ownerCandidate);
+      }
+    } catch {}
+  }
+
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       if (!resolvedOwnerId) {
         const storySnap = await getDoc(doc(db, 'stories', storyId)).catch(() => null);
@@ -11696,7 +11759,8 @@ export async function addStoryComment(
       actorAvatar: user.avatar || '',
       kind: 'story_comment',
       message: `علق ${user.name || 'عضو شات مصر'} على قصتك`,
-      refId: storyId
+      refId: storyId,
+      dedupeKey: `comment_story_${id}`
     }).catch(() => {});
   }
 
@@ -13226,7 +13290,8 @@ export async function addForumComment(
       actorAvatar: user.avatar || '',
       kind: 'forum_comment',
       message: `علق ${user.name || 'عضو شات مصر'} على منشورك في المنتدى`,
-      refId: postId
+      refId: postId,
+      dedupeKey: `comment_forum_${id}`
     }).catch(() => {});
   }
 
@@ -15848,6 +15913,7 @@ export interface RealtimeUserNotification {
     | 'room_reply'
     | 'friend_request'
     | 'friend_accept'
+    | 'ludo_invite'
     | 'promotion'
     | 'broadcast'
     | 'admin_notice'
@@ -15860,6 +15926,7 @@ export interface RealtimeUserNotification {
   type?: string;
   message: string;
   refId?: string;
+  dedupeKey?: string;
   isRead?: boolean;
   read?: boolean;
   createdAt: number;
@@ -15879,6 +15946,7 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'room_reply',
   'friend_request',
   'friend_accept',
+  'ludo_invite',
   'promotion',
   'broadcast',
   'admin_notice',
@@ -15892,6 +15960,11 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
 
 const FORUM_NOTIFICATION_KINDS = new Set<string>(['forum_like', 'forum_comment', 'forum_mention']);
 const STORY_NOTIFICATION_KINDS = new Set<string>(['story_like', 'story_comment', 'story_view']);
+const GENERAL_NOTIFICATION_SUB_KINDS = new Set<string>(
+  Array.from(ALLOWED_BELL_NOTIFICATION_KINDS).filter(
+    (k) => !FORUM_NOTIFICATION_KINDS.has(k) && !STORY_NOTIFICATION_KINDS.has(k)
+  )
+);
 
 const LOCAL_NOTIFS_PREFIX = 'shat_masr_user_notifications_';
 const LOCAL_FORUM_NOTIFS_PREFIX = 'shat_masr_forum_notifications_';
@@ -15958,6 +16031,7 @@ export async function sendUserRealtimeNotification(params: {
     type: kind,
     message: message.trim(),
     refId,
+    dedupeKey: safeKey || id,
     isRead: false,
     read: false,
     createdAt: nowMs
@@ -15993,30 +16067,22 @@ export async function sendUserRealtimeNotification(params: {
     window.dispatchEvent(new CustomEvent(winEvent, { detail: item }));
   }
 
-  const rtdbTasks: Promise<unknown>[] = [];
   if (rtdb) {
-    rtdbTasks.push(
-      set(ref(rtdb, `users/${targetUserId}/rtdb_notifications/${subcollection}/${id}`), {
-        ...item,
-        createdAt: nowMs,
-        createdAtMs: nowMs,
-      }).catch(() => {})
-    );
+    await set(ref(rtdb, `users/${targetUserId}/rtdb_notifications/${subcollection}/${id}`), {
+      ...item,
+      createdAt: nowMs,
+      createdAtMs: nowMs,
+    }).catch(() => {});
   }
 
-  if (db) {
-    try {
-      await setDoc(doc(db, 'users', targetUserId, subcollection, id), {
-        ...item,
-        createdAt: serverTimestamp(),
-        createdAtMs: nowMs
-      });
-    } catch (err) {
+  if (db && !isFirestoreQuotaExceeded) {
+    setDoc(doc(db, 'users', targetUserId, subcollection, id), {
+      ...item,
+      createdAt: serverTimestamp(),
+      createdAtMs: nowMs
+    }).catch((err) => {
       handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/${subcollection}/${id}`);
-    }
-  }
-  if (rtdbTasks.length > 0) {
-    await Promise.allSettled(rtdbTasks);
+    });
   }
 }
 
@@ -16201,13 +16267,34 @@ function createIsolatedNotificationSubscription(params: {
 
     const deduped: RealtimeUserNotification[] = [];
     const seenContentWindow = new Map<string, number>();
+    const seenStrictKeys = new Set<string>();
+    const strictDedupeKinds = new Set([
+      'story',
+      'story_like',
+      'story_comment',
+      'forum_post',
+      'forum_like',
+      'friend_request',
+      'ludo_invite',
+    ]);
     for (const item of rawSorted) {
-      const contentKey = `${item.kind}::${item.actorId || ''}::${item.refId || ''}`;
-      const prevTs = seenContentWindow.get(contentKey);
-      if (prevTs !== undefined && Math.abs(prevTs - (item.createdAt || 0)) < 15000) {
-        continue;
+      if (item.dedupeKey) {
+        const dk = `dk::${item.dedupeKey}`;
+        if (seenStrictKeys.has(dk)) continue;
+        seenStrictKeys.add(dk);
       }
-      seenContentWindow.set(contentKey, item.createdAt || 0);
+      const contentKey = `${item.kind}::${item.actorId || ''}::${item.refId || ''}`;
+      if (strictDedupeKinds.has(item.kind) && item.refId) {
+        const strictKey = `${item.kind}::${item.actorId || ''}::${item.refId}`;
+        if (seenStrictKeys.has(strictKey)) continue;
+        seenStrictKeys.add(strictKey);
+      } else {
+        const prevTs = seenContentWindow.get(contentKey);
+        if (prevTs !== undefined && Math.abs(prevTs - (item.createdAt || 0)) < 15000) {
+          continue;
+        }
+        seenContentWindow.set(contentKey, item.createdAt || 0);
+      }
       deduped.push(item);
       if (deduped.length >= 25) break;
     }
@@ -16268,6 +16355,7 @@ function createIsolatedNotificationSubscription(params: {
               type: kind,
               message: data.message || data.title || data.body || '',
               refId: data.refId || data.postId || data.storyId || data.roomId || '',
+              dedupeKey: data.dedupeKey || id,
               isRead,
               read: isRead,
               createdAt: resolvedTs
@@ -16282,7 +16370,7 @@ function createIsolatedNotificationSubscription(params: {
     } catch {}
   }
 
-  const ingestNotification = (notif: RealtimeUserNotification | undefined) => {
+  const ingestNotification = (notif: RealtimeUserNotification | undefined, deferEmit = false): boolean => {
     const recipient = notif?.recipientId || notif?.ownerId || notif?.targetUserId;
     if (
       notif &&
@@ -16303,8 +16391,12 @@ function createIsolatedNotificationSubscription(params: {
         isRead,
         read: isRead,
       });
-      emitSorted(true);
+      if (!deferEmit) {
+        emitSorted(true);
+      }
+      return true;
     }
+    return false;
   };
 
   const applyMarkedRead = (targetId: string | undefined, ids: unknown) => {
@@ -16382,18 +16474,37 @@ function createIsolatedNotificationSubscription(params: {
   }
 
   let unsubRtdbNotifs: (() => void) | null = null;
+  const rtdbSeenIds = new Set<string>();
   if (rtdb) {
     try {
       unsubRtdbNotifs = onValue(
         ref(rtdb, `users/${userId}/rtdb_notifications/${subcollection}`),
         (snap) => {
           const val = snap.val();
+          const currentRtdbIds = new Set<string>();
+          let anyChanged = false;
           if (val && typeof val === 'object') {
-            Object.values(val).forEach((raw: any) => {
+            Object.entries(val).forEach(([key, raw]: [string, any]) => {
               if (raw && typeof raw === 'object') {
-                ingestNotification(raw as RealtimeUserNotification);
+                const nid = String(raw.id || key);
+                currentRtdbIds.add(nid);
+                rtdbSeenIds.add(nid);
+                if (ingestNotification({ ...raw, id: nid } as RealtimeUserNotification, true)) {
+                  anyChanged = true;
+                }
               }
             });
+          }
+          Array.from(rtdbSeenIds).forEach((prevId) => {
+            if (!currentRtdbIds.has(prevId)) {
+              rtdbSeenIds.delete(prevId);
+              if (listById.delete(prevId)) {
+                anyChanged = true;
+              }
+            }
+          });
+          if (anyChanged) {
+            emitSorted(true);
           }
         },
         () => {}
@@ -16447,7 +16558,7 @@ export function subscribeToStoryNotifications(
   });
 }
 
-// General user notifications listener (app updates, info & legacy entries)
+// General user notifications listener (friend requests, ludo invites, stories, forum posts, room replies, admin notices)
 export function subscribeToUserNotifications(
   userId: string,
   onUpdate: (notifications: RealtimeUserNotification[]) => void
@@ -16456,7 +16567,7 @@ export function subscribeToUserNotifications(
     userId,
     subcollection: 'notifications',
     localPrefix: LOCAL_NOTIFS_PREFIX,
-    allowedKinds: ALLOWED_BELL_NOTIFICATION_KINDS,
+    allowedKinds: GENERAL_NOTIFICATION_SUB_KINDS,
     busType: 'USER_REALTIME_NOTIFICATION',
     windowEvent: 'shatmasr:user_notification',
     onUpdate,

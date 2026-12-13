@@ -80,6 +80,16 @@ function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
       iconBgClass: 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
     };
   }
+  if (kind === 'ludo_invite') {
+    return {
+      icon: '🎲',
+      catLabel: 'اللودو',
+      title: 'دعوة لطاولة اللودو',
+      badgeClass: 'bg-cyan-100 text-cyan-900 border-cyan-300 dark:bg-cyan-950/70 dark:text-cyan-200 dark:border-cyan-800',
+      accentBorderClass: 'border-r-4 border-r-cyan-500',
+      iconBgClass: 'bg-cyan-100/90 dark:bg-cyan-950/60 border-cyan-200 dark:border-cyan-800',
+    };
+  }
   if (kind === 'promotion') {
     return {
       icon: '👑',
@@ -173,7 +183,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     'story_follow',
     'room_created',
     'room_reply',
+    'friend_request',
     'friend_accept',
+    'ludo_invite',
+    'promotion',
+    'broadcast',
+    'admin_notice',
+    'admin_mute',
+    'admin_ban',
+    'admin_kick',
+    'admin_coins',
   ]);
   const highlightedSet = new Set(highlightedUnreadIds);
   const activePreset = getNotificationBgPresetById(notificationBgPresetId);

@@ -58,7 +58,6 @@ import { isUserAdminOrOwner } from '../data/seedData';
 import { getRankDisplayMeta } from '../utils/userRanks';
 import { AvatarWithFrame } from './AvatarWithFrame';
 import { StoriesBar } from './StoriesBar';
-import { WhatsAppGroupsPanel } from './WhatsAppGroupsPanel';
 import { compressImageFile } from '../utils/imageCompression';
 import { validateChatImageFile } from '../utils/imageModeration';
 import { VerifiedBadge } from '../utils/verifiedBadge';
@@ -1620,15 +1619,6 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         )}
       </div>
-
-      {/* 2.5 WhatsApp-Style Groups Panel (RTDB) */}
-      <WhatsAppGroupsPanel
-        currentUser={currentUser}
-        onlineUsers={onlineUsers}
-        allUsers={allUsers}
-        friendsList={effectiveFriendsList}
-        onOpenUserProfile={onOpenUserProfile}
-      />
 
       {/* Collapsible Mobile Shared Daily Missions Panel */}
       {!isStrictOwner && showMobileMissions && (

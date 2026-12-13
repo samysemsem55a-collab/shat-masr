@@ -41,6 +41,9 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   const queuedSinceRef = useRef<number>(0);
   const isQueuedRef = useRef(false);
   const waitingListRef = useRef<LudoMatchmakingQueueEntry[]>([]);
+  const [matchWatchUntilMs, setMatchWatchUntilMs] = useState(0);
+  const matchWatchUntilRef = useRef<number>(0);
+  const userCancelledRef = useRef<boolean>(false);
   isQueuedRef.current = isQueued;
 
   const tryInitiatePairing = useCallback(
@@ -58,6 +61,8 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
           if (ref && !consumedMatchIdsRef.current.has(ref.matchId)) {
             consumedMatchIdsRef.current.add(ref.matchId);
             isQueuedRef.current = false;
+            matchWatchUntilRef.current = 0;
+            setMatchWatchUntilMs(0);
             setIsQueued(false);
             sounds.playLudoInvite();
             toast.success(`⚡ تم التوصيل مع ${candidate.name}!`);
@@ -89,6 +94,8 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       ) {
         consumedMatchIdsRef.current.add(selfEntry.matchedMatchId);
         isQueuedRef.current = false;
+        matchWatchUntilRef.current = 0;
+        setMatchWatchUntilMs(0);
         setIsQueued(false);
         setIsPairing(false);
         sounds.playLudoInvite();
@@ -113,7 +120,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
 
       if (stillWaiting && othersWaiting.length > 0 && !isPairing) {
         const preferredCandidate = othersWaiting.find((o) => currentUser.id > o.userId);
-        const fallbackReady = queuedSinceRef.current > 0 && nowMs - queuedSinceRef.current >= 2200;
+        const fallbackReady = queuedSinceRef.current > 0 && nowMs - queuedSinceRef.current >= 1000;
         const candidate = preferredCandidate || (fallbackReady ? othersWaiting[0] : undefined);
         if (candidate) {
           tryInitiatePairing(candidate, othersWaiting);
@@ -128,11 +135,14 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
   const handleStartedRandomRoom = useCallback(
     (room: LudoMatchState) => {
       if (!room?.id || !room?.hostId) return;
-      if (!isQueuedRef.current && !isPairing) return;
+      const watchActive = !userCancelledRef.current && Date.now() < matchWatchUntilRef.current;
+      if (!isQueuedRef.current && !isPairing && !watchActive) return;
       if (consumedMatchIdsRef.current.has(room.id)) return;
       consumedMatchIdsRef.current.add(room.id);
       isQueuedRef.current = false;
       queuedSinceRef.current = 0;
+      matchWatchUntilRef.current = 0;
+      setMatchWatchUntilMs(0);
       setIsQueued(false);
       setIsPairing(false);
       sounds.playLudoInvite();
@@ -152,7 +162,7 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
 
   useStartedRandomLudoRooms(
     currentUser?.id,
-    Boolean(currentUser?.id && (isQueued || isPairing)),
+    Boolean(currentUser?.id && (isQueued || isPairing || matchWatchUntilMs > Date.now())),
     queuedSinceRef.current || mountedAtRef.current,
     handleStartedRandomRoom
   );
@@ -163,6 +173,10 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       mountedAtRef.current = nowMs;
       queuedSinceRef.current = nowMs;
       isQueuedRef.current = true;
+      userCancelledRef.current = false;
+      const watchUntil = Date.now() + 180000;
+      matchWatchUntilRef.current = watchUntil;
+      setMatchWatchUntilMs(watchUntil);
       setIsPairing(false);
       setSearchElapsedSec(0);
       setIsQueued(true);
@@ -178,10 +192,13 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
     if (!currentUser?.id) return;
     return realtimeSocket.subscribeToLudoMatched((data) => {
       if (!data?.matchId || !data?.hostId) return;
-      if (!isQueuedRef.current && !isPairing) return;
+      const watchActive = !userCancelledRef.current && Date.now() < matchWatchUntilRef.current;
+      if (!isQueuedRef.current && !isPairing && !watchActive) return;
       if (consumedMatchIdsRef.current.has(data.matchId)) return;
       consumedMatchIdsRef.current.add(data.matchId);
       isQueuedRef.current = false;
+      matchWatchUntilRef.current = 0;
+      setMatchWatchUntilMs(0);
       setIsQueued(false);
       setIsPairing(false);
       sounds.playLudoInvite();
@@ -218,11 +235,11 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
         !isPairing &&
         waitingListRef.current.length > 0 &&
         queuedSinceRef.current > 0 &&
-        nowMs - queuedSinceRef.current >= 2200
+        nowMs - queuedSinceRef.current >= 1000
       ) {
         tryInitiatePairing(waitingListRef.current[0], waitingListRef.current);
       }
-    }, 2200);
+    }, 1000);
     return () => {
       clearInterval(elapsedTimer);
       clearInterval(heartbeatTimer);
@@ -251,6 +268,9 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
     if (isQueued) {
       isQueuedRef.current = false;
       queuedSinceRef.current = 0;
+      userCancelledRef.current = true;
+      matchWatchUntilRef.current = 0;
+      setMatchWatchUntilMs(0);
       setIsQueued(false);
       await leaveLudoMatchmakingQueue(currentUser.id);
       toast.info('تم الخروج من قائمة الانتظار العشوائي');
@@ -262,6 +282,10 @@ export const LudoControlMatchmaker: React.FC<LudoControlMatchmakerProps> = ({
       mountedAtRef.current = nowMs;
       queuedSinceRef.current = nowMs;
       isQueuedRef.current = true;
+      userCancelledRef.current = false;
+      const watchUntil = Date.now() + 180000;
+      matchWatchUntilRef.current = watchUntil;
+      setMatchWatchUntilMs(watchUntil);
       setIsQueued(true);
       await joinLudoMatchmakingQueue(currentUser, 0, desiredPlayerCount);
       toast.success(`⚡ دخلت قائمة الكنترول العشوائي (${opponentCount} ${opponentCount === 1 ? 'خصم' : 'خصوم'}) — جارٍ انتظار المنافسين...`);

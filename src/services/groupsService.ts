@@ -329,231 +329,20 @@ export async function createWhatsAppGroup(params: {
 }
 
 export function subscribeToUserGroups(
-  userId: string,
+  _userId: string,
   onGroups: (groups: WhatsAppGroup[]) => void
 ): () => void {
-  if (!userId) {
-    onGroups([]);
-    return () => {};
-  }
-
-  const groupsById = new Map<string, WhatsAppGroup>();
-
-  const filterAndEmit = () => {
-    const list = Array.from(groupsById.values())
-      .filter((g) => g && g.id && g.members && Boolean(g.members[userId]))
-      .sort((a, b) => (b.lastTimestamp || b.createdAt || 0) - (a.lastTimestamp || a.createdAt || 0));
-    writeCachedGroups(list);
-    onGroups(list);
-  };
-
-  const mergeIncomingGroup = (g: WhatsAppGroup | null) => {
-    if (!g) return;
-    const prev = groupsById.get(g.id);
-    if (!prev) {
-      groupsById.set(g.id, g);
-      return;
-    }
-    const prevTs = prev.lastTimestamp || prev.createdAt || 0;
-    const nextTs = g.lastTimestamp || g.createdAt || 0;
-    const mergedMembers =
-      Object.keys(g.members || {}).length > 0 ? g.members : prev.members;
-    const mergedRead = { ...(prev.lastReadBy || {}), ...(g.lastReadBy || {}) };
-    groupsById.set(g.id, {
-      ...(nextTs >= prevTs ? { ...prev, ...g } : { ...g, ...prev }),
-      members: mergedMembers,
-      lastReadBy: mergedRead,
-    });
-  };
-
-  readCachedGroups().forEach((g) => mergeIncomingGroup(g));
-  filterAndEmit();
-
-  // Seed from Express backend
-  const fetchFromRest = () => {
-    fetch(`/api/groups/user/${encodeURIComponent(userId)}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!data?.ok || !Array.isArray(data.groups)) return;
-        data.groups.forEach((raw: any) => mergeIncomingGroup(normalizeWhatsAppGroup(raw)));
-        filterAndEmit();
-      })
-      .catch(() => {});
-  };
-  fetchFromRest();
-
-  // WebSocket real-time group updates
-  const unsubWsGroup = realtimeSocket.subscribeToWhatsAppGroups(({ group, removedMemberId }) => {
-    if (!group) return;
-    const normalized = normalizeWhatsAppGroup(group);
-    if (!normalized) return;
-    if (removedMemberId === userId || !normalized.members[userId]) {
-      groupsById.delete(normalized.id);
-    } else {
-      mergeIncomingGroup(normalized);
-    }
-    filterAndEmit();
-  });
-
-  const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
-    fetchFromRest();
-  });
-
-  // Firestore real-time listener
-  let unsubFirestore: (() => void) | null = null;
-  if (db) {
-    try {
-      const q = fsQuery(
-        collection(db, 'whatsapp_groups'),
-        where('memberIds', 'array-contains', userId)
-      );
-      unsubFirestore = onSnapshot(
-        q,
-        (snap) => {
-          snap.forEach((docSnap) => {
-            mergeIncomingGroup(normalizeWhatsAppGroup(docSnap.data(), docSnap.id));
-          });
-          filterAndEmit();
-        },
-        () => {}
-      );
-    } catch {}
-  }
-
-  // RTDB real-time listener (publicly readable under app_config/groups)
-  let unsubRtdb: (() => void) | null = null;
-  if (rtdb) {
-    try {
-      unsubRtdb = onValue(
-        ref(rtdb, 'app_config/groups'),
-        (snap) => {
-          const val = snap.val();
-          if (val && typeof val === 'object') {
-            Object.entries(val).forEach(([gid, item]: [string, any]) => {
-              const normalized = normalizeWhatsAppGroup(item, gid);
-              if (normalized && normalized.members[userId]) {
-                mergeIncomingGroup(normalized);
-              }
-            });
-            filterAndEmit();
-          }
-        },
-        () => {}
-      );
-    } catch {}
-  }
-
-  return () => {
-    unsubWsGroup();
-    unsubReconnect();
-    if (unsubFirestore) unsubFirestore();
-    if (unsubRtdb) unsubRtdb();
-  };
+  onGroups([]);
+  return () => {};
 }
 
 export function subscribeToGroupMessages(
-  groupId: string,
+  _groupId: string,
   onMessages: (messages: GroupMessage[]) => void,
-  messageLimit: number = 120
+  _messageLimit: number = 120
 ): () => void {
-  if (!groupId) {
-    onMessages([]);
-    return () => {};
-  }
-
-  const msgsMap = new Map<string, GroupMessage>();
-
-  const emitSorted = () => {
-    const list = Array.from(msgsMap.values())
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .slice(-messageLimit);
-    writeCachedGroupMessages(groupId, list);
-    onMessages(list);
-  };
-
-  readCachedGroupMessages(groupId).forEach((m) => msgsMap.set(m.id, m));
-  emitSorted();
-
-  const fetchRestMsgs = () => {
-    fetch(`/api/groups/${encodeURIComponent(groupId)}/messages`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!data?.ok || !Array.isArray(data.messages)) return;
-        data.messages.forEach((raw: any) => {
-          const norm = normalizeGroupMessage(raw, groupId);
-          if (norm) msgsMap.set(norm.id, norm);
-        });
-        emitSorted();
-      })
-      .catch(() => {});
-  };
-  fetchRestMsgs();
-
-  const unsubWsMsg = realtimeSocket.subscribeToWhatsAppGroupMessages(groupId, (rawMsg) => {
-    const norm = normalizeGroupMessage(rawMsg, groupId);
-    if (norm) {
-      msgsMap.set(norm.id, norm);
-      emitSorted();
-    }
-  });
-
-  const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
-    fetchRestMsgs();
-  });
-
-  let unsubFs: (() => void) | null = null;
-  if (db) {
-    try {
-      const q = fsQuery(
-        collection(db, 'whatsapp_groups', groupId, 'messages'),
-        fsOrderBy('createdAt', 'desc'),
-        fsLimit(messageLimit)
-      );
-      unsubFs = onSnapshot(
-        q,
-        (snap) => {
-          snap.forEach((docSnap) => {
-            const norm = normalizeGroupMessage(docSnap.data(), groupId, docSnap.id);
-            if (norm) msgsMap.set(norm.id, norm);
-          });
-          emitSorted();
-        },
-        () => {}
-      );
-    } catch {}
-  }
-
-  let unsubRtdb: (() => void) | null = null;
-  if (rtdb) {
-    try {
-      const msgQ = rtdbQuery(
-        ref(rtdb, `messages/${groupId}`),
-        orderByChild('createdAt'),
-        limitToLast(messageLimit)
-      );
-      unsubRtdb = onValue(
-        msgQ,
-        (snap) => {
-          const val = snap.val();
-          if (val && typeof val === 'object') {
-            Object.entries(val).forEach(([mid, raw]: [string, any]) => {
-              const norm = normalizeGroupMessage(raw, groupId, mid);
-              if (norm) msgsMap.set(norm.id, norm);
-            });
-            emitSorted();
-          }
-        },
-        () => {}
-      );
-    } catch {}
-  }
-
-  return () => {
-    unsubWsMsg();
-    unsubReconnect();
-    if (unsubFs) unsubFs();
-    if (unsubRtdb) unsubRtdb();
-  };
+  onMessages([]);
+  return () => {};
 }
 
 export async function sendGroupMessage(params: {
@@ -868,45 +657,12 @@ export async function setGroupTyping(
 }
 
 export function subscribeToGroupTyping(
-  groupId: string,
-  currentUserId: string,
+  _groupId: string,
+  _currentUserId: string,
   onTypingUsers: (names: string[]) => void
 ): () => void {
-  if (!rtdb || !groupId) {
-    onTypingUsers([]);
-    return () => {};
-  }
-
-  let latestVal: Record<string, any> | null = null;
-  const emitFresh = () => {
-    const now = getServerNowMs();
-    const names: string[] = [];
-    if (latestVal && typeof latestVal === 'object') {
-      Object.entries(latestVal).forEach(([uid, item]: [string, any]) => {
-        if (uid === currentUserId || !item?.isTyping) return;
-        const ts = Number(item.updatedAt) || 0;
-        if (now - ts < 6000 && item.name) {
-          names.push(String(item.name));
-        }
-      });
-    }
-    onTypingUsers(names);
-  };
-
-  const unsub = onValue(
-    ref(rtdb, `typing/groups_${groupId}`),
-    (snap) => {
-      latestVal = snap.val();
-      emitFresh();
-    },
-    () => onTypingUsers([])
-  );
-  const timer = setInterval(emitFresh, 2000);
-
-  return () => {
-    unsub();
-    clearInterval(timer);
-  };
+  onTypingUsers([]);
+  return () => {};
 }
 
 export async function toggleGroupMessageReaction(

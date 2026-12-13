@@ -10,7 +10,15 @@ import {
   where,
 } from 'firebase/firestore';
 import { get, onDisconnect, onValue, ref, remove, runTransaction as rtdbRunTransaction, set, update } from 'firebase/database';
-import { db, handleFirestoreError, OperationType, rtdb } from '../../services/firebase';
+import {
+  db,
+  handleFirestoreError,
+  isFirestoreQuotaExceeded,
+  markUserNotificationsRead,
+  OperationType,
+  rtdb,
+  sendUserRealtimeNotification,
+} from '../../services/firebase';
 import { realtimeSocket } from '../../services/realtimeSocket';
 import { User } from '../../types/chat';
 import { getServerNowMs, resolveTimestampMs } from '../../utils/presenceStatus';
@@ -139,7 +147,7 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
       set(ref(rtdb, `users/${match.hostId}/ludo_matches/${match.id}`), sanitizeForRtdb(payload)).catch(() => {})
     );
   }
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     secondaryTasks.push(
       setDoc(doc(db, 'users', match.hostId, 'ludo_matches', match.id), payload).catch((err) => {
         handleFirestoreError(err, OperationType.CREATE, `users/${match.hostId}/ludo_matches/${match.id}`);
@@ -180,7 +188,7 @@ export async function updateLudoMatch(
         body: JSON.stringify({ patch: payload }),
       }).catch(() => {})
     );
-    if (db) {
+    if (db && !isFirestoreQuotaExceeded) {
       tasks.push(
         setDoc(doc(db, 'users', resolvedHostId, 'ludo_matches', matchId), payload, { merge: true }).catch((err) => {
           handleFirestoreError(err, OperationType.UPDATE, `users/${resolvedHostId}/ludo_matches/${matchId}`);
@@ -313,7 +321,7 @@ export function subscribeToLudoMatch(
   });
 
   let unsubFs: (() => void) | null = null;
-  if (db && resolvedHost) {
+  if (db && resolvedHost && !isFirestoreQuotaExceeded) {
     try {
       unsubFs = onSnapshot(
         doc(db, 'users', resolvedHost, 'ludo_matches', matchId),
@@ -509,24 +517,66 @@ export async function sendLudoInvite(params: {
     realtimeSocket.sendLudoInvite(targetUserId, baseInvite);
   } catch {}
 
-  const tasks: Promise<unknown>[] = [];
   if (rtdb) {
-    tasks.push(
-      set(ref(rtdb, `ludoInvites/${matchId}`), sanitizeForRtdb(baseInvite)).catch(() => {})
-    );
+    await set(ref(rtdb, `ludoInvites/${matchId}`), sanitizeForRtdb(baseInvite)).catch(() => {});
   }
-  if (db) {
-    tasks.push(
-      setDoc(doc(db, 'users', targetUserId, 'ludo_invites', matchId), {
-        ...baseInvite,
-        createdAt: serverTimestamp(),
-      }).catch((err) => {
-        handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/ludo_invites/${matchId}`);
-      })
-    );
+
+  sendUserRealtimeNotification({
+    targetUserId,
+    actorId: hostUser.id,
+    actorName: hostUser.name || 'عضو شات مصر',
+    actorAvatar: hostUser.avatar || '',
+    kind: 'ludo_invite',
+    message:
+      Number(wager) > 0
+        ? `دعاك ${hostUser.name || 'عضو شات مصر'} للعب اللودو (${playerCount} لاعبين • رهان ${wager} 🪙)`
+        : `دعاك ${hostUser.name || 'عضو شات مصر'} للعب طاولة لودو (${playerCount} لاعبين) 🎲`,
+    refId: matchId,
+    dedupeKey: `ludo_inv_${matchId}`,
+  }).catch(() => {});
+
+  if (db && !isFirestoreQuotaExceeded) {
+    setDoc(doc(db, 'users', targetUserId, 'ludo_invites', matchId), {
+      ...baseInvite,
+      createdAt: serverTimestamp(),
+    }).catch((err) => {
+      handleFirestoreError(err, OperationType.CREATE, `users/${targetUserId}/ludo_invites/${matchId}`);
+    });
   }
-  if (tasks.length > 0) {
-    await Promise.allSettled(tasks);
+}
+
+export async function getLudoInviteById(matchId: string): Promise<LudoInvite | null> {
+  if (!matchId || !rtdb) return null;
+  try {
+    const snap = await get(ref(rtdb, `ludoInvites/${matchId}`));
+    const raw = snap.val();
+    if (!raw || typeof raw !== 'object') return null;
+    const toId = String(raw.toId || raw.toUserId || raw.targetId || raw.receiverId || '');
+    const fromId = String(raw.fromId || raw.fromUserId || raw.hostId || '');
+    const fromName = String(raw.fromName || raw.hostName || 'عضو شات مصر');
+    const resolvedMatchId = String(raw.roomId || raw.matchId || matchId);
+    return {
+      id: String(raw.id || resolvedMatchId),
+      roomId: resolvedMatchId,
+      matchId: resolvedMatchId,
+      fromId,
+      toId,
+      fromUserId: fromId,
+      toUserId: toId,
+      fromName,
+      toName: raw.toName ? String(raw.toName) : undefined,
+      hostId: String(raw.hostId || fromId),
+      hostName: fromName,
+      hostAvatar: raw.hostAvatar || '',
+      targetId: toId,
+      seatColor: (raw.seatColor || 'yellow') as LudoColor,
+      playerCount: normalizePlayerCount(raw.playerCount),
+      wager: Number(raw.wager) || 0,
+      status: (raw.status || 'pending') as LudoInvite['status'],
+      createdAt: resolveTimestampMs(raw.createdAtMs ?? raw.createdAt) ?? getServerNowMs(),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -543,7 +593,7 @@ export function subscribeToIncomingLudoInvites(
     const now = getServerNowMs();
     const merged = new Map<string, LudoInvite & { updatedAt?: number }>();
     [...fsMap.values(), ...rtdbMap.values()].forEach((inv) => {
-      const target = inv.toId || inv.targetId || '';
+      const target = inv.toId || inv.toUserId || inv.targetId || '';
       if (!inv?.matchId || target !== userId || closedIds.has(inv.matchId)) return;
       if (inv.status !== 'pending') {
         closedIds.add(inv.matchId);
@@ -578,6 +628,7 @@ export function subscribeToIncomingLudoInvites(
               const status = (raw.status || 'pending') as LudoInvite['status'];
               if (status !== 'pending') {
                 closedIds.add(matchId);
+                fsMap.delete(matchId);
                 return;
               }
               const fromId = String(raw.fromId || raw.fromUserId || raw.hostId || '');
@@ -613,7 +664,7 @@ export function subscribeToIncomingLudoInvites(
   }
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(
         collection(db, 'users', userId, 'ludo_invites'),
@@ -766,21 +817,16 @@ export async function respondToLudoInvite(params: {
   const now = getServerNowMs();
   try {
     if (status !== 'accepted') {
-      const declineTasks: Promise<unknown>[] = [];
       if (rtdb) {
-        declineTasks.push(
-          update(ref(rtdb, `ludoInvites/${matchId}`), {
-            status: 'declined',
-            updatedAt: now,
-          }).catch(() => {})
-        );
+        await update(ref(rtdb, `ludoInvites/${matchId}`), {
+          status: 'declined',
+          updatedAt: now,
+        }).catch(() => {});
       }
-      if (db) {
-        declineTasks.push(
-          setDoc(doc(db, 'users', userId, 'ludo_invites', matchId), { status: 'declined', updatedAt: now }, { merge: true }).catch(() => {})
-        );
+      markUserNotificationsRead(userId, [`ludo_inv_${matchId}`]).catch(() => {});
+      if (db && !isFirestoreQuotaExceeded) {
+        setDoc(doc(db, 'users', userId, 'ludo_invites', matchId), { status: 'declined', updatedAt: now }, { merge: true }).catch(() => {});
       }
-      await Promise.allSettled(declineTasks);
       return;
     }
 
@@ -815,7 +861,7 @@ export async function respondToLudoInvite(params: {
       } catch {}
     }
 
-    if (!resolvedMatchPatch && db) {
+    if (!resolvedMatchPatch && db && !isFirestoreQuotaExceeded) {
       try {
         const fsSnap = await getDoc(doc(db, 'users', hostId, 'ludo_matches', matchId));
         if (fsSnap.exists()) {
@@ -842,30 +888,19 @@ export async function respondToLudoInvite(params: {
       resolvedMatchPatch = { ...resolvedMatchPatch, status: 'started' };
     }
 
-    const writes: Promise<unknown>[] = [];
-
     if (rtdb) {
-      writes.push(
+      await Promise.allSettled([
         update(ref(rtdb, `ludoInvites/${matchId}`), {
           status: 'accepted',
           updatedAt: now,
         }).catch(() => {}),
         update(ref(rtdb, `ludoRooms/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {}),
-        update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {})
-      );
+        update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {}),
+        set(ref(rtdb, `users/${hostId}/ludo_accepts/${matchId}`), sanitizeForRtdb(acceptPayload)).catch(() => {}),
+      ]);
     }
 
-    if (db) {
-      const inviteRef = doc(db, 'users', userId, 'ludo_invites', matchId);
-      const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
-      const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
-
-      writes.push(
-        setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }).catch(() => {}),
-        setDoc(acceptRef, acceptPayload).catch(() => {}),
-        setDoc(matchRef, resolvedMatchPatch, { merge: true }).catch(() => {})
-      );
-    }
+    markUserNotificationsRead(userId, [`ludo_inv_${matchId}`]).catch(() => {});
 
     sendLudoLiveEvent(
       hostId,
@@ -875,8 +910,16 @@ export async function respondToLudoInvite(params: {
       [hostId, acceptorUser.id]
     );
 
-    if (writes.length > 0) {
-      await Promise.allSettled(writes);
+    if (db && !isFirestoreQuotaExceeded) {
+      const inviteRef = doc(db, 'users', userId, 'ludo_invites', matchId);
+      const matchRef = doc(db, 'users', hostId, 'ludo_matches', matchId);
+      const acceptRef = doc(db, 'users', hostId, 'ludo_accepts', matchId);
+
+      Promise.allSettled([
+        setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }).catch(() => {}),
+        setDoc(acceptRef, acceptPayload).catch(() => {}),
+        setDoc(matchRef, resolvedMatchPatch, { merge: true }).catch(() => {}),
+      ]).catch(() => {});
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `ludoRooms/${matchId}`);
@@ -925,7 +968,7 @@ export function subscribeToHostStartedLudoRooms(
         if (String(raw.hostId || '') !== hostUserId) return;
         const roomType = raw.type || (raw.matchSource === 'random_control' ? 'random' : 'invite');
         if (roomType !== 'invite') return;
-        if (raw.status !== 'started') return;
+        if (raw.status !== 'started' && raw.status !== 'playing') return;
         const updatedMs = resolveTimestampMs(raw.updatedAt ?? raw.createdAt) ?? 0;
         if (updatedMs > 0 && updatedMs < mountTime - 60000) return;
         const roomId = String(raw.roomId || raw.id || key);
@@ -1000,7 +1043,7 @@ export function subscribeToLudoAccepts(
   };
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(
         collection(db, 'users', hostId, 'ludo_accepts'),
@@ -1098,7 +1141,7 @@ export async function markLudoAcceptSeen(hostId: string, matchId: string): Promi
       update(ref(rtdb, `users/${hostId}/ludo_accepts/${matchId}`), seenPatch).catch(() => {})
     );
   }
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     tasks.push(
       setDoc(doc(db, 'users', hostId, 'ludo_accepts', matchId), seenPatch, { merge: true }).catch((err) => {
         handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_accepts/${matchId}`);
@@ -1131,7 +1174,7 @@ export async function sendLudoReaction(
       );
     }
   }
-  if (db && hostId) {
+  if (db && hostId && !isFirestoreQuotaExceeded) {
     tasks.push(
       setDoc(doc(db, 'users', hostId, 'ludo_matches', matchId), payload, { merge: true }).catch((err) => {
         handleFirestoreError(err, OperationType.UPDATE, `users/${hostId}/ludo_matches/${matchId}`);
@@ -1538,7 +1581,7 @@ export async function tryPairWithWaitingLudoPlayer(
     };
   };
 
-  // 1) Atomic RTDB pairing on `/ludoQueue/{uid}` -> write `/ludoRooms/{roomId}` (status: 'started') -> remove both from `/ludoQueue`
+  // 1) Atomic RTDB pairing on `/ludoQueue/{uid}` -> write `/ludoRooms/{roomId}` FIRST -> mark both matched -> clean queue after brief window
   if (rtdb) {
     try {
       const oppRef = ref(rtdb, `ludoQueue/${opponentEntry.userId}`);
@@ -1557,6 +1600,7 @@ export async function tryPairWithWaitingLudoPlayer(
           matchedMatchId: matchId,
           matchedHostId: hostId,
           pairedWithId: currentUser.id,
+          pairedWithName: currentUser.name || 'منافس',
           updatedAt: now,
         });
       });
@@ -1574,6 +1618,8 @@ export async function tryPairWithWaitingLudoPlayer(
                 status: 'matched',
                 matchedMatchId: matchId,
                 matchedHostId: hostId,
+                pairedWithId: currentUser.id,
+                pairedWithName: currentUser.name || 'منافس',
                 updatedAt: now,
               });
             });
@@ -1584,35 +1630,52 @@ export async function tryPairWithWaitingLudoPlayer(
         }
 
         const roomDoc = buildCandidateMatchDoc(claimedOppData, verifiedExtras);
+        // Write `/ludoRooms/{matchId}` FIRST so both players can read the active started room immediately
         await set(ref(rtdb, `ludoRooms/${matchId}`), sanitizeForRtdb(roomDoc));
 
-        // Remove paired players from `/ludoQueue` immediately
-        const removeTasks: Promise<unknown>[] = [
-          remove(ref(rtdb, `ludoQueue/${currentUser.id}`)).catch(() => {}),
-          remove(ref(rtdb, `ludoQueue/${opponentEntry.userId}`)).catch(() => {}),
-          ...verifiedExtras.map((ex) => remove(ref(rtdb!, `ludoQueue/${ex.userId}`)).catch(() => {})),
-          fetch('/api/ludo/matches', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ match: roomDoc }),
-          }).catch(() => {}),
-          fetch('/api/ludo/queue/leave', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: currentUser.id }),
-          }).catch(() => {}),
-          fetch('/api/ludo/queue/leave', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: opponentEntry.userId }),
-          }).catch(() => {}),
-        ];
-        if (db) {
-          removeTasks.push(
-            setDoc(doc(db, 'users', hostId, 'ludo_matches', matchId), roomDoc, { merge: true }).catch(() => {})
-          );
+        // Update self queue entry to `matched` as well before cleanup so all listeners agree
+        await update(ref(rtdb, `ludoQueue/${currentUser.id}`), sanitizeForRtdb({
+          status: 'matched',
+          matchedMatchId: matchId,
+          matchedHostId: hostId,
+          pairedWithId: opponentEntry.userId,
+          pairedWithName: String(claimedOppData?.name || opponentEntry.name || 'منافس'),
+          updatedAt: now,
+        })).catch(() => {});
+
+        fetch('/api/ludo/matches', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ match: roomDoc }),
+        }).catch(() => {});
+        fetch('/api/ludo/queue/leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: currentUser.id }),
+        }).catch(() => {});
+        fetch('/api/ludo/queue/leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: opponentEntry.userId }),
+        }).catch(() => {});
+
+        if (db && !isFirestoreQuotaExceeded) {
+          setDoc(doc(db, 'users', hostId, 'ludo_matches', matchId), roomDoc, { merge: true }).catch(() => {});
         }
-        await Promise.allSettled(removeTasks);
+
+        // Brief delay before removing queue nodes so the peer client's RTDB listener reliably reads `status: 'matched'`
+        const rtdbInstance = rtdb;
+        const pairedIdsToClean = [
+          currentUser.id,
+          opponentEntry.userId,
+          ...verifiedExtras.map((ex) => ex.userId),
+        ];
+        setTimeout(() => {
+          pairedIdsToClean.forEach((uid) => {
+            remove(ref(rtdbInstance, `ludoQueue/${uid}`)).catch(() => {});
+          });
+        }, 1500);
+
         return { hostId, matchId };
       }
     } catch {}

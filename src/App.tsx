@@ -21,6 +21,7 @@ import {
   respondToLudoInvite,
   createAndSendPendingLudoInvite,
   markLudoAcceptSeen,
+  getLudoInviteById,
 } from './modules/ludo/ludoService';
 import {
   useHostStartedLudoRooms,
@@ -661,6 +662,8 @@ export default function App() {
   const [acceptedGameChallenge, setAcceptedGameChallenge] = useState<AcceptedExternalChallenge | null>(null);
 
   const [incomingLudoInvite, setIncomingLudoInvite] = useState<LudoInvite | null>(null);
+  const incomingLudoInviteRef = useRef<LudoInvite | null>(null);
+  incomingLudoInviteRef.current = incomingLudoInvite;
   const dismissedLudoInviteIdsRef = useRef<Set<string>>(new Set());
   const seenLudoAcceptIdsRef = useRef<Set<string>>(new Set());
   const [acceptedLudoMatchRef, setAcceptedLudoMatchRef] = useState<ActiveLudoRef | null>(null);
@@ -3118,6 +3121,7 @@ export default function App() {
             const isRoomCreatedKind = item.kind === 'room_created';
             const isRoomReplyKind = item.kind === 'room_reply';
             const isFriendAcceptKind = item.kind === 'friend_accept';
+            const isLudoInviteKind = item.kind === 'ludo_invite';
             const isPromotionKind = item.kind === 'promotion';
             const isBroadcastKind = item.kind === 'broadcast';
             const isAdminNoticeKind =
@@ -3142,6 +3146,10 @@ export default function App() {
               (isForumPostKind && item.refId && seenLiveForumPostIdsRef.current.has(item.refId)) ||
               (isStoryPostKind && item.refId && seenLiveStoryIdsRef.current.has(item.refId)) ||
               (item.kind === 'friend_request' && item.refId && seenFriendBannerIdsRef.current.has(item.refId)) ||
+              (isLudoInviteKind &&
+                item.refId &&
+                (incomingLudoInviteRef.current?.matchId === item.refId ||
+                  dismissedLudoInviteIdsRef.current.has(item.refId))) ||
               alreadyAlertedFriendAccept;
 
             if (!alreadyAlertedViaFeed) {
@@ -3155,6 +3163,8 @@ export default function App() {
                 sounds.playNewForumPost();
               } else if (isFriendAcceptKind) {
                 sounds.playFriendAccept();
+              } else if (isLudoInviteKind) {
+                sounds.playLudoInvite();
               } else if (isPromotionKind) {
                 sounds.playPromotion();
               } else if (isBroadcastKind) {
@@ -3274,6 +3284,29 @@ export default function App() {
                   }
                 },
               });
+            } else if (isLudoInviteKind && !alreadyAlertedViaFeed) {
+              pushLiveAlertBanner({
+                id: `ludo-notif-${item.refId || item.id}`,
+                senderId: item.actorId || currentUser.id,
+                senderName: item.actorName || 'لاعب لودو',
+                senderAvatar: item.actorAvatar || '',
+                preview: item.message,
+                typeBadge: 'الآن • دعوة لودو 🎲',
+                primaryLabel: 'انضمام',
+                onPrimary: () => {
+                  closeAllModals();
+                  setActiveRoom(null);
+                  setCurrentTab('games');
+                  if (item.refId) {
+                    getLudoInviteById(item.refId).then((inv) => {
+                      if (inv && inv.status === 'pending') {
+                        dismissedLudoInviteIdsRef.current.delete(inv.matchId);
+                        setIncomingLudoInvite(inv);
+                      }
+                    }).catch(() => {});
+                  }
+                },
+              });
             } else if (isPromotionKind || isBroadcastKind || isAdminNoticeKind) {
               pushLiveAlertBanner({
                 id: `notif-${item.id}`,
@@ -3318,6 +3351,8 @@ export default function App() {
                 triggerExternalBrowserNotification(
                   isFriendAcceptKind
                     ? `قبل ${item.actorName || 'صديقك'} طلب صداقتك`
+                    : isLudoInviteKind
+                    ? `دعوة لودو جديدة من ${item.actorName || 'عضو شات مصر'} 🎲`
                     : isPromotionKind
                     ? 'مبروك! ترقية حسابك في شات مصر'
                     : isBroadcastKind
@@ -3598,7 +3633,9 @@ export default function App() {
       'story_follow',
       'room_created',
       'room_reply',
+      'friend_request',
       'friend_accept',
+      'ludo_invite',
       'promotion',
       'broadcast',
       'admin_notice',
@@ -4913,6 +4950,32 @@ export default function App() {
         openFriendRequests();
         return;
       }
+      if (n.kind === 'ludo_invite') {
+        closeAllModals();
+        setActiveRoom(null);
+        setCurrentTab('games');
+        if (n.refId) {
+          getLudoInviteById(n.refId)
+            .then((inv) => {
+              if (!inv) {
+                toast.info('انتهت صلاحية دعوة اللودو أو تم إغلاق الطاولة');
+                return;
+              }
+              if (inv.status === 'pending') {
+                dismissedLudoInviteIdsRef.current.delete(inv.matchId);
+                setIncomingLudoInvite(inv);
+              } else if (inv.status === 'accepted') {
+                registerWatchedLudoRoom(inv.hostId, inv.matchId);
+                setAcceptedLudoMatchRef({ hostId: inv.hostId, matchId: inv.matchId });
+                setIsLudoFullWindowOpen(true);
+              } else {
+                toast.info('انتهت صلاحية هذه الدعوة');
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
       if (n.kind === 'friend_accept') {
         const friendId = n.actorId || n.refId || '';
         if (friendId) {
@@ -4983,7 +5046,7 @@ export default function App() {
         setCurrentTab(n.kind === 'promotion' ? 'profile' : 'home');
       }
     },
-    [closeAllModals, openFriendRequests, handleSelectRoom, handleOpenIncomingChat, openWallet]
+    [closeAllModals, openFriendRequests, handleSelectRoom, handleOpenIncomingChat, openWallet, registerWatchedLudoRoom]
   );
   const openAdminAt = useCallback((tab: 'users' | 'user_reports' | 'payments' = 'users') => {
     setAdminInitialTab(tab);
@@ -5265,6 +5328,13 @@ export default function App() {
     const prevBanner = friendReqBanner;
     setPendingFriendRequests(prev => prev.filter(r => r.id !== req.id));
     setFriendReqBanner(curr => (curr?.id === req.id ? null : curr));
+    setGeneralNotifications((prev) =>
+      prev.map((n) =>
+        n.kind === 'friend_request' && (n.refId === req.id || n.actorId === senderId)
+          ? { ...n, isRead: true, read: true }
+          : n
+      )
+    );
     try {
       await acceptFriendRequestInDB(
         currentUser.id,
@@ -5292,6 +5362,13 @@ export default function App() {
     const prevBanner = friendReqBanner;
     setPendingFriendRequests(prev => prev.filter(r => r.id !== reqId));
     setFriendReqBanner(curr => (curr?.id === reqId ? null : curr));
+    setGeneralNotifications((prev) =>
+      prev.map((n) =>
+        n.kind === 'friend_request' && ((reqId && n.refId === reqId) || (senderId && n.actorId === senderId))
+          ? { ...n, isRead: true, read: true }
+          : n
+      )
+    );
     try {
       await declineFriendRequestInDB(currentUser.id, reqId, senderId);
       toast.info('تم رفض طلب الصداقة');
