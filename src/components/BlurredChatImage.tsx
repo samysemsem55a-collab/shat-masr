@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Image as ImageIcon, RefreshCw, Eye, Download } from 'lucide-react';
 import { downloadImageToDevice } from '../utils/downloadImage';
 import { toast } from '../utils/appToast';
@@ -28,6 +28,12 @@ export const BlurredChatImage: React.FC<BlurredChatImageProps> = React.memo(({
   const [loading, setLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [retrySeed, setRetrySeed] = useState(0);
+
+  useEffect(() => {
+    if (autoReveal || isUploading) {
+      setRevealed(true);
+    }
+  }, [autoReveal, isUploading]);
 
   if (isBlockedImageUrl(src)) {
     return (

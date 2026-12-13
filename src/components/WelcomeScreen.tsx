@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { X, CheckCircle2, User as UserIcon } from 'lucide-react';
 import { User } from '../types/chat';
 import { signInWithGoogle, syncUserProfileToFirebase } from '../services/firebase';
-import { getDefaultAvatarForGender, isLegacyDicebearAvatar } from '../data/seedData';
+import { getDefaultAvatarForGender, isLegacyDicebearAvatar, saveCompactUserToStorage } from '../data/seedData';
 import officialBrandIcon from '../assets/images/shat_masr_official_icon.png';
 
 interface WelcomeScreenProps {
@@ -83,7 +83,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         gender: guestGender as 'male' | 'female',
         age: parsedGuestAge,
         avatar:
-          currentUser.avatar && !isLegacyDicebearAvatar(currentUser.avatar)
+          currentUser.hasCustomAvatar && currentUser.avatar && !isLegacyDicebearAvatar(currentUser.avatar)
             ? currentUser.avatar
             : genderAvatar,
         bio: `عضو في مجتمع شات مصر • ${parsedGuestAge} سنة 🇪🇬`,
@@ -98,7 +98,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
       localStorage.setItem('arab_chat_userId', memberId);
       localStorage.setItem('shat_masr_has_entered', 'true');
-      localStorage.setItem('arab_chat_user', JSON.stringify(nextUser));
+      saveCompactUserToStorage(nextUser);
 
       syncUserProfileToFirebase(nextUser).catch(() => {});
       setIsGuestModalOpen(false);
@@ -116,7 +116,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       const result = await signInWithGoogle(currentUser);
       if (result.success && result.user) {
         localStorage.setItem('shat_masr_has_entered', 'true');
-        localStorage.setItem('arab_chat_user', JSON.stringify(result.user));
+        saveCompactUserToStorage(result.user);
         syncUserProfileToFirebase(result.user).catch(() => {});
         onEnterApp(result.user);
       } else {

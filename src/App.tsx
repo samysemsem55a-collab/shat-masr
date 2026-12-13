@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { AnimatePresence, motion } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { Toaster } from 'sonner';
@@ -25,6 +26,7 @@ import {
   useHostStartedLudoRooms,
   useIncomingLudoInvites,
   useLudoAccepts,
+  useWatchedLudoRooms,
 } from './modules/ludo/useLudoHooks';
 import { PrivateChatView } from './components/PrivateChatView';
 import { ProfileView } from './components/ProfileView';
@@ -61,7 +63,7 @@ import {
 } from './services/consentService';
 
 import { User, Room, Message, GiftItem, VipTier, SpeakerSeat, FriendRequest, DailyMission, UnreadSenderSummary, ForumPost, StoryItem, Friend } from './types/chat';
-import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, isGuestUser, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL } from './data/seedData';
+import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, isGuestUser, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL, saveCompactUserToStorage } from './data/seedData';
 import {
   readSavedNotificationBgPresetId,
   saveNotificationBgPresetId,
@@ -79,6 +81,7 @@ import {
   triggerExternalBrowserNotification,
 } from './services/pushNotifications';
 import { 
+  auth,
   CLIENT_APP_VERSION,
   subscribeToRoomMessages,
   sendFirestoreMessage, 
@@ -152,11 +155,14 @@ import {
   notifyRoomMessageReply,
   sendUserRealtimeNotification,
   signInWithGoogle,
+  restoreAuthenticatedUserProfile,
   updatePresenceCurrentPage,
   subscribeToOwnerBroadcast,
   OwnerBroadcastPayload,
   subscribeToPromotions,
   PromotionRecord,
+  subscribeToRtdbNewPrivateMessages,
+  subscribeToRtdbFriendRequestOutcomes,
 } from './services/firebase';
 import { isPaidMembershipRole } from './utils/userRanks';
 import {
@@ -630,7 +636,16 @@ export default function App() {
   const pushLiveAlertBanner = useCallback((item: Omit<LiveAlertBannerItem, 'createdAt'>) => {
     const entry: LiveAlertBannerItem = { ...item, createdAt: Date.now() };
     setLiveAlertBanners((prev) => {
-      const withoutDup = prev.filter((x) => x.id !== entry.id);
+      const withoutDup = prev.filter(
+        (x) =>
+          x.id !== entry.id &&
+          !(
+            x.senderId === entry.senderId &&
+            x.typeBadge === entry.typeBadge &&
+            x.preview === entry.preview &&
+            Math.abs(entry.createdAt - x.createdAt) < 15000
+          )
+      );
       return [entry, ...withoutDup].slice(0, 4);
     });
   }, []);
@@ -649,10 +664,19 @@ export default function App() {
   const dismissedLudoInviteIdsRef = useRef<Set<string>>(new Set());
   const seenLudoAcceptIdsRef = useRef<Set<string>>(new Set());
   const [acceptedLudoMatchRef, setAcceptedLudoMatchRef] = useState<ActiveLudoRef | null>(null);
+  const [watchedLudoRoomRefs, setWatchedLudoRoomRefs] = useState<ActiveLudoRef[]>([]);
   const [quickLudoInviteUser, setQuickLudoInviteUser] = useState<User | null>(null);
   const [pendingLudoStartRequest, setPendingLudoStartRequest] = useState<PendingLudoStartRequest | null>(null);
   const [isLudoFullWindowOpen, setIsLudoFullWindowOpen] = useState(false);
   const handledDeepLinkLudoRef = useRef<string>('');
+
+  const registerWatchedLudoRoom = useCallback((hostId: string, matchId: string) => {
+    if (!matchId) return;
+    setWatchedLudoRoomRefs((prev) => {
+      if (prev.some((r) => r.matchId === matchId)) return prev;
+      return [...prev, { hostId: hostId || '', matchId }];
+    });
+  }, []);
 
   const adaptiveDisplay = useAdaptiveRefreshRate();
   useEffect(() => {
@@ -1024,10 +1048,56 @@ export default function App() {
     };
   }, []);
 
+  const loggingOutRef = useRef<boolean>(false);
+
+  // Instant Auto-Login & Stable Owner/Registered Session Restore via Firebase Auth + RTDB
+  useEffect(() => {
+    if (!auth) return;
+    let active = true;
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active || loggingOutRef.current) return;
+      if (!fbUser || fbUser.isAnonymous) return;
+      const hasSocialOrVerifiedProvider = Boolean(
+        fbUser.email ||
+        fbUser.phoneNumber ||
+        fbUser.providerData?.some((p) => p && p.providerId !== 'anonymous')
+      );
+      if (!hasSocialOrVerifiedProvider) return;
+      try {
+        const restored = await restoreAuthenticatedUserProfile(fbUser, currentUserRef.current);
+        if (!active || loggingOutRef.current) return;
+        try {
+          localStorage.setItem('shat_masr_has_entered', 'true');
+          localStorage.setItem('arab_chat_userId', restored.id);
+        } catch {}
+        saveCompactUserToStorage(restored);
+        const prevUser = currentUserRef.current;
+        const uidChanged = prevUser.id !== restored.id;
+        setCurrentUser((prev) => {
+          if (
+            prev.id === restored.id &&
+            !hasUserVisibleChange(prev, restored)
+          ) {
+            return prev;
+          }
+          return { ...prev, ...restored };
+        });
+        if (uidChanged || !realtimeSocket.isConnected()) {
+          realtimeSocket.connect(restored);
+        }
+        syncUserProfileToFirebase(restored).catch(() => {});
+      } catch {}
+    });
+    return () => {
+      active = false;
+      unsubAuth();
+    };
+  }, []);
+
   // Persist User Changes & Sync to Firebase only after mandatory onboarding completes
   useEffect(() => {
     if (hasCompletedMandatoryProfile(currentUser)) {
-      localStorage.setItem('arab_chat_user', JSON.stringify(currentUser));
+      saveCompactUserToStorage(currentUser);
       if (isProfileReady) {
         syncSelfPresenceProfile(currentUser);
       }
@@ -1336,12 +1406,45 @@ export default function App() {
     return () => unsub();
   }, [isProfileReady, currentUser.id, pushLiveAlertBanner]);
 
-  // Global top-level Promotion listener (updates color, badge, frame, rank & notifies all connected users immediately)
+  // Global top-level Promotion / Demotion / Ban listener (updates all connected users & current user immediately)
   useEffect(() => {
     if (!isProfileReady || !currentUser.id) return;
     const unsubPromos = subscribeToPromotions((promo: PromotionRecord) => {
       if (!promo?.id || seenPromotionIdsRef.current.has(promo.id)) return;
       seenPromotionIdsRef.current.add(promo.id);
+
+      const kind = promo.announcementKind || 'promotion';
+      const isSelf = promo.userId === currentUserRef.current.id;
+
+      if (kind === 'ban' || kind === 'unban') {
+        const banPatch: Partial<User> = {
+          isBanned: Boolean(promo.isBanned),
+          bannedUntil: promo.bannedUntil ?? null,
+          ...(promo.reason ? { banReason: promo.reason } : promo.isBanned ? {} : { banReason: '' }),
+        };
+        applyUserPatchGlobally(promo.userId, banPatch);
+        if (isSelf && promo.isBanned && activeRoomRef.current) {
+          setActiveRoom(null);
+        }
+        sounds.playAdminNotice();
+        pushLiveAlertBanner({
+          id: `promo-${promo.id}`,
+          senderId: promo.userId,
+          senderName: promo.userName || 'عضو شات مصر',
+          senderAvatar: promo.userAvatar || '',
+          preview: promo.isBanned
+            ? isSelf
+              ? `تم حظر حسابك بواسطة ${promo.actorName}${promo.reason ? ` (${promo.reason})` : ''} 🚫`
+              : `تم حظر ${promo.userName} بواسطة ${promo.actorName} 🚫`
+            : isSelf
+              ? `تم رفع الحظر عن حسابك بواسطة ${promo.actorName} ✅`
+              : `تم فك الحظر عن ${promo.userName} بواسطة ${promo.actorName} ✅`,
+          typeBadge: promo.isBanned ? 'الآن • قرار إداري بالحظر 🚫' : 'الآن • رفع الحظر الإداري ✅',
+          primaryLabel: 'حسناً',
+          onPrimary: () => {},
+        });
+        return;
+      }
 
       const patch: Partial<User> = {
         role: promo.newRole,
@@ -1353,7 +1456,23 @@ export default function App() {
       applyUserPatchGlobally(promo.userId, patch);
 
       const rankLabel = promo.rank || promo.vipBadge || promo.newRole;
-      const isSelf = promo.userId === currentUserRef.current.id;
+      if (kind === 'demotion') {
+        sounds.playAdminNotice();
+        pushLiveAlertBanner({
+          id: `promo-${promo.id}`,
+          senderId: promo.userId,
+          senderName: promo.userName || 'عضو شات مصر',
+          senderAvatar: promo.userAvatar || '',
+          preview: isSelf
+            ? `تم تعديل رتبتك إلى "${rankLabel}" بواسطة ${promo.actorName}`
+            : `تم تحديث رتبة ${promo.userName} إلى "${rankLabel}"`,
+          typeBadge: 'الآن • تحديث الرتبة الإداري 🛡️',
+          primaryLabel: isSelf ? 'ملفي' : 'عرض',
+          onPrimary: () => {},
+        });
+        return;
+      }
+
       sounds.playPromotion();
 
       pushLiveAlertBanner({
@@ -1566,71 +1685,66 @@ export default function App() {
       setAppUpdateNotice(notice);
     });
 
-    // Live Last Message Preview across all rooms (deferred slightly so initial shell paints first)
+    // Live Last Message Preview & Registered Users/Counters immediately via RTDB onValue (zero artificial delay)
     let isEffectDisposed = false;
-    let unsubRoomLastMsgs: (() => void) | null = null;
-    let unsubRegisteredUsers: (() => void) | null = null;
-    const deferredStartupTimer = setTimeout(() => {
-      if (isEffectDisposed) return;
-      unsubRoomLastMsgs = subscribeToAllRoomLastMessages((lastMsgMap) => {
-        setRooms(prev => {
-          let changed = false;
-          const next = prev.map(r => {
-            const lm = lastMsgMap[r.id];
-            if (!lm) return r;
-            if (
-              r.lastMessage?.timestamp === lm.timestamp &&
-              r.lastMessage?.content === lm.content &&
-              r.lastMessage?.senderName === lm.senderName
-            ) {
-              return r;
-            }
-            changed = true;
-            return { ...r, lastMessage: lm };
-          });
-          return changed ? next : prev;
+    const unsubRoomLastMsgs = subscribeToAllRoomLastMessages((lastMsgMap) => {
+      setRooms(prev => {
+        let changed = false;
+        const next = prev.map(r => {
+          const lm = lastMsgMap[r.id];
+          if (!lm) return r;
+          if (
+            r.lastMessage?.timestamp === lm.timestamp &&
+            r.lastMessage?.content === lm.content &&
+            r.lastMessage?.senderName === lm.senderName
+          ) {
+            return r;
+          }
+          changed = true;
+          return { ...r, lastMessage: lm };
         });
+        return changed ? next : prev;
       });
+    });
 
-      const usersDirSafetyTimer = setTimeout(() => {
-        if (!isEffectDisposed) setHasLoadedUsersDirectory(true);
-      }, 4000);
+    const usersDirSafetyTimer = setTimeout(() => {
+      if (!isEffectDisposed) setHasLoadedUsersDirectory(true);
+    }, 3000);
 
-      unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers, hasFirestoreDirectory) => {
-        if (hasFirestoreDirectory) {
-          clearTimeout(usersDirSafetyTimer);
-          setHasLoadedUsersDirectory(true);
-        }
-        setRegisteredUsersCount((prev) => (prev !== paidCount ? paidCount : prev));
-        if (Array.isArray(paidUsers)) {
-          setPaidRegisteredUsers(paidUsers);
-        }
-        const directoryList = Array.isArray(allUsers) && allUsers.length > 0 ? allUsers : paidUsers;
-        if (directoryList && directoryList.length > 0) {
-          setAllRegisteredUsers((prev) => {
-            if (!hasFirestoreDirectory && prev.length > directoryList.length) return prev;
-            if (directoryList.length <= 1 && prev.length > 1) return prev;
-            return directoryList;
-          });
-        } else if (hasFirestoreDirectory && Array.isArray(allUsers) && allUsers.length === 0) {
-          setAllRegisteredUsers([]);
-        }
-        if (Array.isArray(allUsers) && allUsers.length > 0) {
-          const totalUsersCount = allUsers.length;
-          setCumulativeVisitorsCount((prev) => {
-            if (!hasFirestoreDirectory && prev > totalUsersCount) return prev;
-            if (totalUsersCount <= 1 && prev > 1) return prev;
-            if (totalUsersCount === prev) return prev;
-            if (hasFirestoreDirectory) {
-              try {
-                localStorage.setItem('shat_masr_visitors_total_users_v3', String(totalUsersCount));
-              } catch {}
-            }
-            return totalUsersCount;
-          });
-        }
-      });
-    }, 80);
+    const unsubRegisteredUsers = subscribeToRegisteredUsersCount((paidCount, paidUsers, allUsers, hasServerDirectory) => {
+      if (hasServerDirectory) {
+        clearTimeout(usersDirSafetyTimer);
+        setHasLoadedUsersDirectory(true);
+      }
+      setRegisteredUsersCount((prev) => (prev !== paidCount ? paidCount : prev));
+      if (Array.isArray(paidUsers)) {
+        setPaidRegisteredUsers(paidUsers);
+      }
+      const directoryList = Array.isArray(allUsers) && allUsers.length > 0 ? allUsers : paidUsers;
+      if (directoryList && directoryList.length > 0) {
+        setAllRegisteredUsers((prev) => {
+          if (!hasServerDirectory && prev.length > directoryList.length) return prev;
+          if (directoryList.length <= 1 && prev.length > 1) return prev;
+          return directoryList;
+        });
+      } else if (hasServerDirectory && Array.isArray(allUsers) && allUsers.length === 0) {
+        setAllRegisteredUsers([]);
+      }
+      if (Array.isArray(allUsers) && allUsers.length > 0) {
+        const totalUsersCount = allUsers.length;
+        setCumulativeVisitorsCount((prev) => {
+          if (!hasServerDirectory && prev > totalUsersCount) return prev;
+          if (totalUsersCount <= 1 && prev > 1) return prev;
+          if (totalUsersCount === prev) return prev;
+          if (hasServerDirectory) {
+            try {
+              localStorage.setItem('shat_masr_visitors_total_users_v3', String(totalUsersCount));
+            } catch {}
+          }
+          return totalUsersCount;
+        });
+      }
+    });
 
     // Listen to room background theme updates across all rooms (silent no-op if unchanged)
     const unsubRoomBgs = realtimeSocket.subscribeToAllRoomBackgrounds((backgrounds) => {
@@ -1900,10 +2014,10 @@ export default function App() {
 
     return () => {
       isEffectDisposed = true;
-      clearTimeout(deferredStartupTimer);
+      clearTimeout(usersDirSafetyTimer);
       unsubFirestorePresence();
       unsubWsGlobalPresence();
-      if (unsubRegisteredUsers) unsubRegisteredUsers();
+      unsubRegisteredUsers();
       unsubRoomOnlineCounts();
       unsubCreatedRooms();
       unsubRoomClosed();
@@ -1911,7 +2025,7 @@ export default function App() {
       unsubAdmin();
       unsubGlobalJoin();
       unsubAppUpdate();
-      if (unsubRoomLastMsgs) unsubRoomLastMsgs();
+      unsubRoomLastMsgs();
       unsubRoomBgs();
       unsubRoomLocks();
       unsubCalls();
@@ -2279,7 +2393,114 @@ export default function App() {
     // 1. WebSocket direct message listener
     const unsubDm = realtimeSocket.subscribeToGlobalDirectMessages(handleIncomingDm);
 
-    // 2. Real-time Firestore + RTDB Unread Counter listener (privateChats + user_direct_chats)
+    // 2. Real-time RTDB /privateMessages global listener for post-session incoming unread DMs
+    const unsubRtdbNewDms = isProfileReady && currentUser.id
+      ? subscribeToRtdbNewPrivateMessages(currentUser.id, (newMsgs) => {
+          const me = currentUserRef.current;
+          const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
+          const isAppVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+          const { dmNotifsEnabled } = getDmNotifPrefs(me);
+
+          newMsgs.forEach((msg) => {
+            if (!msg.senderId || msg.senderId === me.id) return;
+            const clearedAt = recentlyClearedPeerRef.current.get(msg.senderId) || 0;
+            if (Date.now() - clearedAt < 2500) return;
+
+            const isViewingThisSender =
+              isAppVisible &&
+              (isPrivateChatDrawerOpenRef.current || currentTabRef.current === 'chat') &&
+              isInsidePrivateChatRef.current &&
+              activePeerId === msg.senderId;
+
+            if (isViewingThisSender) {
+              resetDirectChatUnreadInDB(me.id, msg.senderId).catch(() => {});
+              return;
+            }
+
+            const rawCandidate =
+              msg.type === 'gift' && msg.gift
+                ? `🎁 هدية: ${msg.gift.name}`
+                : msg.type === 'voice'
+                ? '🎙️ رسالة صوتية'
+                : msg.type === 'image'
+                ? '🖼️ صورة مرفقة'
+                : msg.type === 'video'
+                ? '🎥 مقطع فيديو'
+                : String(msg.content || msg.text || '').trim();
+            const isCipher =
+              isEncryptedPayload(rawCandidate) ||
+              rawCandidate.startsWith('ENC:') ||
+              rawCandidate.startsWith('enc:') ||
+              rawCandidate.startsWith('{');
+            const preview = !rawCandidate || isCipher ? 'رسالة جديدة' : rawCandidate.slice(0, 90);
+            const bannerId = msg.id || `rtdb_dm_${msg.senderId}_${msg.timestamp}`;
+
+            if (!processedUnreadDmIdsRef.current.has(bannerId)) {
+              processedUnreadDmIdsRef.current.add(bannerId);
+              setUnreadSendersMap((prev) => {
+                const existing = prev[msg.senderId];
+                return {
+                  ...prev,
+                  [msg.senderId]: {
+                    senderId: msg.senderId,
+                    senderName: msg.senderName || existing?.senderName || 'عضو شات مصر',
+                    senderAvatar: msg.senderAvatar || existing?.senderAvatar || '',
+                    count: (existing?.count || 0) + 1,
+                    lastMessage: preview,
+                    lastTimestamp: Math.max(msg.timestamp || 0, existing?.lastTimestamp || 0),
+                  },
+                };
+              });
+            }
+
+            if (dmNotifsEnabled && !processedBannerDmIdsRef.current.has(bannerId)) {
+              processedBannerDmIdsRef.current.add(bannerId);
+              sounds.playPrivateMessageReceived();
+              pushDmBanner({
+                id: bannerId,
+                senderId: msg.senderId,
+                senderName: msg.senderName,
+                senderAvatar: msg.senderAvatar,
+                preview,
+              });
+              if (!processedBrowserNotifDmIdsRef.current.has(bannerId)) {
+                processedBrowserNotifDmIdsRef.current.add(bannerId);
+                triggerExternalBrowserNotification(
+                  `رسالة خاصة من ${msg.senderName}`,
+                  preview,
+                  { senderId: msg.senderId },
+                  () =>
+                    handleOpenIncomingChat({
+                      senderId: msg.senderId,
+                      senderName: msg.senderName,
+                      senderAvatar: msg.senderAvatar,
+                    })
+                );
+              }
+            }
+
+            if (isCipher && isEncryptedPayload(rawCandidate)) {
+              decryptChatText(rawCandidate, `dm:${msg.convId}`)
+                .then((plain) => {
+                  if (!plain || plain === rawCandidate || isEncryptedPayload(plain)) return;
+                  const cleanPlain = plain.trim().slice(0, 90);
+                  if (!cleanPlain) return;
+                  setUnreadSendersMap((prev) => {
+                    const cur = prev[msg.senderId];
+                    if (!cur) return prev;
+                    return { ...prev, [msg.senderId]: { ...cur, lastMessage: cleanPlain } };
+                  });
+                  setDmBannerList((prev) =>
+                    prev.map((item) => (item.id === bannerId ? { ...item, preview: cleanPlain } : item))
+                  );
+                })
+                .catch(() => {});
+            }
+          });
+        })
+      : () => {};
+
+    // 3. Real-time Firestore + RTDB Unread Counter listener (/privateMessages + privateChats + user_direct_chats)
     const mountTimeMs = Date.now();
     const lastSeenCountBySender = new Map<string, number>();
     const lastSeenMsgIdBySender = new Map<string, string>();
@@ -2288,7 +2509,6 @@ export default function App() {
     const unsubDbUnread = isProfileReady && currentUser.id
       ? subscribeToUnreadMessagesCount(currentUser.id, (records) => {
           const now = Date.now();
-          const serverNow = getServerNowMs();
           if (now - recentlyClearedAllAtRef.current < 2500) return;
 
           const activePeerId = activePrivatePeerIdRef.current || targetChatUserRef.current?.id;
@@ -2338,13 +2558,11 @@ export default function App() {
             const isNewMsgId = Boolean(rec.lastMessageId && rec.lastMessageId !== prevMsgId);
             const isCountIncreased = rec.count > prevCount;
             const msgTs = rec.lastTimestamp || 0;
-            const ageMs = msgTs ? Math.abs(serverNow - msgTs) : 0;
-            const arrivedAroundOrAfterOpen =
-              !msgTs || msgTs >= mountTimeMs - 30000 || ageMs < 30000;
+            const arrivedAfterOpen = Boolean(msgTs && msgTs > mountTimeMs);
             const isBrandNewLiveUpdate =
               prevCount > 0 || prevMsgId !== undefined
                 ? (isNewMsgId || isCountIncreased)
-                : arrivedAroundOrAfterOpen;
+                : arrivedAfterOpen;
 
             lastSeenCountBySender.set(rec.senderId, rec.count);
             if (rec.lastMessageId) {
@@ -2465,6 +2683,7 @@ export default function App() {
 
     return () => {
       unsubDm();
+      unsubRtdbNewDms();
       unsubDbUnread();
       bus?.close();
     };
@@ -2639,11 +2858,40 @@ export default function App() {
         );
       }
     });
+    const unsubRtdbFriendOutcomes = subscribeToRtdbFriendRequestOutcomes(currentUser.id, {
+      onAccepted: (ev) => {
+        recordAndNotifyAccept(
+          ev.targetId,
+          ev.targetName,
+          ev.targetAvatar || '',
+          ev.timestamp
+        );
+      },
+      onRejected: (ev) => {
+        const bucket = Math.floor((ev.timestamp || Date.now()) / 8000);
+        const dedupKey = `rej_${ev.targetId}_${bucket}`;
+        if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
+        seenFriendAcceptKeysRef.current.add(dedupKey);
+        sounds.playNotificationChime();
+        toast.info(`تم رفض طلب الصداقة من ${ev.targetName}`);
+        pushLiveAlertBanner({
+          id: `friend-rej-${ev.requestId}-${bucket}`,
+          senderId: ev.targetId,
+          senderName: ev.targetName || 'عضو شات مصر',
+          senderAvatar: ev.targetAvatar || '',
+          preview: `تم رفض طلب الصداقة من ${ev.targetName || 'هذا العضو'}`,
+          typeBadge: 'الآن • طلب صداقة',
+          primaryLabel: 'حسناً',
+          onPrimary: () => {},
+        });
+      },
+    });
     return () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('shatmasr:friend_accepted_local', onLocalAccept);
       }
       unsubWsFriendAccept();
+      unsubRtdbFriendOutcomes();
     };
   }, [currentUser.id, isProfileReady, handleOpenIncomingChat, pushLiveAlertBanner]);
 
@@ -2725,32 +2973,17 @@ export default function App() {
     }, []);
     useIncomingLudoInvites(currentUser.id, isProfileReady, handleIncomingLudoInvites, reconcileEpoch);
 
-    // Dedicated isolated onSnapshot listener: Instant Ludo Invite Acceptance -> Auto-open Full Screen for Host
-    const handleLudoAccepts = useCallback(
-      (accepts: LudoAcceptNotice[]) => {
-        const newest = accepts.find((a) => !seenLudoAcceptIdsRef.current.has(a.matchId));
-        if (!newest) return;
-        seenLudoAcceptIdsRef.current.add(newest.matchId);
-        sounds.playLudoInvite();
-        toast.success(`🎲 قبل ${newest.acceptorName} دعوتك! انطلقت طاولة اللودو`);
-        markLudoAcceptSeen(currentUser.id, newest.matchId).catch(() => {});
-        setAcceptedLudoMatchRef({ hostId: currentUser.id, matchId: newest.matchId });
-        closeAllModals();
-        setActiveRoom(null);
-        setCurrentTab('games');
-        setIsLudoFullWindowOpen(true);
-      },
-      [currentUser.id]
-    );
-    useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts, reconcileEpoch);
-
-    // Direct RTDB onValue listener on /ludoRooms for host -> open immediately when status === 'started' (zero setTimeout)
-    const handleHostLudoRoomStarted = useCallback(
-      (room: LudoMatchState) => {
-        if (!room?.id || seenLudoAcceptIdsRef.current.has(room.id)) return;
+    // Direct RTDB onValue listener on /ludoRooms/{roomId} -> open immediately when status === 'started' (zero setTimeout)
+    const openLudoRoomWhenStarted = useCallback(
+      (room: LudoMatchState, notifyAccepted: boolean) => {
+        if (!room?.id) return;
+        setWatchedLudoRoomRefs((prev) => prev.filter((r) => r.matchId !== room.id));
+        if (seenLudoAcceptIdsRef.current.has(room.id)) return;
         seenLudoAcceptIdsRef.current.add(room.id);
         sounds.playLudoInvite();
-        toast.success('🎲 تم قبول دعوتك! انطلقت طاولة اللودو');
+        if (notifyAccepted) {
+          toast.success('🎲 تم قبول دعوتك! انطلقت طاولة اللودو');
+        }
         setAcceptedLudoMatchRef({ hostId: room.hostId || currentUser.id, matchId: room.id });
         closeAllModals();
         setActiveRoom(null);
@@ -2758,6 +2991,34 @@ export default function App() {
         setIsLudoFullWindowOpen(true);
       },
       [currentUser.id]
+    );
+
+    const handleWatchedLudoRoomStarted = useCallback(
+      (room: LudoMatchState) => {
+        openLudoRoomWhenStarted(room, room.hostId === currentUser.id);
+      },
+      [openLudoRoomWhenStarted, currentUser.id]
+    );
+    useWatchedLudoRooms(watchedLudoRoomRefs, handleWatchedLudoRoomStarted, reconcileEpoch);
+
+    // Dedicated isolated listener: Instant Ludo Invite Acceptance -> Ensure room is watched for status === 'started'
+    const handleLudoAccepts = useCallback(
+      (accepts: LudoAcceptNotice[]) => {
+        const newest = accepts.find((a) => !seenLudoAcceptIdsRef.current.has(a.matchId));
+        if (!newest) return;
+        markLudoAcceptSeen(currentUser.id, newest.matchId).catch(() => {});
+        registerWatchedLudoRoom(currentUser.id, newest.matchId);
+      },
+      [currentUser.id, registerWatchedLudoRoom]
+    );
+    useLudoAccepts(currentUser.id, isProfileReady, handleLudoAccepts, reconcileEpoch);
+
+    // Direct RTDB onValue listener on /ludoRooms for host -> open immediately when status === 'started' (zero setTimeout)
+    const handleHostLudoRoomStarted = useCallback(
+      (room: LudoMatchState) => {
+        openLudoRoomWhenStarted(room, true);
+      },
+      [openLudoRoomWhenStarted]
     );
     useHostStartedLudoRooms(currentUser.id, isProfileReady, handleHostLudoRoomStarted, reconcileEpoch);
 
@@ -2790,6 +3051,7 @@ export default function App() {
     const [storyNotifications, setStoryNotifications] = useState<RealtimeUserNotification[]>([]);
     const [isAppUpdateNotifRead, setIsAppUpdateNotifRead] = useState(false);
     const seenNotifIdsRef = useRef<Set<string>>(new Set());
+    const seenNotifContentKeysRef = useRef<Map<string, number>>(new Map());
 
     const realtimeNotifications = React.useMemo<RealtimeUserNotification[]>(() => {
       const byId = new Map<string, RealtimeUserNotification>();
@@ -2824,6 +3086,17 @@ export default function App() {
         for (const item of list) {
           if (!item.id || seenNotifIdsRef.current.has(item.id)) continue;
           seenNotifIdsRef.current.add(item.id);
+
+          const notifContentKey = `${item.kind}::${item.actorId || ''}::${item.refId || item.message || ''}`;
+          const prevSeenAt = seenNotifContentKeysRef.current.get(notifContentKey) || 0;
+          const itemTs = item.createdAt || Date.now();
+          if (Math.abs(itemTs - prevSeenAt) < 30000) continue;
+          seenNotifContentKeysRef.current.set(notifContentKey, itemTs);
+          if (seenNotifContentKeysRef.current.size > 300) {
+            const firstKey = seenNotifContentKeysRef.current.keys().next().value;
+            if (firstKey) seenNotifContentKeysRef.current.delete(firstKey);
+          }
+
           if (!item.isRead && (item.createdAt || 0) >= mountThresholdMs && item.message) {
             const isLikeKind = item.kind === 'forum_like' || item.kind === 'story_like';
             const isCommentKind =
@@ -2904,8 +3177,14 @@ export default function App() {
 
             if (!alreadyAlertedViaFeed && (isForumInteractKind || isStoryInteractKind || isForumPostKind || isStoryPostKind)) {
               const isStoryTarget = isStoryInteractKind || isStoryPostKind;
+              const unifiedAlertId =
+                isForumPostKind && item.refId
+                  ? `forum-post-${item.refId}`
+                  : isStoryPostKind && item.refId
+                  ? `story-${item.refId}`
+                  : `notif-${item.id}`;
               pushLiveAlertBanner({
-                id: `notif-${item.id}`,
+                id: unifiedAlertId,
                 senderId: item.actorId || currentUser.id,
                 senderName: item.actorName || (isStoryTarget ? 'إشعار قصة' : 'إشعار منتدى'),
                 senderAvatar: item.actorAvatar || '',
@@ -3112,6 +3391,7 @@ export default function App() {
       forumPostsFeedInitializedRef.current = false;
       seenLiveStoryIdsRef.current.clear();
       storiesFeedInitializedRef.current = false;
+      seenNotifContentKeysRef.current.clear();
       forumStoriesSessionSinceMsRef.current = getServerNowMs() - 6000;
     }
     const onlineSinceMs = forumStoriesSessionSinceMsRef.current || (getServerNowMs() - 6000);
@@ -3131,6 +3411,11 @@ export default function App() {
         if ((post.createdAt || 0) < onlineSinceMs) continue;
         // Notify via banner/sound ONLY for friends while public forum feed remains visible to everyone
         if (!liveFriendsSetRef.current.has(post.authorId)) continue;
+        const postContentKey = `forum_post::${post.authorId || ''}::${post.id}`;
+        const prevPostSeenAt = seenNotifContentKeysRef.current.get(postContentKey) || 0;
+        const postTs = post.createdAt || Date.now();
+        if (Math.abs(postTs - prevPostSeenAt) < 30000) continue;
+        seenNotifContentKeysRef.current.set(postContentKey, postTs);
         const snippet = (post.text || '').trim() || (post.imageUrl ? 'أضاف صورة جديدة في المنتدى 📸' : 'منشور جديد في المنتدى');
         sounds.playNewForumPost();
         pushLiveAlertBanner({
@@ -3171,6 +3456,11 @@ export default function App() {
         if ((story.createdAt || 0) < onlineSinceMs) continue;
         // Notify via banner/sound ONLY for friends while public stories remain visible to everyone
         if (!liveFriendsSetRef.current.has(story.userId)) continue;
+        const storyContentKey = `story::${story.userId || ''}::${story.id}`;
+        const prevStorySeenAt = seenNotifContentKeysRef.current.get(storyContentKey) || 0;
+        const storyTs = story.createdAt || Date.now();
+        if (Math.abs(storyTs - prevStorySeenAt) < 30000) continue;
+        seenNotifContentKeysRef.current.set(storyContentKey, storyTs);
         const previewText =
           story.mediaType === 'image'
             ? 'نشر قصة مصورة جديدة 📸'
@@ -4219,13 +4509,15 @@ export default function App() {
       hasCustomAvatar: true,
     };
     setCurrentUser(updated);
+    saveCompactUserToStorage(updated);
+    applyUserPatchGlobally(me.id, { avatar: newAvatarUrl, hasCustomAvatar: true });
     realtimeSocket.updateAvatar(me.id, newAvatarUrl);
     propagateUserIdentityAcrossApp(updated).catch(() => {});
     toast.success('تم تحديث صورتك الشخصية بنجاح 📸');
 
     // Track Daily Mission: "تحديث الصورة والملف الشخصي"
     updateMissionProgress('update_profile', 1);
-  }, []);
+  }, [applyUserPatchGlobally]);
 
   // Gate helper for paid / rank features: non-Google guests -> Google prompt, Google non-VIP -> 1-time starter perk then VIP upsell
   const starterGateBusyRef = useRef(false);
@@ -4833,6 +5125,7 @@ export default function App() {
     } catch {}
     setCurrentTab('home');
 
+    loggingOutRef.current = true;
     try {
       await Promise.race([
         Promise.allSettled([
@@ -4856,6 +5149,9 @@ export default function App() {
     setCurrentUser(nextUser);
     setAuthModalMode('exclusive_auth');
     setIsWelcomeAuthOpen(false);
+    setTimeout(() => {
+      loggingOutRef.current = false;
+    }, 300);
   };
 
   const popStateSnapshotRef = useRef({
@@ -5050,8 +5346,8 @@ export default function App() {
     const enriched: User = { ...newUser, sessionId: sid };
     try {
       localStorage.setItem('arab_chat_userId', enriched.id);
-      localStorage.setItem('arab_chat_user', JSON.stringify(enriched));
     } catch {}
+    saveCompactUserToStorage(enriched);
     setCurrentUser(enriched);
     syncUserProfileToFirebase(enriched);
     realtimeSocket.connect(enriched);
@@ -5491,11 +5787,7 @@ export default function App() {
                 onPrimary: () => {
                   dismissedLudoInviteIdsRef.current.add(inv.matchId);
                   setIncomingLudoInvite(null);
-                  setAcceptedLudoMatchRef({ hostId: inv.hostId, matchId: inv.matchId });
-                  closeAllModals();
-                  setActiveRoom(null);
-                  setCurrentTab('games');
-                  setIsLudoFullWindowOpen(true);
+                  registerWatchedLudoRoom(inv.hostId, inv.matchId);
                   respondToLudoInvite({
                     userId: currentUser.id,
                     hostId: inv.hostId,
@@ -5778,6 +6070,8 @@ export default function App() {
               onUpdateUser={(updated) => {
                 const merged = { ...currentUserRef.current, ...updated };
                 setCurrentUser(merged);
+                saveCompactUserToStorage(merged);
+                applyUserPatchGlobally(merged.id, updated);
                 propagateUserIdentityAcrossApp(merged).catch(() => {});
               }}
               onOpenWallet={() => {
@@ -5811,6 +6105,7 @@ export default function App() {
                   onOpenPrivateMessages={openMessagesDrawer}
                   unreadPrivateCount={totalUnreadMessagesCount}
                   onOpenUserProfile={(u) => setSelectedProfileUser(u)}
+                  onInviteCreatedRoom={(ref) => registerWatchedLudoRoom(ref.hostId, ref.matchId)}
                   reconcileEpoch={reconcileEpoch}
                 />
               </SectionErrorBoundary>
@@ -5836,6 +6131,8 @@ export default function App() {
                   onUpdateUser={(updated) => {
                     const merged = { ...currentUserRef.current, ...updated };
                     setCurrentUser(merged);
+                    saveCompactUserToStorage(merged);
+                    applyUserPatchGlobally(merged.id, updated);
                     propagateUserIdentityAcrossApp(merged).catch(() => {});
                   }}
                   onPromptRegister={openExclusiveAuthModal}
@@ -5881,8 +6178,13 @@ export default function App() {
                           playerCount: req.playerCount,
                           wager: req.wager,
                         })
-                          .then(() => {
-                            toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+                          .then((roomId) => {
+                            if (roomId) {
+                              registerWatchedLudoRoom(currentUserRef.current.id, roomId);
+                            }
+                            toast.success('تم إرسال دعوة اللودو', {
+                              description: `إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`,
+                            });
                           })
                           .catch(() => {
                             toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
@@ -5909,6 +6211,8 @@ export default function App() {
                     onUpdateUser={(updated) => {
                       const merged = { ...currentUserRef.current, ...updated };
                       setCurrentUser(merged);
+                      saveCompactUserToStorage(merged);
+                      applyUserPatchGlobally(merged.id, updated);
                       propagateUserIdentityAcrossApp(merged).catch(() => {});
                     }}
                     onOpenWallet={openWallet}
@@ -6010,6 +6314,8 @@ export default function App() {
         onUpdateUser={(updated) => {
           const merged = { ...currentUserRef.current, ...updated };
           setCurrentUser(merged);
+          saveCompactUserToStorage(merged);
+          applyUserPatchGlobally(merged.id, updated);
           propagateUserIdentityAcrossApp(merged).catch(() => {});
         }}
         isDarkMode={isDarkMode}
@@ -6026,6 +6332,8 @@ export default function App() {
         onUpdateUser={(updated) => {
           const merged = { ...currentUserRef.current, ...updated };
           setCurrentUser(merged);
+          saveCompactUserToStorage(merged);
+          applyUserPatchGlobally(merged.id, updated);
           propagateUserIdentityAcrossApp(merged).catch(() => {});
         }}
         onOpenWallet={openWallet}
@@ -6055,8 +6363,13 @@ export default function App() {
             playerCount: 2,
             wager: 0,
           })
-            .then(() => {
-              toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+            .then((roomId) => {
+              if (roomId) {
+                registerWatchedLudoRoom(currentUserRef.current.id, roomId);
+              }
+              toast.success('تم إرسال دعوة اللودو', {
+                description: `إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`,
+              });
             })
             .catch(() => {
               toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
@@ -6129,6 +6442,8 @@ export default function App() {
                   onUpdateUser={(updated) => {
                     const merged = { ...currentUserRef.current, ...updated };
                     setCurrentUser(merged);
+                    saveCompactUserToStorage(merged);
+                    applyUserPatchGlobally(merged.id, updated);
                     propagateUserIdentityAcrossApp(merged).catch(() => {});
                   }}
                   onPromptRegister={() => {
@@ -6170,14 +6485,20 @@ export default function App() {
             playerCount: 2,
             wager: 0,
           })
-            .then(() => {
-              toast.success(`تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`);
+            .then((roomId) => {
+              if (roomId) {
+                registerWatchedLudoRoom(currentUserRef.current.id, roomId);
+              }
+              toast.success('تم إرسال دعوة اللودو', {
+                description: `إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`,
+              });
             })
             .catch(() => {
               toast.error('تعذر إرسال دعوة اللودو، حاول مرة أخرى');
             });
         }}
         onAvatarChanged={handleAvatarChanged}
+        onOpenVip={openVip}
       />
 
       {/* Friend Requests Modal */}
@@ -6357,7 +6678,7 @@ export default function App() {
                         const res = await signInWithGoogle(currentUserRef.current);
                         if (res.success && res.user) {
                           localStorage.setItem('shat_masr_has_entered', 'true');
-                          localStorage.setItem('arab_chat_user', JSON.stringify(res.user));
+                          saveCompactUserToStorage(res.user);
                           syncUserProfileToFirebase(res.user).catch(() => {});
                           handleSwitchUser(res.user);
                           setMembershipGateModal(null);

@@ -67,6 +67,13 @@ function normalizeLudoMatchData(id: string, hostId: string, data: any): LudoMatc
     status: (data?.status || 'waiting') as LudoMatchState['status'],
     type: (data?.type || (data?.matchSource === 'random_control' ? 'random' : 'invite')) as LudoMatchState['type'],
     players: extractPlayersFromMatch(data),
+    playerNames: Array.isArray(data?.playerNames)
+      ? data.playerNames.map((n: any) => String(n || '').trim()).filter(Boolean)
+      : Array.isArray(data?.seats)
+      ? data.seats.filter((s: any) => s && s.playerType === 'human' && s.name).map((s: any) => String(s.name))
+      : data?.hostName
+      ? [String(data.hostName)]
+      : [],
     cancelledBy: data?.cancelledBy ? String(data.cancelledBy) : undefined,
     matchSource: data?.matchSource || undefined,
     seats: Array.isArray(data?.seats) ? data.seats : [],
@@ -96,6 +103,11 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
   if (!match?.id || !match?.hostId) return;
   const now = getServerNowMs();
   const resolvedPlayers = extractPlayersFromMatch(match);
+  const resolvedPlayerNames = Array.isArray(match.playerNames) && match.playerNames.length > 0
+    ? match.playerNames
+    : (match.seats || [])
+        .filter((s) => s && s.playerType === 'human' && s.name)
+        .map((s) => String(s.name));
   const resolvedType = match.type || (match.matchSource === 'random_control' ? 'random' : 'invite');
   const normalizedStatus: LudoMatchState['status'] =
     match.status === 'lobby' ? 'waiting' : match.status || 'waiting';
@@ -105,6 +117,7 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
     roomId: match.roomId || match.id,
     type: resolvedType,
     players: resolvedPlayers,
+    playerNames: resolvedPlayerNames,
     status: normalizedStatus,
     createdAt: match.createdAt || now,
     updatedAt: now,
@@ -461,11 +474,12 @@ export async function sendLudoInvite(params: {
   matchId: string;
   hostUser: User;
   targetUserId: string;
+  targetUserName?: string;
   seatColor?: LudoColor;
   playerCount: LudoPlayerCount;
   wager: number;
 }): Promise<void> {
-  const { matchId, hostUser, targetUserId, seatColor, playerCount, wager } = params;
+  const { matchId, hostUser, targetUserId, targetUserName, seatColor, playerCount, wager } = params;
   if (!matchId || !hostUser?.id || !targetUserId) return;
   const now = getServerNowMs();
   const baseInvite = {
@@ -474,6 +488,10 @@ export async function sendLudoInvite(params: {
     matchId,
     fromId: hostUser.id,
     toId: targetUserId,
+    fromUserId: hostUser.id,
+    toUserId: targetUserId,
+    fromName: hostUser.name || 'عضو شات مصر',
+    toName: targetUserName || 'لاعب',
     hostId: hostUser.id,
     hostName: hostUser.name || 'عضو شات مصر',
     hostAvatar: hostUser.avatar || '',
@@ -554,7 +572,7 @@ export function subscribeToIncomingLudoInvites(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([key, raw]: [string, any]) => {
               if (!raw || typeof raw !== 'object') return;
-              const toId = String(raw.toId || raw.targetId || raw.receiverId || '');
+              const toId = String(raw.toId || raw.toUserId || raw.targetId || raw.receiverId || '');
               if (toId !== userId) return;
               const matchId = String(raw.roomId || raw.matchId || key);
               const status = (raw.status || 'pending') as LudoInvite['status'];
@@ -562,14 +580,20 @@ export function subscribeToIncomingLudoInvites(
                 closedIds.add(matchId);
                 return;
               }
+              const fromId = String(raw.fromId || raw.fromUserId || raw.hostId || '');
+              const fromName = String(raw.fromName || raw.hostName || 'عضو شات مصر');
               rtdbMap.set(matchId, {
                 id: String(raw.id || key),
                 roomId: matchId,
                 matchId,
-                fromId: String(raw.fromId || raw.hostId || ''),
+                fromId,
                 toId,
-                hostId: String(raw.hostId || raw.fromId || ''),
-                hostName: String(raw.hostName || 'عضو شات مصر'),
+                fromUserId: fromId,
+                toUserId: toId,
+                fromName,
+                toName: raw.toName ? String(raw.toName) : undefined,
+                hostId: String(raw.hostId || fromId),
+                hostName: fromName,
                 hostAvatar: raw.hostAvatar || '',
                 targetId: toId,
                 seatColor: (raw.seatColor || 'yellow') as LudoColor,
@@ -689,19 +713,42 @@ function computeAcceptedMatchPatch(
     }
   }
   if (!updated && seats.length > 0) return null;
+  const botNames = ['بوت ذكي ⚡', 'بطل اللودو 🤖', 'نجم الطاولة 🌟'];
+  let botIdx = 0;
+  const finalizedSeats = nextSeats.map((s) => {
+    if (s && s.playerType === 'empty') {
+      const bName = botNames[botIdx++] || `بوت ${botIdx}`;
+      return {
+        ...s,
+        playerType: 'bot' as const,
+        userId: `bot_${s.color}`,
+        name: bName,
+        avatar: '',
+        joined: true,
+      };
+    }
+    return s;
+  });
   const nextPlayers = Array.from(
     new Set([
       ...extractPlayersFromMatch(data),
-      ...nextSeats.filter((s) => s && s.playerType === 'human' && s.userId).map((s) => String(s.userId)),
+      ...finalizedSeats.filter((s) => s && s.playerType === 'human' && s.userId).map((s) => String(s.userId)),
       acceptorUser.id,
     ])
   );
-  const allHumansReady = nextSeats.length === 0 || nextSeats.every((s) => s.playerType === 'bot' || s.joined);
-  const isWaiting = data.status === 'waiting' || data.status === 'lobby';
+  const nextPlayerNames = Array.from(
+    new Set([
+      ...(Array.isArray(data.playerNames) ? data.playerNames.map((n: any) => String(n || '').trim()).filter(Boolean) : []),
+      ...finalizedSeats.filter((s) => s && s.playerType === 'human' && s.name).map((s) => String(s.name)),
+      acceptorUser.name || 'لاعب',
+    ])
+  );
+  const isWaiting = !data.status || data.status === 'waiting' || data.status === 'lobby';
   return {
-    seats: nextSeats,
+    seats: finalizedSeats,
     players: nextPlayers,
-    status: isWaiting && allHumansReady ? 'started' : data.status,
+    playerNames: nextPlayerNames,
+    status: isWaiting ? 'started' : data.status,
     lastActionText: `انضم ${acceptorUser.name || 'لاعب'} إلى طاولة اللودو 🎲`,
     updatedAt: now,
   };
@@ -723,14 +770,14 @@ export async function respondToLudoInvite(params: {
       if (rtdb) {
         declineTasks.push(
           update(ref(rtdb, `ludoInvites/${matchId}`), {
-            status,
+            status: 'declined',
             updatedAt: now,
           }).catch(() => {})
         );
       }
       if (db) {
         declineTasks.push(
-          setDoc(doc(db, 'users', userId, 'ludo_invites', matchId), { status, updatedAt: now }, { merge: true }).catch(() => {})
+          setDoc(doc(db, 'users', userId, 'ludo_invites', matchId), { status: 'declined', updatedAt: now }, { merge: true }).catch(() => {})
         );
       }
       await Promise.allSettled(declineTasks);
@@ -756,6 +803,45 @@ export async function respondToLudoInvite(params: {
     } catch {}
 
     let resolvedMatchPatch: Partial<LudoMatchState> | null = null;
+    let rtdbRoomExists = false;
+
+    if (rtdb) {
+      try {
+        const roomSnap = await get(ref(rtdb, `ludoRooms/${matchId}`));
+        if (roomSnap.exists() && roomSnap.val() && typeof roomSnap.val() === 'object') {
+          rtdbRoomExists = true;
+          resolvedMatchPatch = computeAcceptedMatchPatch(roomSnap.val(), acceptorUser, now);
+        }
+      } catch {}
+    }
+
+    if (!resolvedMatchPatch && db) {
+      try {
+        const fsSnap = await getDoc(doc(db, 'users', hostId, 'ludo_matches', matchId));
+        if (fsSnap.exists()) {
+          const baseData = fsSnap.data();
+          resolvedMatchPatch = computeAcceptedMatchPatch(baseData, acceptorUser, now);
+          if (resolvedMatchPatch && rtdb && !rtdbRoomExists) {
+            await set(
+              ref(rtdb, `ludoRooms/${matchId}`),
+              sanitizeForRtdb({ ...baseData, ...resolvedMatchPatch, id: matchId, roomId: matchId, status: 'started' })
+            ).catch(() => {});
+            rtdbRoomExists = true;
+          }
+        }
+      } catch {}
+    }
+
+    if (!resolvedMatchPatch) {
+      resolvedMatchPatch = {
+        status: 'started',
+        lastActionText: `انضم ${acceptorUser.name || 'لاعب'} إلى طاولة اللودو 🎲`,
+        updatedAt: now,
+      };
+    } else if (resolvedMatchPatch.status !== 'started' && resolvedMatchPatch.status !== 'playing') {
+      resolvedMatchPatch = { ...resolvedMatchPatch, status: 'started' };
+    }
+
     const writes: Promise<unknown>[] = [];
 
     if (rtdb) {
@@ -764,16 +850,8 @@ export async function respondToLudoInvite(params: {
           status: 'accepted',
           updatedAt: now,
         }).catch(() => {}),
-        rtdbRunTransaction(ref(rtdb, `ludoRooms/${matchId}`), (current) => {
-          if (!current || typeof current !== 'object') return current;
-          const patch = computeAcceptedMatchPatch(current, acceptorUser, now);
-          if (!patch) return current;
-          resolvedMatchPatch = patch;
-          return sanitizeForRtdb({
-            ...current,
-            ...patch,
-          });
-        }).catch(() => {})
+        update(ref(rtdb, `ludoRooms/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {}),
+        update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {})
       );
     }
 
@@ -785,71 +863,47 @@ export async function respondToLudoInvite(params: {
       writes.push(
         setDoc(inviteRef, { status: 'accepted', updatedAt: now }, { merge: true }).catch(() => {}),
         setDoc(acceptRef, acceptPayload).catch(() => {}),
-        runTransaction(db, async (tx) => {
-          const snap = await tx.get(matchRef);
-          if (!snap.exists()) return;
-          const patch = computeAcceptedMatchPatch(snap.data(), acceptorUser, now);
-          if (!patch) return;
-          resolvedMatchPatch = resolvedMatchPatch || patch;
-          tx.set(matchRef, patch, { merge: true });
-        }).catch(() => {})
+        setDoc(matchRef, resolvedMatchPatch, { merge: true }).catch(() => {})
       );
     }
+
+    sendLudoLiveEvent(
+      hostId,
+      matchId,
+      { type: 'match_patch', actorId: acceptorUser.id },
+      resolvedMatchPatch,
+      [hostId, acceptorUser.id]
+    );
 
     if (writes.length > 0) {
       await Promise.allSettled(writes);
     }
-
-    if (!resolvedMatchPatch && rtdb) {
-      try {
-        const rtdbSnap = await get(ref(rtdb, `ludoRooms/${matchId}`));
-        if (rtdbSnap.exists()) {
-          resolvedMatchPatch = computeAcceptedMatchPatch(rtdbSnap.val(), acceptorUser, now);
-        }
-      } catch {}
-    }
-    if (!resolvedMatchPatch && db) {
-      try {
-        const fsSnap = await getDoc(doc(db, 'users', hostId, 'ludo_matches', matchId));
-        if (fsSnap.exists()) {
-          const baseData = fsSnap.data();
-          resolvedMatchPatch = computeAcceptedMatchPatch(baseData, acceptorUser, now);
-          if (resolvedMatchPatch && rtdb) {
-            await set(
-              ref(rtdb, `ludoRooms/${matchId}`),
-              sanitizeForRtdb({ ...baseData, ...resolvedMatchPatch, id: matchId, roomId: matchId })
-            ).catch(() => {});
-          }
-        }
-      } catch {}
-    }
-
-    if (resolvedMatchPatch) {
-      const mirrorWrites: Promise<unknown>[] = [];
-      if (rtdb) {
-        mirrorWrites.push(
-          update(ref(rtdb, `ludoRooms/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {}),
-          update(ref(rtdb, `users/${hostId}/ludo_matches/${matchId}`), sanitizeForRtdb(resolvedMatchPatch)).catch(() => {})
-        );
-      }
-      if (db) {
-        mirrorWrites.push(
-          setDoc(doc(db, 'users', hostId, 'ludo_matches', matchId), resolvedMatchPatch, { merge: true }).catch(() => {})
-        );
-      }
-      sendLudoLiveEvent(
-        hostId,
-        matchId,
-        { type: 'match_patch', actorId: acceptorUser.id },
-        resolvedMatchPatch,
-        [hostId, acceptorUser.id]
-      );
-      if (mirrorWrites.length > 0) {
-        await Promise.allSettled(mirrorWrites);
-      }
-    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `ludoRooms/${matchId}`);
+  }
+}
+
+export function subscribeToLudoRoomById(
+  roomId: string,
+  onRoom: (room: LudoMatchState | null) => void
+): () => void {
+  if (!roomId || !rtdb) return () => {};
+  try {
+    return onValue(
+      ref(rtdb, `ludoRooms/${roomId}`),
+      (snap) => {
+        const val = snap.val();
+        if (!val || typeof val !== 'object') {
+          onRoom(null);
+          return;
+        }
+        const resolvedRoomId = String(val.roomId || val.id || roomId);
+        onRoom(normalizeLudoMatchData(resolvedRoomId, String(val.hostId || ''), val));
+      },
+      () => {}
+    );
+  } catch {
+    return () => {};
   }
 }
 
@@ -1149,6 +1203,7 @@ export async function createAndSendPendingLudoInvite(params: {
     status: 'waiting',
     type: 'invite',
     players: [hostUser.id, targetUser.id],
+    playerNames: [hostUser.name || 'عضو شات مصر', targetUser.name || 'لاعب'],
     matchSource: 'invite',
     seats,
     tokens: createInitialTokens(),
@@ -1169,6 +1224,7 @@ export async function createAndSendPendingLudoInvite(params: {
     matchId,
     hostUser,
     targetUserId: targetUser.id,
+    targetUserName: targetUser.name,
     seatColor: seats[1]?.color || 'yellow',
     playerCount: effectiveCount,
     wager: Number(wager) || 0,

@@ -36,6 +36,7 @@ export interface LudoMatchState {
   status: 'lobby' | 'waiting' | 'started' | 'playing' | 'finished' | 'cancelled';
   type?: 'invite' | 'random';
   players?: string[];
+  playerNames?: string[];
   cancelledBy?: string;
   matchSource?: 'local' | 'invite' | 'random_control';
   seats: LudoSeat[];
@@ -62,6 +63,10 @@ export interface LudoInvite {
   matchId: string;
   fromId?: string;
   toId?: string;
+  fromUserId?: string;
+  toUserId?: string;
+  fromName?: string;
+  toName?: string;
   hostId: string;
   hostName: string;
   hostAvatar?: string;

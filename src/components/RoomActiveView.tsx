@@ -394,7 +394,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
       <div
         ref={(el) => onRegisterRef(msg.id, el)}
         onClick={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"], [data-reply-action="true"]')) return;
           if (Date.now() - lastTouchHandledAtRef.current < 450) return;
           if (localLongPressTriggeredRef.current) {
             localLongPressTriggeredRef.current = false;
@@ -405,7 +405,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           onDoubleTap(msg, e);
         }}
         onMouseDown={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"], [data-reply-action="true"]')) return;
           localLongPressTriggeredRef.current = false;
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
           localLongPressRef.current = setTimeout(() => {
@@ -420,7 +420,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
         }}
         onTouchStart={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"], [data-reply-action="true"]')) return;
           const touch = e.touches[0];
           localTouchStartXRef.current = touch.clientX;
           localTouchStartYRef.current = touch.clientY;
@@ -453,7 +453,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
           if (localLongPressRef.current) clearTimeout(localLongPressRef.current);
         }}
         onTouchEnd={(e) => {
-          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) {
+          if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"], [data-reply-action="true"]')) {
             lastTouchHandledAtRef.current = Date.now();
             return;
           }
@@ -714,7 +714,21 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
 
           <button
             type="button"
+            data-reply-action="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onTouchEnd={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onReplyTo(msg);
+            }}
             onClick={(e) => {
+              e.preventDefault();
               e.stopPropagation();
               onReplyTo(msg);
             }}
@@ -933,6 +947,9 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     if (typeof window !== 'undefined') {
       if (msg) {
         localStorage.setItem(replyStorageKey, JSON.stringify(msg));
+        requestAnimationFrame(() => {
+          inputRef.current?.focus();
+        });
       } else {
         localStorage.removeItem(replyStorageKey);
       }
@@ -1000,7 +1017,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [floatingHearts, setFloatingHearts] = useState<{ id: string; x: number; y: number }[]>([]);
 
   const handleMessageDoubleTap = useCallback((msg: Message, e: React.MouseEvent | React.TouchEvent) => {
-    if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"]')) return;
+    if ((e.target as HTMLElement | null)?.closest?.('[data-flag-action="true"], [data-reply-action="true"]')) return;
     const alreadyLiked = msg.userReactions?.[currentUser.id] === '❤️';
     toggleMessageReaction(room.id, msg.id, '❤️', currentUser.id, currentUser.name, msg);
 
@@ -3279,9 +3296,9 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
                     onClick={async () => {
                       const targetId = activeJoinNotice.userId;
                       const targetName = activeJoinNotice.name;
-                      const ok = await sendFriendRequest(currentUser, targetId);
+                      const ok = await sendFriendRequest(currentUser, targetId, targetName);
                       if (ok) {
-                        toast.success(`تم إرسال طلب صداقة إلى ${targetName} 🤝`);
+                        toast.success('تم إرسال طلب الصداقة', { description: `إلى ${targetName} 🤝` });
                       } else {
                         toast.error('تعذر إرسال طلب الصداقة حالياً');
                       }

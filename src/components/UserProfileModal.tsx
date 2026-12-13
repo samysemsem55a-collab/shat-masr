@@ -40,7 +40,7 @@ import {
   callOwnerModerationApi,
   OwnerModerationActionType,
 } from '../services/firebase';
-import { isVerifiedPrimaryOwner } from '../data/seedData';
+import { isUserAdminOrOwner, isVerifiedPrimaryOwner } from '../data/seedData';
 import { VerifiedBadge } from '../utils/verifiedBadge';
 import { formatLastSeenArabic, isUserTrulyOnline } from '../utils/presenceStatus';
 import { formatArabicDate, getVipDurationInfo } from '../utils/dateFormat';
@@ -58,6 +58,7 @@ interface UserProfileModalProps {
   onInviteToLudo?: (user: User) => void;
   onAvatarChanged?: (url: string) => void;
   onUpdateUser?: (updated: Partial<User>) => void;
+  onOpenVip?: () => void;
 }
 
 const ROOM_NAME_MAP: Record<string, string> = {
@@ -79,6 +80,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onInviteToLudo,
   onAvatarChanged,
   onUpdateUser,
+  onOpenVip,
 }) => {
   const [friendRequestSent, setFriendRequestSent] = useState(false);
   const [isAlreadyFriend, setIsAlreadyFriend] = useState(false);
@@ -297,9 +299,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
     setFriendRequestSent(true);
     try {
-      const ok = await sendFriendRequest(currentUser, user.id);
+      const ok = await sendFriendRequest(currentUser, user.id, user.name);
       if (ok) {
-        toast.social(`تم إرسال طلب صداقة إلى ${user.name} بنجاح 🤝`);
+        toast.social('تم إرسال طلب الصداقة', { description: `إلى ${user.name} 🤝` });
       } else {
         setFriendRequestSent(false);
         toast.error('تعذر إرسال طلب الصداقة حالياً');
@@ -375,9 +377,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     } catch {}
   };
 
+  const canUploadFromPhone = isPaidMembershipRole(currentUser.role) || isUserAdminOrOwner(currentUser);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (!canUploadFromPhone) {
+      toast.warning('تغيير الصورة من الهاتف متاح للأعضاء المُرقّين فقط — يرجى ترقية العضوية أولاً 👑');
+      if (onOpenVip) {
+        onClose();
+        onOpenVip();
+      }
+      return;
+    }
     if (!file || !onAvatarChanged) return;
     if (!file.type.startsWith('image/')) {
       toast.error('يرجى اختيار ملف صورة صالح');
@@ -463,7 +475,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               {isMe && onAvatarChanged && (
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    if (!canUploadFromPhone) {
+                      toast.warning('تغيير الصورة من الهاتف متاح للأعضاء المُرقّين فقط — يرجى ترقية العضوية أولاً 👑');
+                      if (onOpenVip) {
+                        onClose();
+                        onOpenVip();
+                      }
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
                   title="تغيير الصورة الشخصية"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E96E8] hover:bg-[#1982CC] text-white text-[10.5px] font-black shadow border border-white/80 active:scale-95 transition cursor-pointer"
                 >
@@ -551,7 +573,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   ) : friendRequestSent ? (
                     <>
                       <Check className="w-4 h-4 text-emerald-600" />
-                      <span>تم الطلب</span>
+                      <span>تم الإرسال</span>
                     </>
                   ) : (
                     <>

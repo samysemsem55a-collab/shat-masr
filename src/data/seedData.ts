@@ -1,30 +1,63 @@
 import { Room, GiftItem, VipTier, TriviaQuestion, LeaderboardEntry, User } from '../types/chat';
 import avatarBoy1 from '../assets/images/avatar_boy_1_1795871978476.jpg';
-import avatarBoy2 from '../assets/images/avatar_boy_2_1795871979006.jpg';
-import avatarBoy3 from '../assets/images/avatar_boy_3_1795871979173.jpg';
 import avatarGirl1 from '../assets/images/avatar_girl_1_1795871979141.jpg';
-import avatarGirl2 from '../assets/images/avatar_girl_2_1795871979622.jpg';
-import avatarGirl3 from '../assets/images/avatar_girl_3_1795871980581.jpg';
 
 export const BOYS_AVATAR_PRESETS = [
   { id: 'boy_1', url: avatarBoy1 },
-  { id: 'boy_2', url: avatarBoy2 },
-  { id: 'boy_3', url: avatarBoy3 },
 ];
 
 export const GIRLS_AVATAR_PRESETS = [
   { id: 'girl_1', url: avatarGirl1 },
-  { id: 'girl_2', url: avatarGirl2 },
-  { id: 'girl_3', url: avatarGirl3 },
 ];
 
-export function getDefaultAvatarForGender(gender: 'male' | 'female' = 'male', seed: string = 'default'): string {
-  const pool = gender === 'female' ? GIRLS_AVATAR_PRESETS : BOYS_AVATAR_PRESETS;
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+export function getDefaultAvatarForGender(gender: 'male' | 'female' = 'male', _seed: string = 'default'): string {
+  return gender === 'female' ? avatarGirl1 : avatarBoy1;
+}
+
+export function sanitizeUserForStorage<T extends Partial<User>>(user: T): T {
+  if (!user || typeof user !== 'object') return user;
+  const copy: any = { ...user };
+  const mediaFields = [
+    'avatar',
+    'profileBanner',
+    'profileWallpaper',
+    'chatWallpaper',
+    'favoriteMusicUrl',
+    'googlePhotoURL',
+  ];
+  for (const field of mediaFields) {
+    const val = copy[field];
+    if (typeof val === 'string' && val.startsWith('data:') && val.length > 2000) {
+      copy[field] = '';
+    }
   }
-  return pool[hash % pool.length].url;
+  return copy as T;
+}
+
+export function saveCompactUserToStorage(user: User, storageKey: string = 'arab_chat_user'): void {
+  if (typeof window === 'undefined' || !user) return;
+  try {
+    const compact = sanitizeUserForStorage(user);
+    localStorage.setItem(storageKey, JSON.stringify(compact));
+  } catch {
+    try {
+      const minimal: Partial<User> = {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        role: user.role,
+        authProvider: user.authProvider,
+        isGuest: user.isGuest,
+        gender: user.gender,
+        age: user.age,
+        email: user.email,
+        vipBadge: user.vipBadge,
+        hasCustomName: user.hasCustomName,
+        hasCustomAvatar: user.hasCustomAvatar,
+      };
+      localStorage.setItem(storageKey, JSON.stringify(minimal));
+    } catch {}
+  }
 }
 
 export function isLegacyDicebearAvatar(url?: string): boolean {
@@ -192,7 +225,10 @@ export function getOrCreateUser(): User {
           localStorage.setItem(idKey, parsed.id);
           if (queryName && parsed.name !== queryName) {
             parsed.name = queryName;
-            localStorage.setItem(userKey, JSON.stringify(parsed));
+            saveCompactUserToStorage(parsed, userKey);
+          }
+          if (!parsed.avatar || isLegacyDicebearAvatar(parsed.avatar)) {
+            parsed.avatar = getDefaultAvatarForGender(parsed.gender === 'female' ? 'female' : 'male', parsed.id);
           }
           return parsed;
         }
@@ -335,10 +371,6 @@ export const QUICK_PHRASES = [
 export const AVATAR_PRESETS = [
   { id: 'av_boy_1', url: avatarBoy1, label: '' },
   { id: 'av_girl_1', url: avatarGirl1, label: '' },
-  { id: 'av_boy_2', url: avatarBoy2, label: '' },
-  { id: 'av_girl_2', url: avatarGirl2, label: '' },
-  { id: 'av_boy_3', url: avatarBoy3, label: '' },
-  { id: 'av_girl_3', url: avatarGirl3, label: '' },
 ];
 
 // VIP Tiers (Monthly 30-day cycle + Early Renewal -20% + 3-Month Bundle + Upgrade Diff):

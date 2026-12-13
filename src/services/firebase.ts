@@ -25,6 +25,7 @@ import {
   runTransaction,
   writeBatch,
   getCountFromServer,
+  disableNetwork,
   QueryDocumentSnapshot,
   DocumentData
 } from 'firebase/firestore';
@@ -68,7 +69,14 @@ import {
   signOut
 } from 'firebase/auth';
 import { Message, Room, User, UserRole, FriendRequest, Friend, ForumPost, ForumComment, ForumLikeUserSummary, SharedRoomMission, UserReport, StoryItem, StoryComment, BackupSnapshot } from '../types/chat';
-import { CURRENT_USER, PRIMARY_OWNER_EMAIL } from '../data/seedData';
+import {
+  CURRENT_USER,
+  PRIMARY_OWNER_EMAIL,
+  getDefaultAvatarForGender,
+  isLegacyDicebearAvatar,
+  sanitizeUserForStorage,
+  saveCompactUserToStorage,
+} from '../data/seedData';
 import {
   PRESENCE_HEARTBEAT_MS,
   PRESENCE_OFFLINE_TIMEOUT_MS,
@@ -132,21 +140,75 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export let isFirestoreQuotaExceeded = false;
-let firestoreWritePausedUntil = 0;
+const FS_QUOTA_PAUSE_KEY = 'shat_masr_fs_quota_paused_until';
+const FS_QUOTA_PAUSE_MS = 180_000;
+
+function readSavedQuotaPauseUntil(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = Number(window.localStorage.getItem(FS_QUOTA_PAUSE_KEY) || '0');
+    if (Number.isFinite(raw) && raw > Date.now()) {
+      return raw;
+    }
+    if (raw > 0) {
+      window.localStorage.removeItem(FS_QUOTA_PAUSE_KEY);
+    }
+  } catch {}
+  return 0;
+}
+
+const initialQuotaPauseUntil = readSavedQuotaPauseUntil();
+export let isFirestoreQuotaExceeded = initialQuotaPauseUntil > Date.now();
+let firestoreWritePausedUntil = initialQuotaPauseUntil;
+let hasDisabledFirestoreForQuota = false;
+
+export function isQuotaExhaustedError(error: unknown): boolean {
+  const errorMsg = error instanceof Error ? error.message : String(error || '');
+  const code = (error as { code?: string })?.code || '';
+  return (
+    code === 'resource-exhausted' ||
+    errorMsg.includes('resource-exhausted') ||
+    errorMsg.includes('Quota exceeded') ||
+    errorMsg.includes('Quota limit exceeded') ||
+    errorMsg.includes('quota metric') ||
+    errorMsg.includes('Using maximum backoff delay to prevent overloading the backend')
+  );
+}
+
+function tripFirestoreQuotaCircuitBreaker(source: string): void {
+  const until = Date.now() + FS_QUOTA_PAUSE_MS;
+  isFirestoreQuotaExceeded = true;
+  firestoreWritePausedUntil = Math.max(firestoreWritePausedUntil, until);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(FS_QUOTA_PAUSE_KEY, String(until));
+    } catch {}
+  }
+  if (db && !hasDisabledFirestoreForQuota) {
+    hasDisabledFirestoreForQuota = true;
+    disableNetwork(db).catch(() => {});
+    console.warn(
+      `[Firestore Quota Guard] Free daily quota reached (${source}). Firestore paused for 3m; continuing on RTDB/local fallback.`
+    );
+  }
+}
+
+function clearFirestoreQuotaCircuitBreaker(): void {
+  isFirestoreQuotaExceeded = false;
+  firestoreWritePausedUntil = 0;
+  hasDisabledFirestoreForQuota = false;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(FS_QUOTA_PAUSE_KEY);
+    } catch {}
+  }
+}
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errorMsg = error instanceof Error ? error.message : String(error);
   const code = (error as { code?: string })?.code || '';
-  if (
-    code === 'resource-exhausted' ||
-    errorMsg.includes('resource-exhausted') ||
-    errorMsg.includes('Quota limit exceeded') ||
-    errorMsg.includes('quota metric')
-  ) {
-    isFirestoreQuotaExceeded = true;
-    firestoreWritePausedUntil = Date.now() + 60_000;
-    console.warn(`[Firestore Quota Guard] Fallback active for 60s on ${operationType} (${path || 'unknown'})`);
+  if (isQuotaExhaustedError(error)) {
+    tripFirestoreQuotaCircuitBreaker(`${operationType}:${path || 'unknown'}`);
     return;
   }
   const errInfo: FirestoreErrorInfo = {
@@ -188,20 +250,44 @@ function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?:
   return now - base > defaultTtlMs;
 }
 
-try {
-  app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   try {
-    db = initializeFirestore(
-      app,
-      {
-        experimentalAutoDetectLongPolling: true,
-        ignoreUndefinedProperties: true
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
+    app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+    try {
+      db = initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+
+    if (db && isFirestoreQuotaExceeded && !hasDisabledFirestoreForQuota) {
+      hasDisabledFirestoreForQuota = true;
+      disableNetwork(db).catch(() => {});
+    }
+
+    if (typeof window !== 'undefined' && !(window as any).__shatMasrFsQuotaObserverInstalled) {
+      (window as any).__shatMasrFsQuotaObserverInstalled = true;
+      const origConsoleError = console.error.bind(console);
+      console.error = (...args: any[]) => {
+        const joined = args.map((a) => (typeof a === 'string' ? a : a?.message || String(a || ''))).join(' ');
+        if (
+          joined.includes('@firebase/firestore') &&
+          (joined.includes('resource-exhausted') ||
+            joined.includes('Quota exceeded') ||
+            joined.includes('Quota limit exceeded') ||
+            joined.includes('Using maximum backoff delay to prevent overloading the backend'))
+        ) {
+          tripFirestoreQuotaCircuitBreaker('sdk_stream');
+          return;
+        }
+        origConsoleError(...args);
+      };
+    }
   
   try {
     rtdb = getDatabase(app, firebaseConfig.databaseURL);
@@ -252,7 +338,7 @@ let lastFirestoreRecoveryAttemptAt = 0;
 let recoveryRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleFirestoreNetworkRecovery() {
-  if (typeof window === 'undefined' || !db) return;
+  if (typeof window === 'undefined' || !db || isFirestoreQuotaExceeded) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (recoveryRetryTimer) return;
   const elapsed = Date.now() - lastFirestoreRecoveryAttemptAt;
@@ -317,29 +403,45 @@ export async function recoverFirebaseNetwork(forceResume: boolean = false): Prom
         goOnline(rtdb);
       } catch {}
     }
-    // Note: Do NOT call bare enableNetwork(db) without a prior disableNetwork(db);
-    // Firestore manages WebChannel stream restarts internally via ConnectivityMonitor,
-    // and calling enableNetwork(db) on an active WriteStream resets PersistentStream.state
-    // to Initial mid-flight, triggering INTERNAL ASSERTION FAILED (ID: da08).
   }
 }
 
 realtimeSocket.setTokenProvider(getFreshAuthToken);
 realtimeSocket.setNetworkRecoveryHandler(recoverFirebaseNetwork);
 
-// Validate connection per SKILL instructions (delayed slightly so network/WebChannel finishes settling without cold unavailable spam)
+// Validate connection per SKILL instructions
 export async function testConnection() {
   if (!db) return;
+  if (isFirestoreQuotaExceeded) {
+    if (Date.now() < firestoreWritePausedUntil) return;
+    clearFirestoreQuotaCircuitBreaker();
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await Promise.race([
+      getDocFromServer(doc(db, 'test', 'connection')),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('test_connection_timeout')), 5000)
+      ),
+    ]);
+    clearFirestoreQuotaCircuitBreaker();
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      handleFirestoreError(error, OperationType.GET, 'test/connection');
+      return;
+    }
     const code = (error as { code?: string })?.code;
     if (code === 'permission-denied') {
       try {
         await getDocFromServer(doc(db, 'config', 'app_version'));
+        clearFirestoreQuotaCircuitBreaker();
         return;
-      } catch {}
+      } catch (innerErr) {
+        if (isQuotaExhaustedError(innerErr)) {
+          handleFirestoreError(innerErr, OperationType.GET, 'config/app_version');
+          return;
+        }
+      }
     }
     if (code === 'unavailable' || code === 'deadline-exceeded') {
       hasFirestoreNetworkWarning = true;
@@ -356,12 +458,14 @@ export async function testConnection() {
 if (typeof window !== 'undefined' && db) {
   setTimeout(() => {
     testConnection().catch(() => {});
-  }, 1500);
+  }, 50);
 }
 
 export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: number; projectId: string }> {
   const start = Date.now();
-  if (!db) return { ok: false, latencyMs: 0, projectId: firebaseConfig.projectId };
+  if (!db || isFirestoreQuotaExceeded) {
+    return { ok: !isFirestoreQuotaExceeded && Boolean(db), latencyMs: 0, projectId: firebaseConfig.projectId };
+  }
   const withTimeout = <T,>(p: Promise<T>, ms: number = 3000): Promise<T> =>
     Promise.race([
       p,
@@ -370,12 +474,19 @@ export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: 
   try {
     await withTimeout(getDocFromServer(doc(db, 'stats', 'visitors')));
     return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
-  } catch {
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      handleFirestoreError(err, OperationType.GET, 'stats/visitors');
+      return { ok: false, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
+    }
     try {
       await withTimeout(getDocFromServer(doc(db, 'config', 'app_version')));
       return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
-    } catch {
-      // Even if specific test docs are offline/empty, if db is initialized, treat connection as healthy & live via real-time streams
+    } catch (innerErr) {
+      if (isQuotaExhaustedError(innerErr)) {
+        handleFirestoreError(innerErr, OperationType.GET, 'config/app_version');
+        return { ok: false, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
+      }
       return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
     }
   }
@@ -456,22 +567,17 @@ export function subscribeToRoomPresence(
 ): () => void {
   const presenceKey = `room_presence_${roomId}`;
   const rtdbUsersMap = new Map<string, User>();
-  const fsRoomUsersMap = new Map<string, User>();
 
   const emitRoomUsers = () => {
     const nowTs = getServerNowMs();
     const combined = new Map<string, User>();
-    const ingestMap = (source: Map<string, User>) => {
-      source.forEach((u, id) => {
-        const seen = resolveTimestampMs(u.lastSeen ?? (u as any).lastSeenMs) || 0;
-        if (u && u.id && u.isOnline === true && u.status !== 'offline' && seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
-          const prev = combined.get(id);
-          combined.set(id, { ...prev, ...u, isOnline: true, lastSeen: Math.max(prev?.lastSeen || 0, seen) });
-        }
-      });
-    };
-    ingestMap(fsRoomUsersMap);
-    ingestMap(rtdbUsersMap);
+    rtdbUsersMap.forEach((u, id) => {
+      const seen = resolveTimestampMs(u.lastSeen ?? (u as any).lastSeenMs) || 0;
+      if (u && u.id && u.isOnline === true && u.status !== 'offline' && seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
+        const prev = combined.get(id);
+        combined.set(id, { ...prev, ...u, isOnline: true, lastSeen: Math.max(prev?.lastSeen || 0, seen) });
+      }
+    });
 
     if (user?.id) {
       combined.set(user.id, { ...combined.get(user.id), ...user, currentRoom: roomId, isOnline: true, lastSeen: nowTs });
@@ -524,71 +630,6 @@ export function subscribeToRoomPresence(
         lastSeen: rtdbServerTimestamp(),
       }).catch(() => {});
     }
-    if (db) {
-      setDoc(
-        doc(db, 'rooms', roomId, 'presence', user.id),
-        {
-          ...selfPresenceDoc,
-          lastSeenMs: nowTs,
-          lastSeen: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch(() => {});
-      setDoc(
-        doc(db, 'presence', user.id),
-        {
-          ...selfPresenceDoc,
-          lastSeenMs: nowTs,
-          lastSeen: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch(() => {});
-    }
-  }
-
-  let unsubFirestoreRoomPresence: (() => void) | null = null;
-  if (db) {
-    try {
-      unsubFirestoreRoomPresence = onSnapshot(
-        collection(db, 'rooms', roomId, 'presence'),
-        (snap) => {
-          if (
-            ((snap.metadata?.fromCache && snap.empty) ||
-              (typeof navigator !== 'undefined' && navigator.onLine === false && snap.empty)) &&
-            fsRoomUsersMap.size > 0
-          ) {
-            return;
-          }
-          const nowTs = getServerNowMs();
-          fsRoomUsersMap.clear();
-          snap.docs.forEach((d) => {
-            const u = d.data({ serverTimestamps: 'estimate' }) as any;
-            if (!u || typeof u !== 'object') return;
-            const resolvedId = String(u.userId || u.id || d.id);
-            if (u.isOnline !== true || u.status === 'offline') return;
-            const seen = resolveTimestampMs(u.lastSeenMs ?? u.lastSeen ?? u.updatedAt) || 0;
-            if (resolvedId === user.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
-              fsRoomUsersMap.set(resolvedId, {
-                ...u,
-                id: resolvedId,
-                name: u.name || u.username || 'عضو',
-                username: u.username || u.name || resolvedId,
-                avatar: u.avatar || '',
-                currentRoom: roomId,
-                isOnline: true,
-                lastSeen: seen || nowTs,
-              } as User);
-            }
-          });
-          emitRoomUsers();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/presence`);
-        }
-      );
-    } catch {}
   }
 
   const unsubPresence = subscribeSharedRtdbPresence((data) => {
@@ -617,23 +658,11 @@ export function subscribeToRoomPresence(
     emitRoomUsers();
   });
 
-  const roomHeartbeat = setInterval(() => {
-    if (!user?.id || !db || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-    const nowTs = getServerNowMs();
-    setDoc(
-      doc(db, 'rooms', roomId, 'presence', user.id),
-      { lastSeen: serverTimestamp(), lastSeenMs: nowTs, isOnline: true, currentRoom: roomId, updatedAt: serverTimestamp() },
-      { merge: true }
-    ).catch(() => {});
-  }, PRESENCE_HEARTBEAT_MS);
-
   const freshnessInterval = setInterval(emitRoomUsers, 15000);
   emitRoomUsers();
 
   return () => {
-    clearInterval(roomHeartbeat);
     clearInterval(freshnessInterval);
-    if (unsubFirestoreRoomPresence) unsubFirestoreRoomPresence();
     unsubPresence();
     if (user?.id && roomPresenceSelfState.get(user.id) === roomId) {
       roomPresenceSelfState.set(user.id, null);
@@ -643,14 +672,6 @@ export function subscribeToRoomPresence(
           lastSeen: rtdbServerTimestamp(),
           lastSeenMs: getServerNowMs()
         }).catch(() => {});
-      }
-      if (db) {
-        deleteDoc(doc(db, 'rooms', roomId, 'presence', user.id)).catch(() => {});
-        setDoc(
-          doc(db, 'presence', user.id),
-          { currentRoom: null, lastSeen: serverTimestamp(), lastSeenMs: getServerNowMs(), updatedAt: serverTimestamp() },
-          { merge: true }
-        ).catch(() => {});
       }
     }
   };
@@ -694,17 +715,6 @@ export function syncSelfPresenceProfile(user: User): void {
       lastSeen: rtdbServerTimestamp(),
     }).catch(() => {});
   }
-  if (db && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-    setDoc(
-      doc(db, 'presence', user.id),
-      {
-        ...basePayload,
-        lastSeen: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    ).catch(() => {});
-  }
 }
 
 export function updatePresenceCurrentPage(userId: string, currentPage: string): void {
@@ -723,20 +733,6 @@ export function updatePresenceCurrentPage(userId: string, currentPage: string): 
       lastSeenMs: nowTs,
     }).catch(() => {});
   }
-  if (db && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-    setDoc(
-      doc(db, 'presence', userId),
-      {
-        currentPage,
-        isOnline: true,
-        online: true,
-        lastSeen: serverTimestamp(),
-        lastSeenMs: nowTs,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    ).catch(() => {});
-  }
 }
 
 export function subscribeToGlobalPresence(
@@ -745,7 +741,6 @@ export function subscribeToGlobalPresence(
 ): () => void {
   const globalKey = 'arab_chat_global_presence';
   const rtdbUsersMap = new Map<string, User>();
-  const fsUsersMap = new Map<string, User>();
   let lastPresenceSignature = '';
   if (user && user.id) {
     activeSelfPresenceUsers.set(user.id, user);
@@ -781,7 +776,6 @@ export function subscribeToGlobalPresence(
       });
     };
 
-    ingestPresenceMap(fsUsersMap);
     ingestPresenceMap(rtdbUsersMap);
 
     if (selfUser && selfUser.id) {
@@ -825,7 +819,6 @@ export function subscribeToGlobalPresence(
   let focusOnlineHandler: (() => void) | null = null;
   let unsubConnected: (() => void) | null = null;
   let unsubAll: (() => void) | null = null;
-  let unsubFirestorePresence: (() => void) | null = null;
 
   const buildOnlinePayload = (nowTs: number) => {
     const u = getLatestSelf();
@@ -872,17 +865,6 @@ export function subscribeToGlobalPresence(
         lastSeen: rtdbServerTimestamp(),
       }).catch(() => {});
     }
-    if (db) {
-      setDoc(
-        doc(db, 'presence', selfUser.id),
-        {
-          ...payload,
-          lastSeen: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch(() => {});
-    }
   };
 
   const emitPresenceNow = () => emitPresence();
@@ -914,54 +896,6 @@ export function subscribeToGlobalPresence(
         }
       })
       .catch(() => {});
-  }
-
-  if (db) {
-    try {
-      unsubFirestorePresence = onSnapshot(
-        collection(db, 'presence'),
-        (snap) => {
-          if (
-            ((snap.metadata?.fromCache && snap.empty) ||
-              (typeof navigator !== 'undefined' && navigator.onLine === false && snap.empty)) &&
-            fsUsersMap.size > 0
-          ) {
-            return;
-          }
-          const nowTs = getServerNowMs();
-          const selfUser = getLatestSelf();
-          fsUsersMap.clear();
-          snap.docs.forEach((d) => {
-            const u = d.data({ serverTimestamps: 'estimate' }) as any;
-            if (!u || typeof u !== 'object') return;
-            const resolvedId = String(u.userId || u.id || d.id);
-            const flagOnline = u.isOnline === true || u.online === true;
-            if (!flagOnline || u.status === 'offline') return;
-            const seen = resolveTimestampMs(u.lastSeenMs ?? u.lastSeen ?? u.updatedAt) || 0;
-            if (resolvedId === selfUser?.id || (seen > 0 && nowTs - seen <= PRESENCE_OFFLINE_TIMEOUT_MS)) {
-              fsUsersMap.set(resolvedId, {
-                ...u,
-                id: resolvedId,
-                name: u.name || u.username || 'عضو شات مصر',
-                username: u.username || u.name || resolvedId,
-                avatar: u.avatar || '',
-                isOnline: true,
-                lastSeen: seen || nowTs
-              } as User);
-            }
-          });
-          if (presenceSafetyTimer) {
-            clearTimeout(presenceSafetyTimer);
-            presenceSafetyTimer = null;
-          }
-          emitPresence();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'presence');
-          emitPresence();
-        }
-      );
-    } catch {}
   }
 
   if (rtdb && user && user.id) {
@@ -1149,7 +1083,6 @@ export function subscribeToGlobalPresence(
     }
     if (unsubConnected) unsubConnected();
     if (unsubAll) unsubAll();
-    if (unsubFirestorePresence) unsubFirestorePresence();
     if (user && user.id) {
       if (rtdb) {
         update(ref(rtdb, `presence/${user.id}`), {
@@ -1161,22 +1094,6 @@ export function subscribeToGlobalPresence(
           lastSeen: rtdbServerTimestamp(),
           lastSeenMs: getServerNowMs()
         }).catch(() => {});
-      }
-      if (db) {
-        setDoc(
-          doc(db, 'presence', user.id),
-          {
-            isOnline: false,
-            online: false,
-            status: 'offline',
-            currentRoom: null,
-            currentPage: null,
-            lastSeen: serverTimestamp(),
-            lastSeenMs: getServerNowMs(),
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        ).catch(() => {});
       }
     }
   };
@@ -1220,11 +1137,14 @@ function mergeTwoMessages(prev: Message | undefined, next: Message): Message {
     next.replyTo && prev.replyTo && prevReplyText && !isCipherLikeText(prevReplyText) && isCipherLikeText(nextReplyText)
       ? { ...next.replyTo, content: prev.replyTo.content || prevReplyText, text: prev.replyTo.text || prevReplyText }
       : next.replyTo || prev.replyTo;
+  const nextMedia = next.mediaUrl || next.imageUrl;
+  const isFinalizedMedia = Boolean(nextMedia && typeof nextMedia === 'string' && !nextMedia.startsWith('blob:'));
   return {
     ...prev,
     ...next,
     ...(keepPrevPlaintext ? { content: prev.content || prevText, text: prev.text || prevText } : {}),
     ...(mergedReplyTo ? { replyTo: mergedReplyTo } : {}),
+    ...(isFinalizedMedia || next.uploadProgress === undefined ? { uploadProgress: undefined } : {}),
     status: pickHigherMessageStatus(prev.status, next.status),
     reactions: next.reactions !== undefined ? next.reactions : (prev.reactions || {}),
     userReactions: next.userReactions !== undefined ? next.userReactions : (prev.userReactions || {}),
@@ -1479,7 +1399,7 @@ export function subscribeToRoomMessages(
   }
 
   let firestoreUnsub: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const messagesRef = collection(db, 'rooms', roomId, 'messages');
       const q = query(messagesRef, orderBy('createdAt', 'desc'), limit(initialLimit));
@@ -1493,7 +1413,6 @@ export function subscribeToRoomMessages(
           // Reverse descending server docs so chronological oldest -> newest order
           const orderedDocs = [...snapshot.docs].reverse();
           let oldestServerTs = Infinity;
-          let cleanupCount = 0;
 
           orderedDocs.forEach((docSnap) => {
             const msgItem = mapFirestoreRoomMessage(roomId, docSnap);
@@ -1501,11 +1420,6 @@ export function subscribeToRoomMessages(
             if (isMsgExpired(msgItem, PUBLIC_MESSAGE_TTL_MS)) {
               localMsgsMap.delete(msgItem.id);
               rtdbMsgsMap.delete(msgItem.id);
-              if (!snapshot.metadata.fromCache && !cleanedExpiredIds.has(msgItem.id) && cleanupCount < 4) {
-                cleanedExpiredIds.add(msgItem.id);
-                cleanupCount++;
-                deleteDoc(doc(db!, 'rooms', roomId, 'messages', msgItem.id)).catch(() => {});
-              }
               return;
             }
             nextIds.add(msgItem.id);
@@ -1626,14 +1540,14 @@ export function subscribeToRoomPublicMessageCount(
   roomId: string,
   onCount: (count: number) => void
 ): () => void {
-  if (!roomId || !db) return () => {};
+  if (!roomId || !db || isFirestoreQuotaExceeded) return () => {};
   const firestoreDb = db;
   let disposed = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastCount = -1;
 
   const refreshCount = async () => {
-    if (disposed) return;
+    if (disposed || isFirestoreQuotaExceeded) return;
     try {
       const colRef = collection(firestoreDb, 'rooms', roomId, 'messages');
       const [totalSnap, systemSnap] = await Promise.all([
@@ -1648,11 +1562,15 @@ export function subscribeToRoomPublicMessageCount(
         lastCount = publicCount;
         onCount(publicCount);
       }
-    } catch {}
+    } catch (err) {
+      if (isQuotaExhaustedError(err)) {
+        handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages/count`);
+      }
+    }
   };
 
   const scheduleRefresh = (delayMs = 200) => {
-    if (disposed) return;
+    if (disposed || isFirestoreQuotaExceeded) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
@@ -1663,22 +1581,28 @@ export function subscribeToRoomPublicMessageCount(
   void refreshCount();
 
   let unsubLatest: (() => void) | null = null;
-  try {
-    const latestQ = query(
-      collection(firestoreDb, 'rooms', roomId, 'messages'),
-      orderBy('createdAt', 'desc'),
-      limit(1)
-    );
-    unsubLatest = onSnapshot(
-      latestQ,
-      (snap) => {
-        if (!snap.metadata.fromCache) {
-          scheduleRefresh(150);
+  if (!isFirestoreQuotaExceeded) {
+    try {
+      const latestQ = query(
+        collection(firestoreDb, 'rooms', roomId, 'messages'),
+        orderBy('createdAt', 'desc'),
+        limit(1)
+      );
+      unsubLatest = onSnapshot(
+        latestQ,
+        (snap) => {
+          if (!snap.metadata.fromCache) {
+            scheduleRefresh(150);
+          }
+        },
+        (err) => {
+          if (isQuotaExhaustedError(err)) {
+            handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages`);
+          }
         }
-      },
-      () => {}
-    );
-  } catch {}
+      );
+    } catch {}
+  }
 
   const unsubPurge = realtimeSocket.subscribeToRoomPurged(roomId, () => {
     lastCount = 0;
@@ -2001,7 +1925,7 @@ export function subscribeToUserProfile(
     return patch;
   };
 
-  if (db && userId) {
+  if (db && userId && !isFirestoreQuotaExceeded) {
     try {
       const userDocRef = doc(db, 'users', userId);
       unsubFirestore = onSnapshot(
@@ -2116,7 +2040,7 @@ function saveCustomProfileOverrides(user: Partial<User> & { id?: string }): void
   if (typeof window === 'undefined' || !user?.id) return;
   try {
     const prev = readSavedCustomProfile(user.id) || {};
-    const next = {
+    const next = sanitizeUserForStorage({
       ...prev,
       ...(user.name ? { name: user.name } : {}),
       ...(user.avatar ? { avatar: user.avatar } : {}),
@@ -2124,7 +2048,7 @@ function saveCustomProfileOverrides(user: Partial<User> & { id?: string }): void
       ...(typeof user.hasCustomAvatar === 'boolean' ? { hasCustomAvatar: user.hasCustomAvatar } : {}),
       ...(user.googleDisplayName !== undefined ? { googleDisplayName: user.googleDisplayName } : {}),
       ...(user.googlePhotoURL !== undefined ? { googlePhotoURL: user.googlePhotoURL } : {}),
-    };
+    });
     localStorage.setItem(`shat_masr_custom_profile_${user.id}`, JSON.stringify(next));
   } catch {}
 }
@@ -2270,16 +2194,14 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     googlePhotoURL: user.googlePhotoURL,
   });
 
-  try {
-    localStorage.setItem('arab_chat_user', JSON.stringify({
-      ...user,
-      role: resolvedRole,
-      authProvider: resolvedAuthProvider,
-      isGuest: !isGoogleAuthed,
-      hasCustomName: inferredCustomName,
-      hasCustomAvatar: inferredCustomAvatar,
-    }));
-  } catch {}
+  saveCompactUserToStorage({
+    ...user,
+    role: resolvedRole,
+    authProvider: resolvedAuthProvider,
+    isGuest: !isGoogleAuthed,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+  });
   liveChatBus?.postMessage({
     type: 'USER_PROFILE_SYNC',
     userId: user.id,
@@ -2298,6 +2220,8 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
       name: safeName,
       username: sanitizeTextPayload(profilePayload.username || safeName, 64) || safeName,
       avatar: safeAvatar,
+      photoURL: safeAvatar,
+      image: safeAvatar,
       bio: safeBio,
       profileBanner: safeBanner,
       favoriteMusicUrl: safeMusic,
@@ -2307,6 +2231,9 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     });
 
     update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile).catch(() => {});
+    if (currentAuthUid === user.id) {
+      update(ref(rtdb, `users/${user.id}`), safeRtdbProfile).catch(() => {});
+    }
 
     update(ref(rtdb, `presence/${user.id}`), {
       userId: user.id,
@@ -2368,7 +2295,7 @@ export async function updateUserActivityStatus(
       const parsed = JSON.parse(raw);
       if (!parsed.id || parsed.id === userId) {
         parsed.status = normalizedStatus;
-        localStorage.setItem('arab_chat_user', JSON.stringify(parsed));
+        saveCompactUserToStorage(parsed);
       }
     }
   } catch {}
@@ -2563,7 +2490,7 @@ async function fetchSharedFirestoreUsers(force = false) {
   sharedFsUsersFetchInFlight = true;
   try {
     const snap = await Promise.race([
-      getDocs(query(collection(db, 'users'), limit(1000))),
+      getDocs(query(collection(db, 'users'), limit(250))),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 5500)),
     ]);
     if (!snap) {
@@ -2728,18 +2655,34 @@ function subscribeSharedFirestoreUsers(listener: UsersSnapshotListener): () => v
   };
 }
 
-// Subscribe to ALL registered users in real time via shared Firestore + RTDB `users/{uid}` rank fields & `presence`
+// Subscribe to ALL registered users in real time via shared Firestore + RTDB `users/{uid}` live profile & rank fields + `presence`
 export function subscribeToAllUsers(
   onUsers: (users: User[]) => void
 ): () => void {
   let fsUsersMap = new Map<string, User>();
+  const rtdbUsersMap = new Map<string, Partial<User> & { updatedAt?: number }>();
   const rtdbRanksMap = new Map<string, Partial<User> & { updatedAt?: number }>();
   const rtdbPresenceMap = new Map<string, { isOnline: boolean; lastSeen: number; status?: User['status']; currentRoom?: string | null }>();
 
-  const extractRankPatch = (entry: any): (Partial<User> & { updatedAt?: number }) | null => {
+  const extractProfileAndRankPatch = (entry: any): (Partial<User> & { updatedAt?: number }) | null => {
     if (!entry || typeof entry !== 'object') return null;
     const src = entry.live_profile && typeof entry.live_profile === 'object' ? { ...entry, ...entry.live_profile } : entry;
     const patch: Partial<User> & { updatedAt?: number } = {};
+    if (src.id !== undefined) patch.id = String(src.id);
+    if (src.name !== undefined && String(src.name).trim()) patch.name = String(src.name);
+    if (src.username !== undefined && String(src.username).trim()) patch.username = String(src.username);
+    const resolvedAvatar = src.avatar || src.photoURL || src.image;
+    if (resolvedAvatar !== undefined && String(resolvedAvatar).trim()) patch.avatar = String(resolvedAvatar);
+    if (src.bio !== undefined) patch.bio = String(src.bio);
+    if (src.country !== undefined) patch.country = String(src.country);
+    if (src.countryFlag !== undefined) patch.countryFlag = String(src.countryFlag);
+    if (src.gender !== undefined) patch.gender = src.gender;
+    if (src.age !== undefined) patch.age = Number(src.age);
+    if (src.status !== undefined) patch.status = src.status;
+    if (src.authProvider !== undefined) patch.authProvider = src.authProvider;
+    if (src.isGuest !== undefined) patch.isGuest = Boolean(src.isGuest);
+    if (src.hasCustomName !== undefined) patch.hasCustomName = Boolean(src.hasCustomName);
+    if (src.hasCustomAvatar !== undefined) patch.hasCustomAvatar = Boolean(src.hasCustomAvatar);
     if (src.role !== undefined) patch.role = src.role;
     if (src.rank !== undefined) patch.rank = src.rank;
     if (src.vipBadge !== undefined) patch.vipBadge = src.vipBadge;
@@ -2749,7 +2692,9 @@ export function subscribeToAllUsers(
     if (src.verified !== undefined) patch.verified = Boolean(src.verified);
     if (src.isBanned !== undefined) patch.isBanned = Boolean(src.isBanned);
     if (src.bannedUntil !== undefined) patch.bannedUntil = src.bannedUntil;
+    if (src.banReason !== undefined) patch.banReason = src.banReason;
     if (src.isMuted !== undefined) patch.isMuted = Boolean(src.isMuted);
+    if (src.mutedUntil !== undefined) patch.mutedUntil = src.mutedUntil;
     if (src.coins !== undefined) patch.coins = Number(src.coins);
     if (src.updatedAt !== undefined) patch.updatedAt = Number(src.updatedAt);
     return Object.keys(patch).length > 0 ? patch : null;
@@ -2757,18 +2702,38 @@ export function subscribeToAllUsers(
 
   const emit = () => {
     const now = getServerNowMs();
-    const result = Array.from(fsUsersMap.values()).map((u) => {
-      const p = rtdbPresenceMap.get(u.id);
-      const rankPatch = rtdbRanksMap.get(u.id);
+    const combinedIds = new Set<string>();
+    fsUsersMap.forEach((_, id) => combinedIds.add(id));
+    rtdbUsersMap.forEach((_, id) => combinedIds.add(id));
+
+    const result: User[] = [];
+    combinedIds.forEach((uid) => {
+      const base = fsUsersMap.get(uid);
+      const rtdbUser = rtdbUsersMap.get(uid);
+      const rankPatch = rtdbRanksMap.get(uid);
+      if (!base && !rtdbUser?.name) return;
+
+      const p = rtdbPresenceMap.get(uid);
       const isOnline = Boolean(p && p.isOnline === true && now - p.lastSeen <= PRESENCE_OFFLINE_TIMEOUT_MS);
-      return {
-        ...u,
-        ...(rankPatch ? rankPatch : {}),
+      const isGuestRec =
+        (rankPatch?.role || rtdbUser?.role || base?.role) === 'guest' ||
+        Boolean(rtdbUser?.isGuest ?? base?.isGuest) ||
+        uid.startsWith('guest_');
+
+      result.push({
+        ...CURRENT_USER,
+        role: isGuestRec ? 'guest' : 'member',
+        isGuest: isGuestRec,
+        authProvider: isGuestRec ? 'guest' : 'google',
+        ...(base || {}),
+        ...(rtdbUser || {}),
+        ...(rankPatch || {}),
+        id: uid,
         isOnline,
-        lastSeen: p?.lastSeen ?? u.lastSeen,
-        currentRoom: p?.currentRoom ?? u.currentRoom ?? null,
-        status: isOnline ? (p?.status || u.status || 'online') : 'offline'
-      } as User;
+        lastSeen: p?.lastSeen ?? rtdbUser?.lastSeen ?? base?.lastSeen,
+        currentRoom: p?.currentRoom ?? base?.currentRoom ?? null,
+        status: isOnline ? (p?.status || rtdbUser?.status || base?.status || 'online') : 'offline',
+      } as User);
     });
     onUsers(result);
   };
@@ -2788,11 +2753,11 @@ export function subscribeToAllUsers(
           const val = snap.val();
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
-              const patch = extractRankPatch(entry);
+              const patch = extractProfileAndRankPatch(entry);
               if (patch) {
-                const prev = rtdbRanksMap.get(uid);
+                const prev = rtdbUsersMap.get(uid);
                 if (!prev || (patch.updatedAt || 0) >= (prev.updatedAt || 0)) {
-                  rtdbRanksMap.set(uid, { ...(prev || {}), ...patch });
+                  rtdbUsersMap.set(uid, { ...(prev || {}), ...patch });
                 }
               }
             });
@@ -2809,7 +2774,7 @@ export function subscribeToAllUsers(
           const val = snap.val();
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
-              const patch = extractRankPatch(entry);
+              const patch = extractProfileAndRankPatch(entry);
               if (patch) {
                 const prev = rtdbRanksMap.get(uid);
                 if (!prev || (patch.updatedAt || 0) >= (prev.updatedAt || 0)) {
@@ -2896,6 +2861,10 @@ export interface PromotionRecord {
   actorId: string;
   actorName: string;
   source: 'admin_panel' | 'payment_approval' | 'system';
+  announcementKind?: 'promotion' | 'demotion' | 'ban' | 'unban';
+  reason?: string;
+  isBanned?: boolean;
+  bannedUntil?: number | null;
   createdAt: number;
 }
 
@@ -3149,7 +3118,27 @@ export async function adminUpdateUser(
   let rtdbRankSucceeded = false;
   if (rtdb) {
     const rankMirrorFields: Record<string, any> = { updatedAt: nowTs };
-    (['role', 'rank', 'vipBadge', 'nameColor', 'frameStyle', 'verified', 'isBanned', 'bannedUntil', 'banReason', 'isMuted', 'mutedUntil', 'kickedAt', 'kickReason', 'coins'] as const).forEach((k) => {
+    ([
+      'name',
+      'avatar',
+      'bio',
+      'countryFlag',
+      'status',
+      'role',
+      'rank',
+      'vipBadge',
+      'nameColor',
+      'frameStyle',
+      'verified',
+      'isBanned',
+      'bannedUntil',
+      'banReason',
+      'isMuted',
+      'mutedUntil',
+      'kickedAt',
+      'kickReason',
+      'coins',
+    ] as const).forEach((k) => {
       if ((cleanUpdates as any)[k] !== undefined) {
         rankMirrorFields[k] = (cleanUpdates as any)[k];
       }
@@ -3210,6 +3199,12 @@ export async function adminUpdateUser(
 
   const isPromotedRole =
     updates.role !== undefined && isPaidMembershipRole(updates.role);
+  const isDemotedRole =
+    updates.role !== undefined && !isPaidMembershipRole(updates.role);
+  const isBanChanged =
+    updates.isBanned === true ||
+    updates.isBanned === false ||
+    (typeof updates.bannedUntil === 'number' && updates.bannedUntil > nowTs);
 
   if (isPromotedRole && updates.role) {
     recordPromotionEvent({
@@ -3225,6 +3220,47 @@ export async function adminUpdateUser(
       actorId,
       actorName,
       source: 'admin_panel',
+      announcementKind: 'promotion',
+    }).catch(() => {});
+  } else if (isDemotedRole && updates.role) {
+    recordPromotionEvent({
+      userId: targetUserId,
+      userName: targetUserName,
+      userAvatar: enrichedUpdates.avatar || cachedTarget?.avatar || '',
+      newRole: updates.role,
+      previousRole: meta?.previousRole || cachedTarget?.role || 'member',
+      rank: enrichedUpdates.rank || ROLE_DEFAULT_META[updates.role]?.rank || updates.role,
+      vipBadge: enrichedUpdates.vipBadge ?? '',
+      nameColor: enrichedUpdates.nameColor || ROLE_DEFAULT_META[updates.role]?.nameColor || '#334155',
+      frameStyle: enrichedUpdates.frameStyle ?? '',
+      actorId,
+      actorName,
+      source: 'admin_panel',
+      announcementKind: 'demotion',
+    }).catch(() => {});
+  } else if (isBanChanged) {
+    const nowBannedFlag = Boolean(
+      updates.isBanned === true ||
+      (typeof updates.bannedUntil === 'number' && updates.bannedUntil > nowTs)
+    );
+    const effectiveRole = cachedTarget?.role || 'member';
+    recordPromotionEvent({
+      userId: targetUserId,
+      userName: targetUserName,
+      userAvatar: enrichedUpdates.avatar || cachedTarget?.avatar || '',
+      newRole: effectiveRole,
+      previousRole: effectiveRole,
+      rank: ROLE_DEFAULT_META[effectiveRole]?.rank || effectiveRole,
+      vipBadge: cachedTarget?.vipBadge || '',
+      nameColor: ROLE_DEFAULT_META[effectiveRole]?.nameColor || '#0F172A',
+      frameStyle: cachedTarget?.frameStyle || '',
+      actorId,
+      actorName,
+      source: 'admin_panel',
+      announcementKind: nowBannedFlag ? 'ban' : 'unban',
+      reason: meta?.reason || enrichedUpdates.banReason,
+      isBanned: nowBannedFlag,
+      bannedUntil: updates.bannedUntil ?? null,
     }).catch(() => {});
   }
 
@@ -3232,10 +3268,15 @@ export async function adminUpdateUser(
     let kind: RealtimeUserNotification['kind'] = 'admin_notice';
     let msg = '';
     if (updates.role !== undefined) {
-      kind = 'promotion';
       const rankLabel = enrichedUpdates.rank || enrichedUpdates.vipBadge || updates.role;
-      msg = `مبروك! تمت ترقية رتبتك إلى "${rankLabel}" بواسطة ${actorName} 🎉`;
-    } else if (updates.isBanned === true) {
+      if (isPaidMembershipRole(updates.role)) {
+        kind = 'promotion';
+        msg = `مبروك! تمت ترقية رتبتك إلى "${rankLabel}" بواسطة ${actorName} 🎉`;
+      } else {
+        kind = 'admin_notice';
+        msg = `تم تعديل رتبتك إلى "${rankLabel}" بواسطة ${actorName}`;
+      }
+    } else if (updates.isBanned === true || (typeof updates.bannedUntil === 'number' && updates.bannedUntil > nowTs)) {
       kind = 'admin_ban';
       msg = `تم تقييد/حظر حسابك بواسطة ${actorName}${meta.reason ? ` • السبب: ${meta.reason}` : ''}`;
     } else if (updates.isBanned === false) {
@@ -3541,14 +3582,18 @@ export function subscribeToOwnerBroadcast(
   }
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubFs = onSnapshot(
         doc(db, 'app_config', 'owner_broadcast'),
         (snap) => {
           if (snap.exists()) emitNormalized(snap.data(), true);
         },
-        () => {}
+        (err) => {
+          if (isQuotaExhaustedError(err)) {
+            handleFirestoreError(err, OperationType.GET, 'app_config/owner_broadcast');
+          }
+        }
       );
     } catch {}
   }
@@ -3908,9 +3953,9 @@ export function subscribeToPendingPayments(
   } catch {}
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const payCol = query(collection(db, 'payment_requests'), orderBy('timestamp', 'desc'), limit(100));
+      const payCol = query(collection(db, 'payment_requests'), orderBy('timestamp', 'desc'), limit(50));
       unsubFirestore = onSnapshot(
         payCol,
         (snap) => {
@@ -4316,7 +4361,8 @@ function trackPendingRequestId(senderId: string, receiverId: string, reqId: stri
 
 export async function sendFriendRequest(
   sender: User,
-  receiverId: string
+  receiverId: string,
+  receiverName?: string
 ): Promise<boolean> {
   if (!sender?.id || !receiverId || sender.id === receiverId) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
@@ -4324,6 +4370,7 @@ export async function sendFriendRequest(
   const reqId = `freq_${sender.id}_${receiverId}`;
   const senderName = sender.name || 'عضو شات مصر';
   const senderAvatar = sender.avatar || '';
+  let resolvedTargetName = (receiverName || '').trim() || 'عضو شات مصر';
   const req: FriendRequest = {
     id: reqId,
     fromUid: sender.id,
@@ -4380,6 +4427,10 @@ export async function sendFriendRequest(
         getDoc(doc(db, 'users', sender.id)).catch(() => null),
         getDoc(doc(db, 'users', receiverId)).catch(() => null),
       ]);
+      const receiverDocName = String(receiverSnap?.data()?.name || '').trim();
+      if (receiverDocName && resolvedTargetName === 'عضو شات مصر') {
+        resolvedTargetName = receiverDocName;
+      }
       const senderBlocked: string[] = Array.isArray(senderSnap?.data()?.blockedUsers) ? senderSnap!.data()!.blockedUsers : [];
       const receiverBlocked: string[] = Array.isArray(receiverSnap?.data()?.blockedUsers) ? receiverSnap!.data()!.blockedUsers : [];
       if (senderBlocked.includes(receiverId) || receiverBlocked.includes(sender.id)) {
@@ -4400,6 +4451,7 @@ export async function sendFriendRequest(
             fromAvatar: senderAvatar,
             toUid: receiverId,
             toId: receiverId,
+            toName: resolvedTargetName,
             senderId: sender.id,
             senderName,
             senderAvatar,
@@ -4423,6 +4475,7 @@ export async function sendFriendRequest(
               fromAvatar: senderAvatar,
               toUid: receiverId,
               toId: receiverId,
+              toName: resolvedTargetName,
               senderId: sender.id,
               senderName,
               senderAvatar,
@@ -4433,9 +4486,14 @@ export async function sendFriendRequest(
             };
             Promise.allSettled([
               set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
+              set(ref(rtdb, `friendRequests/${reqId}`), rtdbReqPayload).catch(() => {}),
               set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
                 id: reqId,
+                fromId: sender.id,
+                toId: receiverId,
                 receiverId,
+                fromName: senderName,
+                toName: resolvedTargetName,
                 status: 'pending',
                 createdAt: now,
               }),
@@ -4493,6 +4551,7 @@ export async function sendFriendRequest(
       fromAvatar: senderAvatar,
       toUid: receiverId,
       toId: receiverId,
+      toName: resolvedTargetName,
       senderId: sender.id,
       senderName,
       senderAvatar,
@@ -4526,6 +4585,7 @@ export async function sendFriendRequest(
         fromAvatar: senderAvatar,
         toUid: receiverId,
         toId: receiverId,
+        toName: resolvedTargetName,
         senderId: sender.id,
         senderName,
         senderAvatar,
@@ -4536,9 +4596,14 @@ export async function sendFriendRequest(
       };
       await Promise.allSettled([
         set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
+        set(ref(rtdb, `friendRequests/${reqId}`), rtdbReqPayload).catch(() => {}),
         set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
           id: reqId,
+          fromId: sender.id,
+          toId: receiverId,
           receiverId,
+          fromName: senderName,
+          toName: resolvedTargetName,
           status: 'pending',
           createdAt: now,
         }),
@@ -4792,9 +4857,7 @@ export function subscribeToFriendRequests(
   fetchFriendRequestsFromRest();
 
   // Firestore listeners on `friendRequests` (`toUid`, `toId`, `receiverId`, `friendRequests/{userId}/requests`) + friends collections
-  let unsubToUid: (() => void) | null = null;
   let unsubToId: (() => void) | null = null;
-  let unsubReceiverId: (() => void) | null = null;
   let unsubSubCol: (() => void) | null = null;
   let unsubFriendsCheck: (() => void) | null = null;
   let unsubCanonicalFriendsCheck: (() => void) | null = null;
@@ -4897,38 +4960,26 @@ export function subscribeToFriendRequests(
     prevFirestoreFriends = nextCombined;
   };
 
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubSubCol = onSnapshot(
-        collection(db, 'friendRequests', userId, 'requests'),
+        query(collection(db, 'friendRequests', userId, 'requests'), limit(30)),
         (snap) => handleReqSnapshot(snap, subColMap),
-        () => {}
-      );
-    } catch {}
-    try {
-      unsubToUid = onSnapshot(
-        query(collection(db, 'friendRequests'), where('toUid', '==', userId)),
-        (snap) => handleReqSnapshot(snap, toUidMap),
-        () => {}
+        (err) => {
+          if (isQuotaExhaustedError(err)) handleFirestoreError(err, OperationType.LIST, `friendRequests/${userId}/requests`);
+        }
       );
     } catch {}
     try {
       unsubToId = onSnapshot(
-        query(collection(db, 'friendRequests'), where('toId', '==', userId)),
+        query(collection(db, 'friendRequests'), where('toId', '==', userId), limit(30)),
         (snap) => handleReqSnapshot(snap, toIdMap),
         (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
       );
     } catch {}
     try {
-      unsubReceiverId = onSnapshot(
-        query(collection(db, 'friendRequests'), where('receiverId', '==', userId)),
-        (snap) => handleReqSnapshot(snap, receiverIdMap),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests')
-      );
-    } catch {}
-    try {
       unsubFriendsCheck = onSnapshot(
-        collection(db, 'users', userId, 'friends'),
+        query(collection(db, 'users', userId, 'friends'), limit(80)),
         (snap) => {
           firestoreLegacyFriendsSet.clear();
           snap.docs.forEach((d) => {
@@ -4950,7 +5001,7 @@ export function subscribeToFriendRequests(
     } catch {}
     try {
       unsubCanonicalFriendsCheck = onSnapshot(
-        collection(db, 'friends', userId, 'items'),
+        query(collection(db, 'friends', userId, 'items'), limit(80)),
         (snap) => {
           firestoreCanonicalFriendsSet.clear();
           snap.docs.forEach((d) => {
@@ -4967,15 +5018,77 @@ export function subscribeToFriendRequests(
           }
           emit();
         },
-        () => {}
+        (err) => {
+          if (isQuotaExhaustedError(err)) handleFirestoreError(err, OperationType.LIST, `friends/${userId}/items`);
+        }
       );
     } catch {}
   }
 
-  // Firebase RTDB real-time listener on unified `friendRequests/{userId}`
+  // Firebase RTDB real-time listener on unified `friendRequests/{userId}` + `friendRequests` root fallback
   let unsubRtdbCanonicalReqs: (() => void) | null = null;
+  let unsubRtdbRootReqs: (() => void) | null = null;
   let unsubRtdbCanonicalFriends: (() => void) | null = null;
   let unsubRtdbLegacyFriends: (() => void) | null = null;
+  const rtdbFlatReqMap = new Map<string, FriendRequest>();
+
+  const parseRtdbSingleEntry = (reqId: string, raw: any, targetMap: Map<string, FriendRequest>): boolean => {
+    let resolvedChanged = false;
+    const sId = String(raw.fromUid || raw.fromId || raw.fromUserId || raw.senderId || '');
+    const rId = String(raw.toUid || raw.toId || raw.toUserId || raw.receiverId || userId);
+    if (!sId || sId === userId || rId !== userId) return false;
+    const createdMs =
+      resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? getServerNowMs();
+    if (raw.status === 'pending') {
+      const localRecordedMs = Math.max(
+        resolvedRecordedAt.get(reqId) || 0,
+        resolvedRecordedAt.get(sId) || 0
+      );
+      if (!raw.respondedAt && (!localRecordedMs || Date.now() - localRecordedMs >= 15000)) {
+        if (resolvedAtById.delete(reqId) || resolvedAtBySender.delete(sId)) {
+          resolvedChanged = true;
+        }
+      }
+      if (isSuppressedByResolution(reqId, sId, createdMs)) return resolvedChanged;
+      trackPendingRequestId(sId, rId, reqId);
+      const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
+      const sAvatar = raw.fromPhoto || raw.fromAvatar || raw.senderAvatar || '';
+      targetMap.set(reqId, {
+        id: reqId,
+        fromUid: sId,
+        fromId: sId,
+        fromName: sName,
+        fromPhoto: sAvatar,
+        fromAvatar: sAvatar,
+        toUid: rId,
+        toId: rId,
+        senderId: sId,
+        senderName: sName,
+        senderAvatar: sAvatar,
+        receiverId: rId,
+        status: 'pending',
+        timestamp: createdMs,
+        createdAt: createdMs,
+      });
+    } else {
+      const respondedMs =
+        resolveTimestampMs(raw.respondedAt ?? raw.acceptedAt ?? raw.rejectedAt ?? raw.updatedAt ?? createdMs) ?? createdMs;
+      const prevResolved = resolvedAtById.get(reqId) || 0;
+      if (respondedMs > prevResolved) {
+        resolvedAtById.set(reqId, respondedMs);
+        resolvedChanged = true;
+      }
+      clearSuppressedId(reqId);
+    }
+    return resolvedChanged;
+  };
+
+  const syncMergedRtdbReqMap = () => {
+    rtdbFlatReqMap.forEach((v, k) => {
+      if (!rtdbReqMap.has(k)) rtdbReqMap.set(k, v);
+    });
+    emit();
+  };
 
   const parseRtdbRequestsSnap = (snap: any, targetMap: Map<string, FriendRequest>) => {
     targetMap.clear();
@@ -4984,56 +5097,13 @@ export function subscribeToFriendRequests(
     if (val && typeof val === 'object') {
       Object.entries(val).forEach(([reqId, raw]: [string, any]) => {
         if (!raw || typeof raw !== 'object') return;
-        const sId = String(raw.fromUid || raw.fromId || raw.senderId || '');
-        const rId = String(raw.toUid || raw.toId || raw.receiverId || userId);
-        if (!sId || sId === userId || rId !== userId) return;
-        const createdMs =
-          resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? getServerNowMs();
-        if (raw.status === 'pending') {
-          const localRecordedMs = Math.max(
-            resolvedRecordedAt.get(reqId) || 0,
-            resolvedRecordedAt.get(sId) || 0
-          );
-          if (!raw.respondedAt && (!localRecordedMs || Date.now() - localRecordedMs >= 15000)) {
-            if (resolvedAtById.delete(reqId) || resolvedAtBySender.delete(sId)) {
-              resolvedChanged = true;
-            }
-          }
-          if (isSuppressedByResolution(reqId, sId, createdMs)) return;
-          trackPendingRequestId(sId, rId, reqId);
-          const sName = raw.fromName || raw.senderName || 'عضو شات مصر';
-          const sAvatar = raw.fromPhoto || raw.fromAvatar || raw.senderAvatar || '';
-          targetMap.set(reqId, {
-            id: reqId,
-            fromUid: sId,
-            fromId: sId,
-            fromName: sName,
-            fromPhoto: sAvatar,
-            fromAvatar: sAvatar,
-            toUid: rId,
-            toId: rId,
-            senderId: sId,
-            senderName: sName,
-            senderAvatar: sAvatar,
-            receiverId: rId,
-            status: 'pending',
-            timestamp: createdMs,
-            createdAt: createdMs,
-          });
-        } else {
-          const respondedMs =
-            resolveTimestampMs(raw.respondedAt ?? raw.acceptedAt ?? raw.updatedAt ?? createdMs) ?? createdMs;
-          const prevResolved = resolvedAtById.get(reqId) || 0;
-          if (respondedMs > prevResolved) {
-            resolvedAtById.set(reqId, respondedMs);
-            resolvedChanged = true;
-          }
-          clearSuppressedId(reqId);
+        if (parseRtdbSingleEntry(reqId, raw, targetMap)) {
+          resolvedChanged = true;
         }
       });
     }
     if (resolvedChanged) persistResolvedCache();
-    emit();
+    syncMergedRtdbReqMap();
   };
 
   if (rtdb) {
@@ -5043,6 +5113,38 @@ export function subscribeToFriendRequests(
         (snap) => {
           hasServerSnapshot = true;
           parseRtdbRequestsSnap(snap, rtdbReqMap);
+        },
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubRtdbRootReqs = onValue(
+        ref(rtdb, 'friendRequests'),
+        (snap) => {
+          hasServerSnapshot = true;
+          rtdbFlatReqMap.clear();
+          const val = snap.val();
+          let resolvedChanged = false;
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([key, entry]: [string, any]) => {
+              if (!entry || typeof entry !== 'object') return;
+              if (entry.fromId || entry.fromUid || entry.fromUserId || entry.senderId) {
+                if (parseRtdbSingleEntry(String(entry.id || key), entry, rtdbFlatReqMap)) {
+                  resolvedChanged = true;
+                }
+              } else if (key === userId) {
+                Object.entries(entry).forEach(([subId, subRaw]: [string, any]) => {
+                  if (subRaw && typeof subRaw === 'object') {
+                    if (parseRtdbSingleEntry(String(subRaw.id || subId), subRaw, rtdbFlatReqMap)) {
+                      resolvedChanged = true;
+                    }
+                  }
+                });
+              }
+            });
+          }
+          if (resolvedChanged) persistResolvedCache();
+          syncMergedRtdbReqMap();
         },
         () => {}
       );
@@ -5221,13 +5323,12 @@ export function subscribeToFriendRequests(
   }
 
   return () => {
-    if (unsubToUid) unsubToUid();
     if (unsubSubCol) unsubSubCol();
     if (unsubToId) unsubToId();
-    if (unsubReceiverId) unsubReceiverId();
     if (unsubFriendsCheck) unsubFriendsCheck();
     if (unsubCanonicalFriendsCheck) unsubCanonicalFriendsCheck();
     if (unsubRtdbCanonicalReqs) unsubRtdbCanonicalReqs();
+    if (unsubRtdbRootReqs) unsubRtdbRootReqs();
     if (unsubRtdbCanonicalFriends) unsubRtdbCanonicalFriends();
     if (unsubRtdbLegacyFriends) unsubRtdbLegacyFriends();
     unsubSocket();
@@ -5285,37 +5386,33 @@ export function subscribeToOutgoingFriendRequests(
     emit();
   };
 
-  let unsubFromUid: (() => void) | null = null;
   let unsubFromId: (() => void) | null = null;
-  let unsubSenderId: (() => void) | null = null;
   let unsubRtdbOutgoing: (() => void) | null = null;
 
-  if (db) {
-    try {
-      unsubFromUid = onSnapshot(
-        query(collection(db, 'friendRequests'), where('fromUid', '==', userId)),
-        (snap) => handleSnap(snap, fromUidDocs),
-        () => {}
-      );
-    } catch {}
-
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubFromId = onSnapshot(
-        query(collection(db, 'friendRequests'), where('fromId', '==', userId)),
+        query(collection(db, 'friendRequests'), where('fromId', '==', userId), limit(30)),
         (snap) => handleSnap(snap, fromIdDocs),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
-      );
-    } catch {}
-
-    try {
-      unsubSenderId = onSnapshot(
-        query(collection(db, 'friendRequests'), where('senderId', '==', userId)),
-        (snap) => handleSnap(snap, senderIdDocs),
         (err) => handleFirestoreError(err, OperationType.LIST, 'friendRequests/outgoing')
       );
     } catch {}
   }
 
+  const rtdbFlatOutgoingDocs = new Map<string, string>();
+  const origEmit = emit;
+  const emitWithFlat = () => {
+    const next = new Set<string>();
+    [fromUidDocs, fromIdDocs, senderIdDocs, rtdbOutgoingDocs, rtdbFlatOutgoingDocs].forEach((m) => {
+      m.forEach((targetId) => {
+        if (targetId && targetId !== userId) next.add(targetId);
+      });
+    });
+    onOutgoingTargets(next);
+  };
+  void origEmit;
+
+  let unsubRtdbRootOutgoing: (() => void) | null = null;
   if (rtdb) {
     try {
       unsubRtdbOutgoing = onValue(
@@ -5326,14 +5423,45 @@ export function subscribeToOutgoingFriendRequests(
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([targetId, raw]: [string, any]) => {
               if (raw && typeof raw === 'object' && raw.status === 'pending') {
-                const resolvedTo = String(raw.receiverId || targetId || '');
+                const resolvedTo = String(raw.toId || raw.toUid || raw.toUserId || raw.receiverId || targetId || '');
                 if (resolvedTo && resolvedTo !== userId) {
                   rtdbOutgoingDocs.set(String(raw.id || `freq_${userId}_${resolvedTo}`), resolvedTo);
                 }
               }
             });
           }
-          emit();
+          emitWithFlat();
+        },
+        () => {}
+      );
+    } catch {}
+    try {
+      unsubRtdbRootOutgoing = onValue(
+        ref(rtdb, 'friendRequests'),
+        (snap) => {
+          rtdbFlatOutgoingDocs.clear();
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            const inspectReq = (key: string, raw: any) => {
+              if (!raw || typeof raw !== 'object') return;
+              const fromId = String(raw.fromId || raw.fromUid || raw.fromUserId || raw.senderId || '');
+              const toId = String(raw.toId || raw.toUid || raw.toUserId || raw.receiverId || '');
+              if (fromId === userId && toId && toId !== userId && raw.status === 'pending') {
+                rtdbFlatOutgoingDocs.set(String(raw.id || key), toId);
+              }
+            };
+            Object.entries(val).forEach(([key, entry]: [string, any]) => {
+              if (!entry || typeof entry !== 'object') return;
+              if (entry.fromId || entry.fromUid || entry.fromUserId || entry.senderId) {
+                inspectReq(key, entry);
+              } else {
+                Object.entries(entry).forEach(([subKey, subRaw]: [string, any]) => {
+                  inspectReq(subKey, subRaw);
+                });
+              }
+            });
+          }
+          emitWithFlat();
         },
         () => {}
       );
@@ -5346,16 +5474,17 @@ export function subscribeToOutgoingFriendRequests(
       fromIdDocs.delete(ev.requestId);
       senderIdDocs.delete(ev.requestId);
       rtdbOutgoingDocs.delete(ev.requestId);
-      emit();
+      rtdbFlatOutgoingDocs.delete(ev.requestId);
+      emitWithFlat();
     } else if ((ev.type === 'FRIEND_ACCEPTED' || ev.type === 'FRIEND_REMOVED') && (ev.userId === userId || ev.friendId === userId)) {
       const targetFid = ev.userId === userId ? ev.friendId : ev.userId;
       if (targetFid) {
-        [fromUidDocs, fromIdDocs, senderIdDocs, rtdbOutgoingDocs].forEach((m) => {
+        [fromUidDocs, fromIdDocs, senderIdDocs, rtdbOutgoingDocs, rtdbFlatOutgoingDocs].forEach((m) => {
           Array.from(m.entries()).forEach(([k, v]) => {
             if (v === targetFid) m.delete(k);
           });
         });
-        emit();
+        emitWithFlat();
       }
     }
   });
@@ -5367,7 +5496,8 @@ export function subscribeToOutgoingFriendRequests(
       fromIdDocs.delete(reqId);
       senderIdDocs.delete(reqId);
       rtdbOutgoingDocs.delete(reqId);
-      emit();
+      rtdbFlatOutgoingDocs.delete(reqId);
+      emitWithFlat();
     }
   };
   const handleLocalSync = (e: Event) => {
@@ -5380,15 +5510,154 @@ export function subscribeToOutgoingFriendRequests(
   }
 
   return () => {
-    if (unsubFromUid) unsubFromUid();
     if (unsubFromId) unsubFromId();
-    if (unsubSenderId) unsubSenderId();
     if (unsubRtdbOutgoing) unsubRtdbOutgoing();
+    if (unsubRtdbRootOutgoing) unsubRtdbRootOutgoing();
     unsubFriendEvents();
     liveChatBus?.removeEventListener('message', handleMsg);
     if (typeof window !== 'undefined') {
       window.removeEventListener('shat_masr_sync_event', handleLocalSync);
     }
+  };
+}
+
+export interface FriendRequestOutcomeEvent {
+  requestId: string;
+  targetId: string;
+  targetName: string;
+  targetAvatar?: string;
+  timestamp: number;
+}
+
+export function subscribeToRtdbFriendRequestOutcomes(
+  userId: string,
+  callbacks: {
+    onAccepted: (ev: FriendRequestOutcomeEvent) => void;
+    onRejected: (ev: FriendRequestOutcomeEvent) => void;
+  }
+): () => void {
+  if (!userId || !rtdb) return () => {};
+  let disposed = false;
+  const sessionOpenedAt = getServerNowMs();
+  const baselineIds = new Set<string>();
+  const notifiedOutcomes = new Set<string>();
+  let outgoingBaselineDone = false;
+  let rootBaselineDone = false;
+  const perTargetUnsubs = new Map<string, () => void>();
+  const targetBaselineDone = new Set<string>();
+
+  const processEntry = (
+    reqId: string,
+    raw: any,
+    isInitialSnap: boolean
+  ) => {
+    if (disposed || !raw || typeof raw !== 'object') return;
+    const fromId = String(raw.fromId || raw.fromUid || raw.fromUserId || raw.senderId || userId);
+    const toId = String(raw.toId || raw.toUid || raw.toUserId || raw.receiverId || '');
+    if (fromId !== userId || !toId || toId === userId) return;
+
+    const status = String(raw.status || '').toLowerCase();
+    const resolvedTs =
+      resolveTimestampMs(raw.acceptedAt ?? raw.rejectedAt ?? raw.respondedAt ?? raw.updatedAt) ?? 0;
+
+    if (status === 'accepted' || status === 'rejected') {
+      const outcomeKey = `${reqId}:${status}:${resolvedTs}`;
+      if (isInitialSnap && (resolvedTs === 0 || resolvedTs < sessionOpenedAt - 3000)) {
+        baselineIds.add(outcomeKey);
+        return;
+      }
+      if (baselineIds.has(outcomeKey) || notifiedOutcomes.has(outcomeKey)) return;
+      notifiedOutcomes.add(outcomeKey);
+      const payload: FriendRequestOutcomeEvent = {
+        requestId: reqId,
+        targetId: toId,
+        targetName: String(raw.responderName || raw.toName || 'عضو شات مصر'),
+        targetAvatar: raw.responderAvatar || '',
+        timestamp: resolvedTs || Date.now(),
+      };
+      if (status === 'accepted') {
+        callbacks.onAccepted(payload);
+      } else {
+        callbacks.onRejected(payload);
+      }
+    }
+  };
+
+  const ensureTargetWatcher = (targetId: string) => {
+    if (!rtdb || disposed || !targetId || targetId === userId || perTargetUnsubs.has(targetId)) return;
+    try {
+      const unsub = onValue(
+        ref(rtdb, `friendRequests/${targetId}`),
+        (snap) => {
+          const isInitial = !targetBaselineDone.has(targetId);
+          targetBaselineDone.add(targetId);
+          const val = snap.val();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([reqId, raw]: [string, any]) => {
+              processEntry(String(raw?.id || reqId), raw, isInitial);
+            });
+          }
+        },
+        () => {}
+      );
+      perTargetUnsubs.set(targetId, unsub);
+    } catch {}
+  };
+
+  let unsubOutgoing: (() => void) | null = null;
+  try {
+    unsubOutgoing = onValue(
+      ref(rtdb, `users/${userId}/outgoing_friend_requests`),
+      (snap) => {
+        const isInitial = !outgoingBaselineDone;
+        outgoingBaselineDone = true;
+        const val = snap.val();
+        if (val && typeof val === 'object') {
+          Object.entries(val).forEach(([targetId, raw]: [string, any]) => {
+            if (!raw || typeof raw !== 'object') return;
+            const resolvedTo = String(raw.toId || raw.receiverId || targetId || '');
+            if (resolvedTo && resolvedTo !== userId) {
+              ensureTargetWatcher(resolvedTo);
+              processEntry(String(raw.id || `freq_${userId}_${resolvedTo}`), { ...raw, fromId: userId, toId: resolvedTo }, isInitial);
+            }
+          });
+        }
+      },
+      () => {}
+    );
+  } catch {}
+
+  let unsubRoot: (() => void) | null = null;
+  try {
+    unsubRoot = onValue(
+      ref(rtdb, 'friendRequests'),
+      (snap) => {
+        const isInitial = !rootBaselineDone;
+        rootBaselineDone = true;
+        const val = snap.val();
+        if (val && typeof val === 'object') {
+          Object.entries(val).forEach(([key, entry]: [string, any]) => {
+            if (!entry || typeof entry !== 'object') return;
+            if (entry.fromId || entry.fromUid || entry.fromUserId || entry.senderId) {
+              processEntry(String(entry.id || key), entry, isInitial);
+            } else {
+              Object.entries(entry).forEach(([subKey, subRaw]: [string, any]) => {
+                processEntry(String(subRaw?.id || subKey), subRaw, isInitial);
+              });
+            }
+          });
+        }
+      },
+      () => {}
+    );
+  } catch {}
+
+  return () => {
+    disposed = true;
+    if (unsubOutgoing) unsubOutgoing();
+    if (unsubRoot) unsubRoot();
+    perTargetUnsubs.forEach((unsub) => unsub());
+    perTargetUnsubs.clear();
   };
 }
 
@@ -5668,13 +5937,26 @@ export async function acceptFriendRequestInDB(
   }
 
   // Dual-mirror accepted friend entries to RTDB & update friendRequests status to 'accepted' + prepare unified chatId
+  const effectiveReqId = requestId || `freq_${friendId}_${currentUserId}`;
   if (rtdb) {
     const rtdbUpdates: Promise<unknown>[] = [
       set(ref(rtdb, `friends/${currentUserId}/${friendId}`), { ...currentFriendRecord, chatId }),
       set(ref(rtdb, `friends/${friendId}/${currentUserId}`), { ...peerFriendRecord, chatId }),
       set(ref(rtdb, `users/${currentUserId}/friends/${friendId}`), { ...currentFriendRecord, chatId }),
       set(ref(rtdb, `users/${friendId}/friends/${currentUserId}`), { ...peerFriendRecord, chatId }),
-      set(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), null),
+      update(ref(rtdb, `users/${friendId}/outgoing_friend_requests/${currentUserId}`), {
+        id: effectiveReqId,
+        fromId: friendId,
+        toId: currentUserId,
+        receiverId: currentUserId,
+        fromName: currentFriendRecord.name,
+        toName: peerFriendRecord.name,
+        responderName: peerFriendRecord.name,
+        responderAvatar: peerFriendRecord.avatar || '',
+        status: 'accepted',
+        acceptedAt: now,
+        respondedAt: now,
+      }),
       set(ref(rtdb, `users/${currentUserId}/outgoing_friend_requests/${friendId}`), null),
       update(ref(rtdb, `user_direct_chats/${currentUserId}/${chatId}`), {
         chatId,
@@ -5690,23 +5972,26 @@ export async function acceptFriendRequestInDB(
       }),
     ];
     candidateReqIds.forEach((id) => {
+      const acceptRtdbPayload = {
+        id,
+        fromId: friendId,
+        fromUid: friendId,
+        senderId: friendId,
+        toId: currentUserId,
+        toUid: currentUserId,
+        receiverId: currentUserId,
+        toName: peerFriendRecord.name,
+        responderName: peerFriendRecord.name,
+        responderAvatar: peerFriendRecord.avatar || '',
+        ...acceptedPatch,
+      };
       rtdbUpdates.push(
-        update(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), {
-          id,
-          fromId: friendId,
-          fromUid: friendId,
-          senderId: friendId,
-          toId: currentUserId,
-          toUid: currentUserId,
-          receiverId: currentUserId,
-          ...acceptedPatch,
-        })
+        update(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), acceptRtdbPayload),
+        update(ref(rtdb!, `friendRequests/${id}`), acceptRtdbPayload).catch(() => {})
       );
     });
     Promise.allSettled(rtdbUpdates).catch(() => {});
   }
-
-  const effectiveReqId = requestId || `freq_${friendId}_${currentUserId}`;
   fetch('/api/friend-requests/respond', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -5891,20 +6176,67 @@ export async function declineFriendRequestInDB(
     }
   }
 
-  if (rtdb) {
-    candidateReqIds.forEach((id) => {
-      set(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), null).catch(() => {});
-    });
-    if (senderId) {
-      set(ref(rtdb, `users/${senderId}/outgoing_friend_requests/${currentUserId}`), null).catch(() => {});
-    }
+  let resolvedSenderId = senderId || '';
+  if (!resolvedSenderId && requestId) {
+    const match = requestId.match(/^freq_(.+)_([^_]+)$/);
+    if (match?.[1]) resolvedSenderId = match[1];
   }
 
-  if (requestId || senderId) {
+  if (rtdb) {
+    let responderName = 'عضو شات مصر';
+    try {
+      const myProfileRaw = localStorage.getItem('arab_chat_user');
+      if (myProfileRaw) {
+        const parsed = JSON.parse(myProfileRaw);
+        if (parsed?.name) responderName = String(parsed.name);
+      }
+    } catch {}
+    const rtdbRejectTasks: Promise<unknown>[] = [];
+    candidateReqIds.forEach((id) => {
+      const rejectPayload: Record<string, any> = {
+        id,
+        toId: currentUserId,
+        toUid: currentUserId,
+        receiverId: currentUserId,
+        toName: responderName,
+        responderName,
+        status: 'rejected',
+        rejectedAt: now,
+        respondedAt: now,
+      };
+      if (resolvedSenderId) {
+        rejectPayload.fromId = resolvedSenderId;
+        rejectPayload.fromUid = resolvedSenderId;
+        rejectPayload.senderId = resolvedSenderId;
+      }
+      rtdbRejectTasks.push(
+        update(ref(rtdb!, `friendRequests/${currentUserId}/${id}`), rejectPayload).catch(() => {}),
+        update(ref(rtdb!, `friendRequests/${id}`), rejectPayload).catch(() => {})
+      );
+    });
+    if (resolvedSenderId) {
+      rtdbRejectTasks.push(
+        update(ref(rtdb, `users/${resolvedSenderId}/outgoing_friend_requests/${currentUserId}`), {
+          id: requestId || `freq_${resolvedSenderId}_${currentUserId}`,
+          fromId: resolvedSenderId,
+          toId: currentUserId,
+          receiverId: currentUserId,
+          toName: responderName,
+          responderName,
+          status: 'rejected',
+          rejectedAt: now,
+          respondedAt: now,
+        }).catch(() => {})
+      );
+    }
+    Promise.allSettled(rtdbRejectTasks).catch(() => {});
+  }
+
+  if (requestId || resolvedSenderId) {
     const resolvedPayload = {
       type: 'FRIEND_REQUEST_RESOLVED',
-      requestId: requestId || (senderId ? `freq_${senderId}_${currentUserId}` : undefined),
-      senderId,
+      requestId: requestId || (resolvedSenderId ? `freq_${resolvedSenderId}_${currentUserId}` : undefined),
+      senderId: resolvedSenderId || senderId,
       resolvedAt: now
     };
     liveChatBus?.postMessage(resolvedPayload);
@@ -5971,13 +6303,13 @@ export async function transferCoinsInDB(
     if (raw) {
       const u = JSON.parse(raw);
       u.coins = newSenderBalance;
-      localStorage.setItem('arab_chat_user', JSON.stringify(u));
+      saveCompactUserToStorage(u);
     }
     const rawLegacy = localStorage.getItem('arab_egypt_chat_user');
     if (rawLegacy) {
       const u2 = JSON.parse(rawLegacy);
       u2.coins = newSenderBalance;
-      localStorage.setItem('arab_egypt_chat_user', JSON.stringify(u2));
+      saveCompactUserToStorage(u2, 'arab_egypt_chat_user');
     }
   } catch {}
 
@@ -6128,7 +6460,6 @@ export function subscribeToFriendsList(
     });
 
     const rtdbOnlineSet = new Set<string>();
-    const fsOnlineSet = new Set<string>();
     const onlineStatusMap = new Map<string, User['status']>();
     const lastSeenMap = new Map<string, number>();
 
@@ -6195,7 +6526,7 @@ export function subscribeToFriendsList(
         const fId = f.friendId || f.id;
         const seen = lastSeenMap.get(fId) ?? (f as any).lastSeen ?? 0;
         const isOnline =
-          (rtdbOnlineSet.has(fId) || fsOnlineSet.has(fId)) &&
+          rtdbOnlineSet.has(fId) &&
           seen > 0 &&
           now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS;
         return {
@@ -6253,7 +6584,6 @@ export function subscribeToFriendsList(
     let unsubFirestoreCanonical: (() => void) | null = null;
     let unsubRtdbCanonicalFriends: (() => void) | null = null;
     let unsubRtdbFriends: (() => void) | null = null;
-    let unsubFsPresence: (() => void) | null = null;
     let unsubRtdbPresence: (() => void) | null = null;
 
     const parseFirestoreFriendsSnap = (snapshot: any, target: { [id: string]: Friend }, reportErr: boolean) => {
@@ -6290,9 +6620,9 @@ export function subscribeToFriendsList(
       emitUpdatedFriends();
     };
 
-    if (db) {
+    if (db && !isFirestoreQuotaExceeded) {
       try {
-        const friendsCol = collection(db, 'users', currentUserId, 'friends');
+        const friendsCol = query(collection(db, 'users', currentUserId, 'friends'), limit(100));
         unsubFirestore = onSnapshot(
           friendsCol,
           (snapshot) => parseFirestoreFriendsSnap(snapshot, fsLegacyFriendsMap, true),
@@ -6302,35 +6632,13 @@ export function subscribeToFriendsList(
         );
 
         unsubFirestoreCanonical = onSnapshot(
-          collection(db, 'friends', currentUserId, 'items'),
+          query(collection(db, 'friends', currentUserId, 'items'), limit(100)),
           (snapshot) => parseFirestoreFriendsSnap(snapshot, fsCanonicalFriendsMap, false),
-          () => {}
-        );
-
-        unsubFsPresence = onSnapshot(
-          collection(db, 'presence'),
-          (snap) => {
-            const now = getServerNowMs();
-            fsOnlineSet.clear();
-            snap.docs.forEach((d) => {
-              const uData = d.data({ serverTimestamps: 'estimate' }) as any;
-              if (!uData || typeof uData !== 'object') return;
-              const uid = String(uData.userId || uData.id || d.id);
-              const seen = resolveTimestampMs(uData.lastSeenMs ?? uData.lastSeen ?? uData.updatedAt) || 0;
-              if (seen > (lastSeenMap.get(uid) || 0)) {
-                lastSeenMap.set(uid, seen);
-              }
-              const flagOnline = uData.isOnline === true || uData.online === true;
-              if (flagOnline && uData.status !== 'offline' && seen > 0 && now - seen <= PRESENCE_OFFLINE_TIMEOUT_MS) {
-                fsOnlineSet.add(uid);
-                if (!onlineStatusMap.has(uid)) {
-                  onlineStatusMap.set(uid, (uData.status as User['status']) || 'online');
-                }
-              }
-            });
-            emitUpdatedFriends();
-          },
-          () => {}
+          (err) => {
+            if (isQuotaExhaustedError(err)) {
+              handleFirestoreError(err, OperationType.LIST, `friends/${currentUserId}/items`);
+            }
+          }
         );
       } catch {}
     }
@@ -6523,7 +6831,6 @@ export function subscribeToFriendsList(
       if (unsubFirestoreCanonical) unsubFirestoreCanonical();
       if (unsubRtdbCanonicalFriends) unsubRtdbCanonicalFriends();
       if (unsubRtdbFriends) unsubRtdbFriends();
-      if (unsubFsPresence) unsubFsPresence();
       if (unsubRtdbPresence) unsubRtdbPresence();
       unsubSocketFriends();
       unsubSocketReconnect();
@@ -7004,7 +7311,7 @@ export async function verifyFirebasePhoneOtp(
     // Save locally for persistence
     if (typeof window !== 'undefined') {
       localStorage.setItem('arab_chat_userId', newUid);
-      localStorage.setItem('arab_chat_user', JSON.stringify(updatedUser));
+      saveCompactUserToStorage(updatedUser);
     }
 
     return { success: true, user: updatedUser };
@@ -7044,9 +7351,28 @@ export async function signInWithGoogle(
     const googleDisplayName = (firebaseUser.displayName || '').trim();
     const googlePhotoURL = (firebaseUser.photoURL || '').trim();
 
-    // Load previously persisted Firestore & local profile for this Google UID so custom edits are NEVER overwritten
+    // Load previously persisted Firestore, RTDB & local profile for this Google UID so custom edits are NEVER overwritten
     let remoteSavedProfile: Partial<User> | null = null;
-    if (db && newUid) {
+    if (rtdb && newUid) {
+      try {
+        const [rootSnap, liveSnap, rankSnap] = await Promise.all([
+          get(ref(rtdb, `users/${newUid}`)).catch(() => null),
+          get(ref(rtdb, `users/${newUid}/live_profile`)).catch(() => null),
+          get(ref(rtdb, `app_config/user_ranks/${newUid}`)).catch(() => null),
+        ]);
+        const rootVal = rootSnap?.exists() ? rootSnap.val() : null;
+        const liveVal = liveSnap?.exists() ? liveSnap.val() : null;
+        const rankVal = rankSnap?.exists() ? rankSnap.val() : null;
+        if (rootVal || liveVal || rankVal) {
+          remoteSavedProfile = {
+            ...(rootVal && typeof rootVal === 'object' ? rootVal : {}),
+            ...(liveVal && typeof liveVal === 'object' ? liveVal : {}),
+            ...(rankVal && typeof rankVal === 'object' ? rankVal : {}),
+          };
+        }
+      } catch {}
+    }
+    if (db && newUid && !isFirestoreQuotaExceeded) {
       try {
         const userRef = doc(db, 'users', newUid);
         const serverSnap = await Promise.race([
@@ -7054,7 +7380,11 @@ export async function signInWithGoogle(
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
         ]);
         if (serverSnap && serverSnap.exists()) {
-          remoteSavedProfile = serverSnap.data({ serverTimestamps: 'estimate' }) as Partial<User>;
+          const fsData = serverSnap.data({ serverTimestamps: 'estimate' }) as Partial<User>;
+          remoteSavedProfile = {
+            ...fsData,
+            ...(remoteSavedProfile || {}),
+          };
         }
       } catch {}
     }
@@ -7129,7 +7459,8 @@ export async function signInWithGoogle(
       localStorage.removeItem('arab_chat_auth_email');
     }
     localStorage.setItem('arab_chat_userId', newUid);
-    localStorage.setItem('arab_chat_user', JSON.stringify(updatedUser));
+    localStorage.setItem('shat_masr_has_entered', 'true');
+    saveCompactUserToStorage(updatedUser);
     saveCustomProfileOverrides(updatedUser);
 
     await Promise.race([
@@ -7157,6 +7488,147 @@ export async function signInWithGoogle(
     }
     return { success: false, error: msg };
   }
+}
+
+export async function restoreAuthenticatedUserProfile(
+  firebaseUser: {
+    uid: string;
+    email?: string | null;
+    displayName?: string | null;
+    photoURL?: string | null;
+    emailVerified?: boolean;
+    phoneNumber?: string | null;
+  },
+  fallbackUser?: User | null
+): Promise<User> {
+  const uid = firebaseUser.uid;
+  const email = (firebaseUser.email || '').toLowerCase().trim();
+  const isOwner = email === PRIMARY_OWNER_EMAIL.toLowerCase().trim();
+  const googleDisplayName = (firebaseUser.displayName || '').trim();
+  const googlePhotoURL = (firebaseUser.photoURL || '').trim();
+
+  let rtdbProfile: Partial<User> | null = null;
+  let rtdbRank: Partial<User> | null = null;
+  if (rtdb && uid) {
+    try {
+      const [rootSnap, liveSnap, rankSnap] = await Promise.all([
+        get(ref(rtdb, `users/${uid}`)).catch(() => null),
+        get(ref(rtdb, `users/${uid}/live_profile`)).catch(() => null),
+        get(ref(rtdb, `app_config/user_ranks/${uid}`)).catch(() => null),
+      ]);
+      const rootVal = rootSnap?.exists() ? rootSnap.val() : null;
+      const liveVal = liveSnap?.exists() ? liveSnap.val() : null;
+      const rankVal = rankSnap?.exists() ? rankSnap.val() : null;
+      if (rootVal || liveVal) {
+        rtdbProfile = {
+          ...(rootVal && typeof rootVal === 'object' ? rootVal : {}),
+          ...(liveVal && typeof liveVal === 'object' ? liveVal : {}),
+        };
+        delete (rtdbProfile as any).live_profile;
+        delete (rtdbProfile as any).friends;
+        delete (rtdbProfile as any).rtdb_notifications;
+        delete (rtdbProfile as any).ludo_invites;
+        delete (rtdbProfile as any).ludo_accepts;
+        delete (rtdbProfile as any).outgoing_friend_requests;
+      }
+      if (rankVal && typeof rankVal === 'object') {
+        rtdbRank = rankVal;
+      }
+    } catch {}
+  }
+
+  let fsProfile: Partial<User> | null = null;
+  if (db && uid && !isFirestoreQuotaExceeded) {
+    try {
+      const snap = await Promise.race([
+        getDoc(doc(db, 'users', uid)).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      if (snap && snap.exists()) {
+        fsProfile = snap.data({ serverTimestamps: 'estimate' }) as Partial<User>;
+      }
+    } catch {}
+  }
+
+  const localSavedCustom = readSavedCustomProfile(uid);
+  const sameFallback = fallbackUser && fallbackUser.id === uid ? fallbackUser : null;
+  const mergedRemote: Partial<User> = {
+    ...(fsProfile || {}),
+    ...(rtdbProfile || {}),
+    ...(rtdbRank || {}),
+  };
+
+  const isDefaultGuestName = (n?: string) =>
+    !n || n.startsWith('زائر_') || n === 'ضيف عربي' || n === 'عضو شات مصر';
+  const savedName = (mergedRemote.name || localSavedCustom?.name || sameFallback?.name || '').trim();
+  const resolvedName =
+    (!isDefaultGuestName(savedName) ? savedName : '') ||
+    googleDisplayName ||
+    'عضو شات مصر';
+
+  const savedAvatar = (
+    mergedRemote.avatar ||
+    (mergedRemote as any).photoURL ||
+    (mergedRemote as any).image ||
+    localSavedCustom?.avatar ||
+    sameFallback?.avatar ||
+    ''
+  ).trim();
+  const resolvedAvatar =
+    (savedAvatar && !isLegacyDicebearAvatar(savedAvatar) ? savedAvatar : '') ||
+    googlePhotoURL ||
+    getDefaultAvatarForGender(mergedRemote.gender === 'female' ? 'female' : 'male', uid);
+
+  const cleanedBadges = (Array.isArray(mergedRemote.badges) ? mergedRemote.badges : sameFallback?.badges || []).filter(
+    (b) => !String(b).includes('زائر')
+  );
+  const rawRole = mergedRemote.role || sameFallback?.role;
+  const nextRole = isOwner
+    ? 'owner'
+    : rawRole === 'owner' || rawRole === 'guest' || !rawRole
+    ? 'member'
+    : rawRole;
+  const nextVipBadge = isOwner
+    ? 'المالك الحصري 👑'
+    : mergedRemote.vipBadge && String(mergedRemote.vipBadge).includes('زائر')
+    ? 'عضو مسجل 🌐'
+    : mergedRemote.vipBadge || '';
+
+  const restored: User = {
+    ...CURRENT_USER,
+    ...(sameFallback || {}),
+    ...mergedRemote,
+    id: uid,
+    email: email || mergedRemote.email || sameFallback?.email || '',
+    name: resolvedName,
+    avatar: resolvedAvatar,
+    hasCustomName: Boolean(mergedRemote.hasCustomName || localSavedCustom?.hasCustomName || (resolvedName && resolvedName !== googleDisplayName)),
+    hasCustomAvatar: Boolean(mergedRemote.hasCustomAvatar || localSavedCustom?.hasCustomAvatar || (resolvedAvatar && resolvedAvatar !== googlePhotoURL)),
+    googleDisplayName: googleDisplayName || mergedRemote.googleDisplayName || '',
+    googlePhotoURL: googlePhotoURL || mergedRemote.googlePhotoURL || '',
+    isEmailVerified: Boolean(firebaseUser.emailVerified),
+    authProvider: 'google',
+    isGuest: false,
+    isOnline: true,
+    status: (mergedRemote.status && mergedRemote.status !== 'offline' ? mergedRemote.status : sameFallback?.status) || 'online',
+    role: nextRole,
+    verified: Boolean(isOwner || mergedRemote.verified),
+    vipBadge: nextVipBadge,
+    badges: Array.from(new Set([...cleanedBadges, 'حساب Google موثق 🌐', ...(isOwner ? ['الإدارة العليا ⭐'] : [])])),
+  };
+
+  if (typeof window !== 'undefined') {
+    if (isOwner) {
+      localStorage.setItem('arab_chat_auth_email', PRIMARY_OWNER_EMAIL);
+    }
+    localStorage.setItem('arab_chat_userId', uid);
+    localStorage.setItem('shat_masr_has_entered', 'true');
+    saveCompactUserToStorage(restored);
+    saveCustomProfileOverrides(restored);
+  }
+
+  syncUserProfileToFirebase(restored).catch(() => {});
+  return restored;
 }
 
 // 13. Sign out user session
@@ -7378,6 +7850,7 @@ export function subscribeToDirectMessages(
           recipientId: String(raw.recipientId || raw.receiverId || ''),
           content: String(raw.content || raw.text || ''),
           text: String(raw.text || raw.content || ''),
+          uploadProgress: undefined,
           createdAt: ts,
           timestamp: ts,
           status: isRead ? 'seen' : (raw.status || 'sent'),
@@ -7425,7 +7898,7 @@ export function subscribeToDirectMessages(
 
   // 1b. Real-time Firestore onSnapshot on `privateChats/{convId}/messages`
   let firestoreUnsub: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const msgsCol = collection(db, 'privateChats', convId, 'messages');
       const handleFsDmSnapshot = (snapshot: any, reversed: boolean) => {
@@ -7437,7 +7910,6 @@ export function subscribeToDirectMessages(
 
         const orderedDocs = reversed ? [...snapshot.docs].reverse() : [...snapshot.docs];
         let oldestServerTs = Infinity;
-        let dmCleanupCount = 0;
 
         orderedDocs.forEach((docSnap: any) => {
           const msgItem = mapFirestoreDirectMessage(docSnap);
@@ -7446,10 +7918,6 @@ export function subscribeToDirectMessages(
             localMsgsMap.delete(msgItem.id);
             wsMsgsMap.delete(msgItem.id);
             rtdbMsgsMap.delete(msgItem.id);
-            if (!snapshot.metadata?.fromCache && dmCleanupCount < 4) {
-              dmCleanupCount++;
-              deleteDoc(doc(db!, 'privateChats', convId, 'messages', msgItem.id)).catch(() => {});
-            }
             return;
           }
           nextFsIds.add(msgItem.id);
@@ -7658,7 +8126,31 @@ export async function resetDirectChatUnreadInDB(
   } catch {}
 
   if (rtdb) {
-    update(ref(rtdb, `user_direct_chats/${currentUserId}/${convId}`), { unreadCount: 0 }).catch(() => {});
+    update(ref(rtdb, `user_direct_chats/${currentUserId}/${convId}`), {
+      unreadCount: 0,
+      lastMessageStatus: 'seen',
+    }).catch(() => {});
+    get(ref(rtdb, `privateMessages/${convId}`))
+      .then((snap) => {
+        const val = snap.val();
+        if (!val || typeof val !== 'object') return;
+        const patch: Record<string, any> = {};
+        Object.entries(val).forEach(([msgId, raw]: [string, any]) => {
+          if (!raw || typeof raw !== 'object') return;
+          const sId = String(raw.senderId || '');
+          const rId = String(raw.receiverId || raw.recipientId || '');
+          const isIncoming = sId && sId !== currentUserId && (!rId || rId === currentUserId);
+          if (isIncoming && (raw.isRead !== true || raw.read !== true || raw.status !== 'seen')) {
+            patch[`${msgId}/isRead`] = true;
+            patch[`${msgId}/read`] = true;
+            patch[`${msgId}/status`] = 'seen';
+          }
+        });
+        if (Object.keys(patch).length > 0) {
+          update(ref(rtdb!, `privateMessages/${convId}`), patch).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }
   if (db) {
     updateDoc(doc(db, 'privateChats', convId), { [`unread_${currentUserId}`]: 0 }).catch(() => {});
@@ -7746,8 +8238,7 @@ export async function markDirectMessagesAsRead(
   const unread = (messages || []).filter(
     (m) =>
       m.senderId !== currentUserId &&
-      m.status !== 'seen' &&
-      m.status !== 'read' &&
+      ((m as any).isRead === false || (m.status !== 'seen' && m.status !== 'read')) &&
       !markedReadDmIds.has(`${convId}::${m.id}`)
   );
   if (unread.length === 0) return;
@@ -7899,6 +8390,7 @@ export async function sendDirectMessage(
     stickerUrl: sanitizeSafeMediaUrl(message.stickerUrl),
     gift: message.gift,
     replyTo: sanitizedReplyTo,
+    uploadProgress: undefined,
     expiresAt: now + DM_MESSAGE_TTL_MS,
     createdAt: now,
     timestamp: now,
@@ -8157,14 +8649,14 @@ function subscribeSharedPrivateChats(
   currentUserId: string,
   listener: PrivateChatsSnapshotListener
 ): () => void {
-  if (!currentUserId || !db) return () => {};
+  if (!currentUserId || !db || isFirestoreQuotaExceeded) return () => {};
   let pool = sharedPrivateChatsPools.get(currentUserId);
   if (!pool) {
     pool = { listeners: new Set(), lastDocs: null, lastFromCache: true, unsub: null };
     sharedPrivateChatsPools.set(currentUserId, pool);
     try {
       pool.unsub = onSnapshot(
-        query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId)),
+        query(collection(db, 'privateChats'), where('participants', 'array-contains', currentUserId), limit(40)),
         (snap) => {
           const activePool = sharedPrivateChatsPools.get(currentUserId);
           if (!activePool) return;
@@ -8199,6 +8691,127 @@ function subscribeSharedPrivateChats(
       sharedPrivateChatsPools.delete(currentUserId);
     }
   };
+}
+
+type RtdbPrivateMessagesRootListener = (rootVal: Record<string, Record<string, any>> | null) => void;
+const sharedRtdbPrivateMessagesPool: {
+  listeners: Set<RtdbPrivateMessagesRootListener>;
+  lastVal: Record<string, Record<string, any>> | null | undefined;
+  unsub: (() => void) | null;
+} = {
+  listeners: new Set(),
+  lastVal: undefined,
+  unsub: null,
+};
+
+function subscribeSharedRtdbPrivateMessages(listener: RtdbPrivateMessagesRootListener): () => void {
+  if (!rtdb) return () => {};
+  sharedRtdbPrivateMessagesPool.listeners.add(listener);
+  if (!sharedRtdbPrivateMessagesPool.unsub) {
+    try {
+      sharedRtdbPrivateMessagesPool.unsub = onValue(
+        ref(rtdb, 'privateMessages'),
+        (snap) => {
+          const val = snap.val();
+          const normalized = val && typeof val === 'object' ? (val as Record<string, Record<string, any>>) : null;
+          sharedRtdbPrivateMessagesPool.lastVal = normalized;
+          sharedRtdbPrivateMessagesPool.listeners.forEach((cb) => {
+            try {
+              cb(normalized);
+            } catch {}
+          });
+        },
+        () => {}
+      );
+    } catch {}
+  } else if (sharedRtdbPrivateMessagesPool.lastVal !== undefined) {
+    try {
+      listener(sharedRtdbPrivateMessagesPool.lastVal);
+    } catch {}
+  }
+  return () => {
+    sharedRtdbPrivateMessagesPool.listeners.delete(listener);
+    if (sharedRtdbPrivateMessagesPool.listeners.size === 0 && sharedRtdbPrivateMessagesPool.unsub) {
+      sharedRtdbPrivateMessagesPool.unsub();
+      sharedRtdbPrivateMessagesPool.unsub = null;
+      sharedRtdbPrivateMessagesPool.lastVal = undefined;
+    }
+  };
+}
+
+export interface RtdbNewPrivateMessageEvent {
+  id: string;
+  convId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string;
+  receiverId: string;
+  content: string;
+  text: string;
+  type?: string;
+  gift?: any;
+  timestamp: number;
+  isRead: false;
+}
+
+export function subscribeToRtdbNewPrivateMessages(
+  currentUserId: string,
+  onNewMessages: (messages: RtdbNewPrivateMessageEvent[]) => void
+): () => void {
+  if (!currentUserId || !rtdb) return () => {};
+  let baselineCaptured = false;
+  const preSessionKeys = new Set<string>();
+  const notifiedKeys = new Set<string>();
+
+  return subscribeSharedRtdbPrivateMessages((rootVal) => {
+    if (!rootVal) {
+      baselineCaptured = true;
+      return;
+    }
+    const newlyArrived: RtdbNewPrivateMessageEvent[] = [];
+    Object.entries(rootVal).forEach(([convId, convMsgs]) => {
+      if (!convMsgs || typeof convMsgs !== 'object') return;
+      Object.entries(convMsgs).forEach(([msgId, raw]: [string, any]) => {
+        if (!raw || typeof raw !== 'object') return;
+        const resolvedId = String(raw.id || msgId);
+        const key = `${convId}::${resolvedId}`;
+        if (!baselineCaptured) {
+          preSessionKeys.add(key);
+          return;
+        }
+        if (preSessionKeys.has(key) || notifiedKeys.has(key)) return;
+        const senderId = String(raw.senderId || '').trim();
+        const receiverId = String(raw.receiverId || raw.recipientId || '').trim();
+        const isForMe = receiverId === currentUserId || (!receiverId && convIdHasUser(convId, currentUserId));
+        if (!senderId || senderId === currentUserId || !isForMe) return;
+        if (raw.isRead !== false) return;
+        notifiedKeys.add(key);
+        const ts = resolveTimestampMs(raw.createdAt ?? raw.timestamp ?? raw.createdAtMs) ?? Date.now();
+        newlyArrived.push({
+          id: resolvedId,
+          convId: getConversationId(currentUserId, senderId),
+          senderId,
+          senderName: String(raw.senderName || 'عضو شات مصر'),
+          senderAvatar: String(raw.senderAvatar || ''),
+          receiverId: receiverId || currentUserId,
+          content: String(raw.content || raw.text || ''),
+          text: String(raw.text || raw.content || ''),
+          type: raw.type,
+          gift: raw.gift,
+          timestamp: ts,
+          isRead: false,
+        });
+      });
+    });
+    if (!baselineCaptured) {
+      baselineCaptured = true;
+      return;
+    }
+    if (newlyArrived.length > 0) {
+      newlyArrived.sort((a, b) => a.timestamp - b.timestamp);
+      onNewMessages(newlyArrived);
+    }
+  });
 }
 
 export function subscribeToUnreadMessagesCount(
@@ -8250,7 +8863,7 @@ export function subscribeToUnreadMessagesCount(
       const fsChat = fsAllChatsByConv.get(convId);
       const existing = combined.get(senderId);
       if (existing) {
-        if (msgRec.lastTimestamp > existing.lastTimestamp) {
+        if (msgRec.lastTimestamp >= existing.lastTimestamp || msgRec.count > existing.count) {
           combined.set(senderId, {
             ...existing,
             ...msgRec,
@@ -8258,9 +8871,8 @@ export function subscribeToUnreadMessagesCount(
           });
         }
       } else if (
-        !fsChat ||
-        (msgRec.lastMessageId && fsChat.lastMessageId !== msgRec.lastMessageId) ||
-        msgRec.lastTimestamp > fsChat.lastTimestamp + 500
+        msgRec.count > 0 &&
+        !(fsChat && fsChat.unreadCount === 0 && msgRec.lastMessageId && fsChat.lastMessageId === msgRec.lastMessageId)
       ) {
         combined.set(senderId, msgRec);
       }
@@ -8309,6 +8921,58 @@ export function subscribeToUnreadMessagesCount(
     }
   };
 
+  const applyRtdbConvMsgs = (convId: string, val: Record<string, any> | null): string | null => {
+    if (!val || typeof val !== 'object') return null;
+    let unreadCount = 0;
+    let latestRaw: any = null;
+    let latestMsgId = '';
+    let latestTs = -1;
+    let detectedSenderId = '';
+
+    Object.entries(val).forEach(([msgId, raw]: [string, any]) => {
+      if (!raw || typeof raw !== 'object') return;
+      const senderId = String(raw.senderId || '').trim();
+      const receiverId = String(raw.receiverId || raw.recipientId || '').trim();
+      const isIncoming =
+        senderId &&
+        senderId !== currentUserId &&
+        (receiverId === currentUserId || (!receiverId && convIdHasUser(convId, currentUserId)));
+      if (!isIncoming) return;
+      const isUnread = raw.isRead === false || (raw.isRead === undefined && raw.read !== true && raw.status !== 'seen' && raw.status !== 'read');
+      if (!isUnread) return;
+      unreadCount += 1;
+      detectedSenderId = senderId;
+      const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+      if (ts >= latestTs) {
+        latestTs = ts;
+        latestRaw = raw;
+        latestMsgId = String(raw.id || msgId);
+      }
+      if (raw.status === 'sent') {
+        acknowledgePrivateMessageDelivered(convId, String(raw.id || msgId)).catch(() => {});
+      }
+    });
+
+    if (unreadCount <= 0 || !detectedSenderId || !latestRaw) {
+      const peerId = extractPeerIdFromConvId(convId, currentUserId);
+      if (peerId) rtdbDirectConvRecords.delete(peerId);
+      return null;
+    }
+
+    const prev = rtdbDirectConvRecords.get(detectedSenderId);
+    rtdbDirectConvRecords.set(detectedSenderId, {
+      senderId: detectedSenderId,
+      senderName: latestRaw.senderName || prev?.senderName || 'عضو شات مصر',
+      senderAvatar: latestRaw.senderAvatar || prev?.senderAvatar || '',
+      count: unreadCount,
+      lastMessage: String(latestRaw.content || latestRaw.text || 'رسالة خاصة'),
+      lastMessageId: latestMsgId,
+      lastSenderId: detectedSenderId,
+      lastTimestamp: latestTs > 0 ? latestTs : Date.now(),
+    });
+    return detectedSenderId;
+  };
+
   const ensureRtdbConvWatcher = (rawConvId: string) => {
     if (!rtdb || disposed || !rawConvId) return;
     const parsedPeerId = extractPeerIdFromConvId(rawConvId, currentUserId);
@@ -8317,67 +8981,34 @@ export function subscribeToUnreadMessagesCount(
     if (perConvRtdbUnsubs.size >= 40) return;
     try {
       const convRef = ref(rtdb, `privateMessages/${convId}`);
-      const convQ = rtdbQuery(convRef, orderByChild('createdAt'), limitToLast(1));
-      const handleSnap = (snap: any) => {
-        const val = snap.val();
-        if (!val || typeof val !== 'object') return;
-        const entries = Object.entries(val).sort(([, a]: [string, any], [, b]: [string, any]) => {
-          const tsA = resolveTimestampMs(a?.timestamp ?? a?.createdAt ?? a?.createdAtMs) ?? 0;
-          const tsB = resolveTimestampMs(b?.timestamp ?? b?.createdAt ?? b?.createdAtMs) ?? 0;
-          return tsA - tsB;
-        });
-        if (entries.length === 0) return;
-        const [msgId, raw]: [string, any] = entries[entries.length - 1];
-        if (!raw || typeof raw !== 'object') return;
-        const senderId = String(raw.senderId || '');
-        if (!senderId || senderId === currentUserId) {
-          const peerId = extractPeerIdFromConvId(convId, currentUserId);
-          if (peerId && rtdbDirectConvRecords.delete(peerId)) {
-            emitCombined();
-          }
-          return;
-        }
-        if (raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read') {
-          if (rtdbDirectConvRecords.delete(senderId)) {
-            emitCombined();
-          }
-          return;
-        }
-        const resolvedId = String(raw.id || msgId);
-        const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
-        if (raw.status === 'sent') {
-          acknowledgePrivateMessageDelivered(convId, resolvedId).catch(() => {});
-        }
-        const prev = rtdbDirectConvRecords.get(senderId);
-        if (prev?.lastMessageId === resolvedId) return;
-        rtdbDirectConvRecords.set(senderId, {
-          senderId,
-          senderName: raw.senderName || prev?.senderName || 'عضو شات مصر',
-          senderAvatar: raw.senderAvatar || prev?.senderAvatar || '',
-          count: (prev?.count || 0) + 1,
-          lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
-          lastMessageId: resolvedId,
-          lastSenderId: senderId,
-          lastTimestamp: ts,
-        });
-        emitCombined();
-      };
-      let fallbackAttached = false;
       const unsub = onValue(
-        convQ,
-        handleSnap,
-        () => {
-          if (disposed || fallbackAttached) return;
-          fallbackAttached = true;
-          try {
-            const fbUnsub = onValue(convRef, handleSnap, () => {});
-            perConvRtdbUnsubs.set(convId, fbUnsub);
-          } catch {}
-        }
+        convRef,
+        (snap) => {
+          applyRtdbConvMsgs(convId, snap.val());
+          emitCombined();
+        },
+        () => {}
       );
       perConvRtdbUnsubs.set(convId, unsub);
     } catch {}
   };
+
+  const unsubSharedRtdbPrivate = subscribeSharedRtdbPrivateMessages((rootVal) => {
+    rtdbDirectConvRecords.clear();
+    if (rootVal) {
+      Object.entries(rootVal).forEach(([convId, convMsgs]) => {
+        if (!convMsgs || typeof convMsgs !== 'object') return;
+        const involvesMe =
+          convIdHasUser(convId, currentUserId) ||
+          Object.values(convMsgs).some(
+            (m: any) => m && typeof m === 'object' && (m.receiverId === currentUserId || m.recipientId === currentUserId)
+          );
+        if (!involvesMe) return;
+        applyRtdbConvMsgs(convId, convMsgs);
+      });
+    }
+    emitCombined();
+  });
 
   try {
     const rawRecents = localStorage.getItem(`recent_direct_chats_${currentUserId}`);
@@ -8558,6 +9189,7 @@ export function subscribeToUnreadMessagesCount(
 
   return () => {
     disposed = true;
+    unsubSharedRtdbPrivate();
     if (unsubPrivate) unsubPrivate();
     if (unsubRtdbChats) unsubRtdbChats();
     unsubFriendsWatchers();
@@ -8615,8 +9247,10 @@ export function subscribeToUserRecentDirectChats(
                 cand &&
                 cand.lastSenderId !== currentUserId &&
                 (cand.unreadCount || 0) > 0 &&
-                (!cand.lastMessageId || cand.lastMessageId !== fsEntry.lastMessageId) &&
-                (cand.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) + 1000
+                (!cand.lastMessageId ||
+                  cand.lastMessageId !== fsEntry.lastMessageId ||
+                  (cand === rtMsgEntry && fsEntry.unreadCount === 0)) &&
+                (cand.lastTimestamp || 0) > (fsEntry.lastTimestamp || 0) - 2000
             );
             if (fresherRemote) {
               nextUnread = Math.max(nextUnread, Number(fresherRemote.unreadCount) || 0);
@@ -8666,6 +9300,49 @@ export function subscribeToUserRecentDirectChats(
     }
   };
 
+  const ingestRecentRtdbConv = (rawConvId: string, val: Record<string, any> | null) => {
+    if (!val || typeof val !== 'object') return;
+    const entries = Object.entries(val).sort(([, a]: [string, any], [, b]: [string, any]) => {
+      const tsA = resolveTimestampMs(a?.timestamp ?? a?.createdAt ?? a?.createdAtMs) ?? 0;
+      const tsB = resolveTimestampMs(b?.timestamp ?? b?.createdAt ?? b?.createdAtMs) ?? 0;
+      return tsA - tsB;
+    });
+    if (entries.length === 0) return;
+    let unreadFromPeerCount = 0;
+    entries.forEach(([, m]: [string, any]) => {
+      if (!m || typeof m !== 'object') return;
+      const sId = String(m.senderId || '');
+      const rId = String(m.receiverId || m.recipientId || '');
+      const isUnread = m.isRead === false || (m.isRead === undefined && m.read !== true && m.status !== 'seen' && m.status !== 'read');
+      if (sId && sId !== currentUserId && (!rId || rId === currentUserId) && isUnread) {
+        unreadFromPeerCount += 1;
+      }
+    });
+    const [msgId, raw]: [string, any] = entries[entries.length - 1];
+    if (!raw || typeof raw !== 'object') return;
+    const rawSender = String(raw.senderId || '').trim();
+    const rawRecip = String(raw.recipientId || raw.receiverId || '').trim();
+    const peerFromMsg = rawSender && rawSender !== currentUserId ? rawSender : (rawRecip && rawRecip !== currentUserId ? rawRecip : '');
+    const peerId = peerFromMsg || extractPeerIdFromConvId(rawConvId, currentUserId);
+    if (!isValidPeerId(peerId)) return;
+    const canonConvId = getConversationId(currentUserId, peerId);
+    const isFromPeer = raw.senderId && raw.senderId !== currentUserId;
+    const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
+    const prev = rtdbMsgMap.get(canonConvId);
+    rtdbMsgMap.set(canonConvId, {
+      chatId: canonConvId,
+      peerId,
+      peerName: (isFromPeer ? raw.senderName : raw.recipientName) || prev?.peerName || 'عضو شات مصر',
+      peerAvatar: (isFromPeer ? raw.senderAvatar : raw.recipientAvatar) || prev?.peerAvatar || '',
+      lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
+      lastMessageId: String(raw.id || msgId),
+      lastSenderId: raw.senderId,
+      lastSenderName: raw.senderName,
+      lastTimestamp: ts,
+      unreadCount: unreadFromPeerCount,
+    });
+  };
+
   const ensureRecentRtdbWatcher = (rawConvId: string) => {
     if (!rtdb || disposed || !rawConvId) return;
     const parsedPeer = extractPeerIdFromConvId(rawConvId, currentUserId);
@@ -8674,58 +9351,36 @@ export function subscribeToUserRecentDirectChats(
     if (perConvRtdbUnsubs.size >= 40) return;
     try {
       const convRef = ref(rtdb, `privateMessages/${convId}`);
-      const convQ = rtdbQuery(convRef, orderByChild('createdAt'), limitToLast(1));
-      const handleSnap = (snap: any) => {
-        const val = snap.val();
-        if (!val || typeof val !== 'object') return;
-        const entries = Object.entries(val).sort(([, a]: [string, any], [, b]: [string, any]) => {
-          const tsA = resolveTimestampMs(a?.timestamp ?? a?.createdAt ?? a?.createdAtMs) ?? 0;
-          const tsB = resolveTimestampMs(b?.timestamp ?? b?.createdAt ?? b?.createdAtMs) ?? 0;
-          return tsA - tsB;
-        });
-        if (entries.length === 0) return;
-        const [msgId, raw]: [string, any] = entries[entries.length - 1];
-        if (!raw || typeof raw !== 'object') return;
-        const rawSender = String(raw.senderId || '').trim();
-        const rawRecip = String(raw.recipientId || raw.receiverId || '').trim();
-        const peerFromMsg = rawSender && rawSender !== currentUserId ? rawSender : (rawRecip && rawRecip !== currentUserId ? rawRecip : '');
-        const peerId = peerFromMsg || extractPeerIdFromConvId(convId, currentUserId);
-        if (!isValidPeerId(peerId)) return;
-        const canonConvId = getConversationId(currentUserId, peerId);
-        const isFromPeer = raw.senderId && raw.senderId !== currentUserId;
-        const isRead = raw.isRead === true || raw.read === true || raw.status === 'seen' || raw.status === 'read';
-        const ts = resolveTimestampMs(raw.timestamp ?? raw.createdAt ?? raw.createdAtMs) ?? Date.now();
-        const prev = rtdbMsgMap.get(canonConvId);
-        rtdbMsgMap.set(canonConvId, {
-          chatId: canonConvId,
-          peerId,
-          peerName: (isFromPeer ? raw.senderName : raw.recipientName) || prev?.peerName || 'عضو شات مصر',
-          peerAvatar: (isFromPeer ? raw.senderAvatar : raw.recipientAvatar) || prev?.peerAvatar || '',
-          lastMessage: String(raw.content || raw.text || 'رسالة خاصة'),
-          lastMessageId: String(raw.id || msgId),
-          lastSenderId: raw.senderId,
-          lastSenderName: raw.senderName,
-          lastTimestamp: ts,
-          unreadCount: isFromPeer && !isRead ? Math.max(1, prev?.unreadCount || 0) : 0,
-        });
-        emit();
-      };
-      let fallbackAttached = false;
       const unsub = onValue(
-        convQ,
-        handleSnap,
-        () => {
-          if (disposed || fallbackAttached) return;
-          fallbackAttached = true;
-          try {
-            const fbUnsub = onValue(convRef, handleSnap, () => {});
-            perConvRtdbUnsubs.set(convId, fbUnsub);
-          } catch {}
-        }
+        convRef,
+        (snap) => {
+          ingestRecentRtdbConv(convId, snap.val());
+          emit();
+        },
+        () => {}
       );
       perConvRtdbUnsubs.set(convId, unsub);
     } catch {}
   };
+
+  const unsubSharedRtdbRecent = subscribeSharedRtdbPrivateMessages((rootVal) => {
+    if (rootVal) {
+      Object.entries(rootVal).forEach(([convId, convMsgs]) => {
+        if (!convMsgs || typeof convMsgs !== 'object') return;
+        const involvesMe =
+          convIdHasUser(convId, currentUserId) ||
+          Object.values(convMsgs).some(
+            (m: any) =>
+              m &&
+              typeof m === 'object' &&
+              (m.receiverId === currentUserId || m.recipientId === currentUserId || m.senderId === currentUserId)
+          );
+        if (!involvesMe) return;
+        ingestRecentRtdbConv(convId, convMsgs);
+      });
+      emit();
+    }
+  });
 
   try {
     const raw = localStorage.getItem(localKey);
@@ -8921,6 +9576,7 @@ export function subscribeToUserRecentDirectChats(
 
   return () => {
     disposed = true;
+    unsubSharedRtdbRecent();
     if (unsubFirestore) unsubFirestore();
     if (unsubRtdbRecent) unsubRtdbRecent();
     unsubFriendsRecent();
@@ -9839,7 +10495,7 @@ export function syncCumulativeVisitorsRealtime(
   };
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const visitorsDocRef = doc(db, 'stats', 'visitors');
       unsubFirestore = onSnapshot(
@@ -9966,26 +10622,11 @@ export async function updatePresenceCurrentRoom(uid: string, roomId: string | nu
       }).catch(() => {});
     } catch {}
   }
-  if (db && Date.now() >= firestoreWritePausedUntil) {
+  if (db && !isFirestoreQuotaExceeded && Date.now() >= firestoreWritePausedUntil) {
     const prev = lastPresenceRoomFsWrite.get(uid);
     const normalizedRoom = roomId || null;
     if (!prev || prev.roomId !== normalizedRoom || nowTs - prev.at >= 4 * 60 * 1000) {
       lastPresenceRoomFsWrite.set(uid, { roomId: normalizedRoom, at: nowTs });
-      try {
-        await setDoc(
-          doc(db, 'presence', uid),
-          {
-            userId: uid,
-            id: uid,
-            currentRoom: normalizedRoom,
-            isOnline: true,
-            lastSeen: serverTimestamp(),
-            lastSeenMs: nowTs,
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        ).catch(() => {});
-      } catch {}
     }
   }
 }
@@ -10022,27 +10663,6 @@ export async function markUserPresenceOffline(uid: string, roomId?: string | nul
       }).catch(() => {});
     } catch {}
   }
-  if (db) {
-    try {
-      await setDoc(
-        doc(db, 'presence', uid),
-        {
-          isOnline: false,
-          online: false,
-          status: 'offline',
-          currentRoom: null,
-          currentPage: null,
-          lastSeen: serverTimestamp(),
-          lastSeenMs: nowTs,
-          updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      ).catch(() => {});
-      if (roomId) {
-        await deleteDoc(doc(db, 'rooms', roomId, 'presence', uid)).catch(() => {});
-      }
-    } catch {}
-  }
 }
 
 export function subscribeToAllRoomsOnlineCounts(
@@ -10051,7 +10671,6 @@ export function subscribeToAllRoomsOnlineCounts(
 ): () => void {
   const cacheKey = 'shat_masr_room_online_counts';
   let latestPresenceVal: Record<string, any> | null = null;
-  let latestFsPresenceVal: Record<string, any> | null = null;
 
   try {
     const raw = localStorage.getItem(cacheKey);
@@ -10080,7 +10699,6 @@ export function subscribeToAllRoomsOnlineCounts(
         }
       });
     };
-    ingestPresenceSource(latestFsPresenceVal);
     ingestPresenceSource(latestPresenceVal);
 
     const counts: Record<string, number> = {};
@@ -10094,26 +10712,6 @@ export function subscribeToAllRoomsOnlineCounts(
     onCountsChange(counts);
   };
 
-  let unsubFsCounts: (() => void) | null = null;
-  if (db) {
-    try {
-      unsubFsCounts = onSnapshot(
-        collection(db, 'presence'),
-        (snap) => {
-          const nextFs: Record<string, any> = {};
-          snap.docs.forEach((d) => {
-            nextFs[d.id] = d.data();
-          });
-          latestFsPresenceVal = nextFs;
-          recomputeAndEmit();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'presence_room_counts');
-        }
-      );
-    } catch {}
-  }
-
   const unsubRtdb = subscribeSharedRtdbPresence((val) => {
     latestPresenceVal = val;
     recomputeAndEmit();
@@ -10125,7 +10723,6 @@ export function subscribeToAllRoomsOnlineCounts(
   }, 10000);
 
   return () => {
-    if (unsubFsCounts) unsubFsCounts();
     unsubRtdb();
     clearInterval(sweepTimer);
   };
@@ -10151,19 +10748,27 @@ export function subscribeToRegisteredUsersCount(
 
   let fsUsersMap = new Map<string, User>();
   let rtdbUsersMap = new Map<string, User>();
+  const rtdbRankPatchesMap = new Map<string, Partial<User>>();
   let fsHasServer = false;
+  let rtdbHasServer = false;
   let hasSettledInitial = false;
 
   const emitMembers = (forceSettled: boolean = false) => {
     if (forceSettled) hasSettledInitial = true;
     const nowMs = getServerNowMs();
     const combined = new Map<string, User>();
-    rtdbUsersMap.forEach((u, id) => combined.set(id, u));
-    fsUsersMap.forEach((u, id) => combined.set(id, { ...(combined.get(id) || {}), ...u }));
+    rtdbUsersMap.forEach((u, id) => {
+      const rankPatch = rtdbRankPatchesMap.get(id);
+      combined.set(id, rankPatch ? ({ ...u, ...rankPatch } as User) : u);
+    });
+    fsUsersMap.forEach((u, id) => {
+      const rankPatch = rtdbRankPatchesMap.get(id);
+      combined.set(id, { ...(combined.get(id) || {}), ...u, ...(rankPatch || {}) } as User);
+    });
 
     const allUsers = Array.from(combined.values());
     const hasFirestoreDirectory =
-      fsHasServer || hasSettledInitial || fsUsersMap.size >= 2;
+      fsHasServer || rtdbHasServer || hasSettledInitial || fsUsersMap.size >= 2 || rtdbUsersMap.size >= 2;
     const normalizedOwnerEmail = PRIMARY_OWNER_EMAIL.toLowerCase().trim();
     const upgradedUsers = allUsers.filter((u) => {
       if (!u || !u.id) return false;
@@ -10218,6 +10823,7 @@ export function subscribeToRegisteredUsersCount(
   });
 
   let unsubRtdb: (() => void) | null = null;
+  let unsubRtdbRanks: (() => void) | null = null;
   if (rtdb) {
     try {
       unsubRtdb = onValue(
@@ -10229,7 +10835,7 @@ export function subscribeToRegisteredUsersCount(
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
               const p =
                 entry?.live_profile ||
-                (entry && typeof entry === 'object' && entry.name && entry.id ? entry : null);
+                (entry && typeof entry === 'object' && (entry.name || entry.role || entry.id) ? entry : null);
               if (!p || typeof p !== 'object') return;
               const resolvedId = String(p.id || uid);
               const isGuestRec =
@@ -10242,18 +10848,50 @@ export function subscribeToRegisteredUsersCount(
                 id: resolvedId,
                 name: p.name || (isGuestRec ? 'زائر شات مصر' : 'عضو شات مصر'),
                 username: p.username || 'user',
-                avatar: p.avatar || '',
+                avatar: p.avatar || p.photoURL || p.image || '',
                 role: p.role || (isGuestRec ? 'guest' : 'member'),
                 isGuest: isGuestRec,
                 authProvider: isGuestRec ? 'guest' : 'google',
               } as User);
             });
           }
+          rtdbHasServer = true;
+          hasSettledInitial = true;
           emitMembers();
         },
         () => {
           emitMembers(true);
         }
+      );
+    } catch {}
+
+    try {
+      unsubRtdbRanks = onValue(
+        ref(rtdb, 'app_config/user_ranks'),
+        (snap) => {
+          const val = snap.val();
+          rtdbRankPatchesMap.clear();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([uid, entry]: [string, any]) => {
+              if (!entry || typeof entry !== 'object') return;
+              const patch: Partial<User> = {};
+              if (entry.role !== undefined) patch.role = entry.role;
+              if (entry.rank !== undefined) patch.rank = entry.rank;
+              if (entry.vipBadge !== undefined) patch.vipBadge = entry.vipBadge;
+              if (entry.nameColor !== undefined) patch.nameColor = entry.nameColor;
+              if (entry.frameStyle !== undefined) patch.frameStyle = entry.frameStyle;
+              if (entry.name !== undefined) patch.name = entry.name;
+              if (entry.avatar !== undefined) patch.avatar = entry.avatar;
+              if (entry.verified !== undefined) patch.verified = Boolean(entry.verified);
+              if (entry.isBanned !== undefined) patch.isBanned = Boolean(entry.isBanned);
+              if (entry.bannedUntil !== undefined) patch.bannedUntil = entry.bannedUntil;
+              if (entry.isMuted !== undefined) patch.isMuted = Boolean(entry.isMuted);
+              rtdbRankPatchesMap.set(uid, patch);
+            });
+          }
+          emitMembers();
+        },
+        () => {}
       );
     } catch {}
   }
@@ -10266,6 +10904,7 @@ export function subscribeToRegisteredUsersCount(
     clearTimeout(safetyTimer);
     unsubFs();
     if (unsubRtdb) unsubRtdb();
+    if (unsubRtdbRanks) unsubRtdbRanks();
   };
 }
 
@@ -10326,7 +10965,7 @@ export interface RemoteVersionConfig {
 export function subscribeToRemoteAppVersion(
   onVersion: (cfg: { latestVersion: string; forceUpdate: boolean; notificationsEnabled: boolean; message: string }) => void
 ): () => void {
-  if (!db) return () => {};
+  if (!db || isFirestoreQuotaExceeded) return () => {};
   let unsubConfig: (() => void) | null = null;
   try {
     unsubConfig = onSnapshot(
@@ -10512,9 +11151,9 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
   }
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const q = query(collection(db, 'stories'), orderBy('createdAt', 'desc'), limit(40));
+      const q = query(collection(db, 'stories'), orderBy('createdAt', 'desc'), limit(25));
       unsubFs = onSnapshot(
         q,
         (snap) => {
@@ -10850,7 +11489,8 @@ export async function toggleStoryLike(
       actorAvatar: user.avatar || '',
       kind: 'story_like',
       message: `أعجب ${user.name || 'عضو شات مصر'} بقصتك`,
-      refId: storyId
+      refId: storyId,
+      dedupeKey: `like_story_${user.id}_${storyId}`
     }).catch(() => {});
   }
 }
@@ -11181,7 +11821,7 @@ export function subscribeToProfileVisitors(
   onUpdate(readLocal());
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(
         collection(db, 'users', userId, 'profile_visitors'),
@@ -11223,7 +11863,7 @@ export function subscribeToProfileVisitsCount(
   userId: string,
   onCount: (count: number) => void
 ): () => void {
-  if (!userId || !db) return () => {};
+  if (!userId || !db || isFirestoreQuotaExceeded) return () => {};
   try {
     return onSnapshot(
       doc(db, 'users', userId),
@@ -11333,7 +11973,7 @@ export function subscribeToBackups(onUpdate: (list: BackupSnapshot[]) => void): 
     .catch(() => {});
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubFs = onSnapshot(
         query(collection(db, 'backups'), orderBy('createdAt', 'desc'), limit(14)),
@@ -11931,9 +12571,9 @@ export function subscribeToForumPosts(
   }
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const fetchLimit = Math.max(pageLimit, 150);
+      const fetchLimit = Math.min(Math.max(pageLimit, 30), 60);
       const q = query(collection(db, 'forum_posts'), orderBy('createdAt', 'desc'), limit(fetchLimit));
       unsubFirestore = onSnapshot(
         q,
@@ -11943,7 +12583,6 @@ export function subscribeToForumPosts(
           }
           const deleted = readDeletedIdsStorage(DELETED_FORUM_KEY);
           const nowFallback = getServerNowMs();
-          let cleanupCount = 0;
           fsForumMap.clear();
           snapshot.docs.forEach((d) => {
             const data = d.data({ serverTimestamps: 'estimate' }) || {};
@@ -11983,11 +12622,6 @@ export function subscribeToForumPosts(
             };
             if (!post.id || deleted.has(post.id)) return;
             if (isForumPostExpired(post, nowFallback)) {
-              if (!snapshot.metadata?.fromCache && !cleanedForumIds.has(post.id) && cleanupCount < 4) {
-                cleanedForumIds.add(post.id);
-                cleanupCount++;
-                deleteDoc(doc(db!, 'forum_posts', post.id)).catch(() => {});
-              }
               return;
             }
             fsForumMap.set(post.id, post);
@@ -12376,7 +13010,8 @@ export async function toggleForumPostLike(
       actorAvatar: likerUser?.avatar || '',
       kind: 'forum_like',
       message: `أعجب ${actorName} بمنشورك في المنتدى`,
-      refId: postId
+      refId: postId,
+      dedupeKey: `like_forum_${userId}_${postId}`
     }).catch(() => {});
   }
 }
@@ -12447,7 +13082,7 @@ export function subscribeToForumComments(
   }
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(collection(db, 'forum_posts', postId, 'comments'), orderBy('createdAt', 'asc'), limit(50));
       unsubFs = onSnapshot(
@@ -12735,17 +13370,14 @@ export function subscribeToSharedRoomMissions(
   onUpdate(getLocal());
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const q = query(collection(db, 'room_daily_missions'), where('dateKey', '==', dateKey));
+      const q = query(collection(db, 'room_daily_missions'), where('dateKey', '==', dateKey), limit(20));
       unsubFirestore = onSnapshot(
         q,
-        async (snap) => {
+        (snap) => {
           if (snap.empty) {
             const defaults = mergeLocalMissionClaims(getDefaultSharedMissions(), dateKey);
-            for (const m of defaults) {
-              setDoc(doc(db!, 'room_daily_missions', m.id), m, { merge: true }).catch(() => {});
-            }
             onUpdate(defaults);
             return;
           }
@@ -12971,7 +13603,7 @@ export function subscribeToUserReports(onUpdate: (reports: UserReport[]) => void
   });
 
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(collection(db, 'user_reports'), orderBy('timestamp', 'desc'), limit(100));
       unsubFs = onSnapshot(
@@ -13065,7 +13697,7 @@ export function subscribeToOwnerPendingItems(
   };
 
   let unsubFsPay: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const payQ = query(
         collection(db, 'payment_requests'),
@@ -13166,7 +13798,7 @@ export function subscribeToOwnerPendingItems(
   }
 
   let unsubFsReports: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const repQ = query(
         collection(db, 'user_reports'),
@@ -13552,7 +14184,7 @@ export function subscribeDirectMessagesSilentForOwner(
   }
 
   let unsub: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsub = onSnapshot(
         query(collection(db, 'privateChats', chatId, 'messages'), orderBy('createdAt', 'desc'), limit(250)),
@@ -13691,7 +14323,7 @@ export function subscribeToRoomLockState(
   }
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubFirestore = onSnapshot(
         doc(db, 'rooms', roomId),
@@ -13742,10 +14374,10 @@ function subscribeSharedFirestoreRooms(listener: RoomsDocMapListener): () => voi
       listener(new Map(sharedFsRoomsCache));
     } catch {}
   }
-  if (!sharedFsRoomsUnsub && db) {
+  if (!sharedFsRoomsUnsub && db && !isFirestoreQuotaExceeded) {
     try {
       sharedFsRoomsUnsub = onSnapshot(
-        collection(db, 'rooms'),
+        query(collection(db, 'rooms'), limit(50)),
         (snap) => {
           sharedFsRoomsHasInitial = true;
           sharedFsRoomsCache.clear();
@@ -13966,7 +14598,7 @@ export function subscribeToCreatedRooms(
 export function subscribeToRealtimeFirestoreHealth(
   onHealth: (health: { ok: boolean; latencyMs: number; projectId: string; timestamp: number }) => void
 ): () => void {
-  if (!db) {
+  if (!db || isFirestoreQuotaExceeded) {
     onHealth({ ok: false, latencyMs: 0, projectId: firebaseConfig.projectId, timestamp: Date.now() });
     return () => {};
   }
@@ -14270,10 +14902,10 @@ export function subscribeToPublicRoomsUnreadCounts(
     }
   }, 1200);
 
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubCursors = onSnapshot(
-        collection(db, 'users', userId, 'room_read_cursors'),
+        query(collection(db, 'users', userId, 'room_read_cursors'), limit(30)),
         (snap) => {
           snap.docs.forEach((d) => {
             const data = d.data({ serverTimestamps: 'estimate' }) || {};
@@ -14298,29 +14930,6 @@ export function subscribeToPublicRoomsUnreadCounts(
     } catch {
       cursorsReady = true;
     }
-
-    roomIds.forEach((roomId) => {
-      if (!db || !roomId) return;
-      try {
-        const q = query(
-          collection(db, 'rooms', roomId, 'messages'),
-          orderBy('createdAt', 'desc'),
-          limit(100)
-        );
-        const unsubRoom = onSnapshot(
-          q,
-          (snap) => {
-            const mapped = snap.docs.map((d) => mapFirestoreRoomMessage(roomId, d));
-            fsRoomMessagesMap.set(roomId, mapped);
-            recomputeAndEmit();
-          },
-          (err) => {
-            handleFirestoreError(err, OperationType.LIST, `rooms/${roomId}/messages`);
-          }
-        );
-        unsubRooms.push(unsubRoom);
-      } catch {}
-    });
   }
 
   if (rtdb) {
@@ -15188,9 +15797,9 @@ export function subscribeToFirestoreCallSignals(
   }
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const colRef = collection(db, 'users', userId, 'call_signals');
+      const colRef = query(collection(db, 'users', userId, 'call_signals'), limit(20));
       unsubFirestore = onSnapshot(
         colRef,
         (snap) => {
@@ -15329,10 +15938,12 @@ export async function sendUserRealtimeNotification(params: {
   kind: RealtimeUserNotification['kind'];
   message: string;
   refId?: string;
+  dedupeKey?: string;
 }): Promise<void> {
-  const { targetUserId, actorId, actorName, actorAvatar = '', kind, message, refId = '' } = params;
+  const { targetUserId, actorId, actorName, actorAvatar = '', kind, message, refId = '', dedupeKey } = params;
   if (!targetUserId || !actorId || targetUserId === actorId || !message.trim()) return;
-  const id = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const safeKey = dedupeKey ? dedupeKey.replace(/[.#$\[\]/]/g, '_').slice(0, 140) : '';
+  const id = safeKey || `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const nowMs = getServerNowMs();
 
   const item: RealtimeUserNotification = {
@@ -15584,14 +16195,27 @@ function createIsolatedNotificationSubscription(params: {
   const deletedIds = readDeletedIdsStorage(deletedStorageKey);
 
   const emitSorted = (persistLocal = false) => {
-    const sorted = Array.from(listById.values())
+    const rawSorted = Array.from(listById.values())
       .filter((n) => n?.id && !deletedIds.has(n.id) && allowedKinds.has(n.kind))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      .slice(0, 25);
-    if (persistLocal) {
-      writeLocalNotifCache(localPrefix, userId, sorted);
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+    const deduped: RealtimeUserNotification[] = [];
+    const seenContentWindow = new Map<string, number>();
+    for (const item of rawSorted) {
+      const contentKey = `${item.kind}::${item.actorId || ''}::${item.refId || ''}`;
+      const prevTs = seenContentWindow.get(contentKey);
+      if (prevTs !== undefined && Math.abs(prevTs - (item.createdAt || 0)) < 15000) {
+        continue;
+      }
+      seenContentWindow.set(contentKey, item.createdAt || 0);
+      deduped.push(item);
+      if (deduped.length >= 25) break;
     }
-    onUpdate(sorted);
+
+    if (persistLocal) {
+      writeLocalNotifCache(localPrefix, userId, deduped);
+    }
+    onUpdate(deduped);
   };
 
   readLocalNotifCache(localPrefix, userId).forEach((n) => {
@@ -15605,7 +16229,7 @@ function createIsolatedNotificationSubscription(params: {
   }
 
   let unsubFirestore: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(
         collection(db, 'users', userId, subcollection),
@@ -15913,11 +16537,12 @@ export function subscribeToRoomInvitations(
   };
 
   let unsubFirestoreRoomInvites: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       const q = query(
         collection(db, 'users', userId, 'room_invites'),
-        where('status', '==', 'pending')
+        where('status', '==', 'pending'),
+        limit(20)
       );
       unsubFirestoreRoomInvites = onSnapshot(
         q,
@@ -16000,12 +16625,13 @@ export function subscribeToOwnerRoomJoinRequests(
   ownerId: string,
   onRequests: (reqs: OwnerRoomJoinRequest[]) => void
 ): () => void {
-  if (!ownerId || !db) return () => {};
+  if (!ownerId || !db || isFirestoreQuotaExceeded) return () => {};
   let unsubFirestoreOwnerJoinReqs: (() => void) | null = null;
   try {
     const q = query(
       collection(db, 'users', ownerId, 'room_join_requests'),
-      where('status', '==', 'pending')
+      where('status', '==', 'pending'),
+      limit(20)
     );
     unsubFirestoreOwnerJoinReqs = onSnapshot(
       q,
@@ -16255,8 +16881,28 @@ export function subscribeToAdminTicker(onUpdate: (ticker: AdminTickerPayload | n
     onUpdate(next);
   });
 
+  let unsubRtdb: (() => void) | null = null;
+  if (rtdb) {
+    try {
+      unsubRtdb = onValue(
+        ref(rtdb, 'app_config/admin_ticker'),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.val() as AdminTickerPayload;
+          const next = isTickerValid(data) ? data : null;
+          try {
+            if (next) localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(next));
+            else localStorage.removeItem(LOCAL_TICKER_KEY);
+          } catch {}
+          onUpdate(next);
+        },
+        () => {}
+      );
+    } catch {}
+  }
+
   let unsubFs: (() => void) | null = null;
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubFs = onSnapshot(
         doc(db, 'admin_ticker', 'current'),
@@ -16277,6 +16923,7 @@ export function subscribeToAdminTicker(onUpdate: (ticker: AdminTickerPayload | n
 
   return () => {
     unsubSocket();
+    if (unsubRtdb) unsubRtdb();
     if (unsubFs) unsubFs();
   };
 }
@@ -16303,6 +16950,9 @@ export async function publishAdminTicker(payload: {
     localStorage.setItem(LOCAL_TICKER_KEY, JSON.stringify(ticker));
   } catch {}
   realtimeSocket.sendAdminTickerUpdate(ticker);
+  if (rtdb) {
+    set(ref(rtdb, 'app_config/admin_ticker'), ticker).catch(() => {});
+  }
   await fetch('/api/admin/ticker', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -16777,7 +17427,7 @@ export function subscribeToMyContentArchive(
   let unsubMyPosts: (() => void) | null = null;
   let unsubMyStories: (() => void) | null = null;
 
-  if (db) {
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       unsubArchive = onSnapshot(
         query(collection(db, 'users', userId, 'content_archive'), orderBy('createdAt', 'desc'), limit(60)),

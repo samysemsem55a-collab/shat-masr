@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User } from '../types/chat';
 import { signInWithGoogle, syncUserProfileToFirebase } from '../services/firebase';
-import { getDefaultAvatarForGender, isLegacyDicebearAvatar } from '../data/seedData';
+import { getDefaultAvatarForGender, isLegacyDicebearAvatar, saveCompactUserToStorage } from '../data/seedData';
 import { User as UserIcon, ShieldCheck, X, Smartphone, CheckCircle2, Lock } from 'lucide-react';
 import appBrandIcon from '../assets/images/shat_masr_official_icon.png';
 
@@ -67,7 +67,7 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
           ...(isGenderValid && !result.user.gender ? { gender: memberGender } : {}),
         };
         localStorage.setItem('shat_masr_has_entered', 'true');
-        localStorage.setItem('arab_chat_user', JSON.stringify(finalUser));
+        saveCompactUserToStorage(finalUser);
         await Promise.race([
           syncUserProfileToFirebase(finalUser).catch(() => {}),
           new Promise<void>((resolve) => setTimeout(resolve, 3500)),
@@ -118,7 +118,7 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
       age: parsedAge,
       gender: memberGender,
       avatar:
-        currentUser.avatar && !isLegacyDicebearAvatar(currentUser.avatar)
+        currentUser.hasCustomAvatar && currentUser.avatar && !isLegacyDicebearAvatar(currentUser.avatar)
           ? currentUser.avatar
           : defaultAvatar,
       bio: `عضو في شات مصر • العمر ${parsedAge} سنة 🇪🇬`,
@@ -132,7 +132,7 @@ export const WelcomeAuthModal: React.FC<WelcomeAuthModalProps> = ({
     };
 
     try {
-      localStorage.setItem('arab_chat_user', JSON.stringify(nextUser));
+      saveCompactUserToStorage(nextUser);
       await syncUserProfileToFirebase(nextUser);
       onUserAuthenticated(nextUser);
       onClose();

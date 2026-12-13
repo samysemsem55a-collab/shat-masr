@@ -106,6 +106,7 @@ interface LudoGamePanelProps {
   onOpenPrivateMessages?: () => void;
   unreadPrivateCount?: number;
   onOpenUserProfile?: (user: User) => void;
+  onInviteCreatedRoom?: (ref: ActiveLudoRef) => void;
   reconcileEpoch?: number;
 }
 
@@ -594,6 +595,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
   fullWindow = false,
   onCloseWindow,
   onOpenUserProfile,
+  onInviteCreatedRoom,
   reconcileEpoch = 0,
 }) => {
   const adaptiveTiming = useAdaptiveRefreshRate();
@@ -1245,6 +1247,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       status: 'waiting',
       type: 'invite',
       players: [currentUser.id],
+      playerNames: [currentUser.name || 'عضو شات مصر'],
       matchSource: 'invite',
       seats,
       tokens: createInitialTokens(),
@@ -1374,35 +1377,41 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
       const updatedPlayers = Array.from(
         new Set([...(lobby.players || [lobby.hostId]), lobby.hostId, target.id])
       );
-      lobby = { ...lobby, seats: updatedSeats, players: updatedPlayers };
+      const updatedPlayerNames = Array.from(
+        new Set([...(lobby.playerNames || [currentUser.name || 'عضو شات مصر']), currentUser.name || 'عضو شات مصر', target.name || 'لاعب'])
+      );
+      lobby = { ...lobby, seats: updatedSeats, players: updatedPlayers, playerNames: updatedPlayerNames };
       if (hasOpenLobby) {
         setActiveMatch(lobby);
       }
       await updateLudoMatch(lobby.hostId, lobby.id, {
         seats: updatedSeats,
         players: updatedPlayers,
+        playerNames: updatedPlayerNames,
       });
-    }
-
-    setInvitedTargetIds((prev) => new Set([...prev, target.id]));
-    toast.success(
-      hasOpenLobby
-        ? `تم إرسال دعوة اللودو إلى ${target.name} 🎲`
-        : `تم إرسال دعوة اللودو إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`
-    );
-    if (!hasOpenLobby && fullWindow && onCloseWindow) {
-      setShowInvitePicker(false);
-      onCloseWindow();
     }
 
     await sendLudoInvite({
       matchId: lobby.id,
       hostUser: currentUser,
       targetUserId: target.id,
+      targetUserName: target.name,
       seatColor: chosenSeat?.color || 'yellow',
       playerCount: lobby.playerCount,
       wager: lobby.wager,
     });
+
+    onInviteCreatedRoom?.({ hostId: lobby.hostId, matchId: lobby.id });
+    setInvitedTargetIds((prev) => new Set([...prev, target.id]));
+    toast.success('تم إرسال دعوة اللودو', {
+      description: hasOpenLobby
+        ? `إلى ${target.name} 🎲`
+        : `إلى ${target.name} — ستفتح اللعبة فور قبوله 🎲`,
+    });
+    if (!hasOpenLobby && fullWindow && onCloseWindow) {
+      setShowInvitePicker(false);
+      onCloseWindow();
+    }
   };
 
   const fillEmptySeatsWithBotsAndStart = async () => {

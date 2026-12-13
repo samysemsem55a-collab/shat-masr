@@ -5,9 +5,11 @@ import {
   subscribeToLudoAccepts,
   subscribeToLudoMatch,
   subscribeToLudoMatchmakingQueue,
+  subscribeToLudoRoomById,
   subscribeToStartedRandomLudoRooms,
 } from './ludoService';
 import {
+  ActiveLudoRef,
   LudoAcceptNotice,
   LudoInvite,
   LudoMatchmakingQueueEntry,
@@ -92,6 +94,33 @@ export function useHostStartedLudoRooms(
       unsubscribe();
     };
   }, [hostUserId, enabled, reconcileEpoch]);
+}
+
+export function useWatchedLudoRooms(
+  rooms: ActiveLudoRef[],
+  onRoomStarted: (room: LudoMatchState) => void,
+  reconcileEpoch: number = 0
+): void {
+  const cbRef = useRef(onRoomStarted);
+  cbRef.current = onRoomStarted;
+  const firedIdsRef = useRef<Set<string>>(new Set());
+
+  const roomsKey = rooms.map((r) => `${r.hostId}:${r.matchId}`).join('|');
+
+  useEffect(() => {
+    if (!rooms.length) return;
+    const unsubs = rooms.map((refItem) =>
+      subscribeToLudoRoomById(refItem.matchId, (room) => {
+        if (!room || (room.status !== 'started' && room.status !== 'playing')) return;
+        if (firedIdsRef.current.has(room.id)) return;
+        firedIdsRef.current.add(room.id);
+        cbRef.current(room);
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [roomsKey, reconcileEpoch]);
 }
 
 export function useStartedRandomLudoRooms(

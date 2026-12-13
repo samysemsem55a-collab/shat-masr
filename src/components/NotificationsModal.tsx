@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { 
   X, 
@@ -160,6 +160,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   notificationBgPresetId,
   onNotificationClick,
 }) => {
+  const clickLockRef = useRef<number>(0);
   const allowedKinds = new Set([
     'forum_post',
     'forum_like',
@@ -275,12 +276,17 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             notifications.map((n) => (
               <div
                 key={n.id}
-                onClick={() => {
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const now = Date.now();
+                  if (now - clickLockRef.current < 480) return;
+                  clickLockRef.current = now;
                   if (n.isDbUnread && onMarkAsRead) onMarkAsRead(n.id);
                   if (onNotificationClick) {
                     onNotificationClick(n.raw);
-                    onClose();
                   }
+                  onClose();
                 }}
                 data-preserve-light={n.isNew && !activePreset.isDark ? 'true' : undefined}
                 style={

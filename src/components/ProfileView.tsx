@@ -259,6 +259,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleCustomFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (!canCustomizeBanner && !isStrictOwner) {
+      setShowAvatarModal(false);
+      toast.warning('تغيير الصورة من الهاتف متاح للأعضاء المُرقّين فقط — يرجى ترقية العضوية أولاً 👑');
+      onOpenVip();
+      return;
+    }
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       toast.error('يرجى اختيار ملف صورة صالح');
@@ -1292,7 +1298,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    if (!canCustomizeBanner && !isStrictOwner) {
+                      setShowAvatarModal(false);
+                      toast.warning('تغيير الصورة من الهاتف متاح للأعضاء المُرقّين فقط — يرجى ترقية العضوية أولاً 👑');
+                      onOpenVip();
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
                   className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-teal-50 to-emerald-50 dark:from-teal-950/50 dark:to-emerald-950/50 border border-teal-200 dark:border-teal-800 hover:border-teal-400 text-right flex items-center justify-between transition group cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
@@ -1302,12 +1316,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         تحميل صورة من جهازي
                       </h4>
                       <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                        فتح الاستوديو لاختيار صورة من هاتفك أو حاسوبك
+                        {canCustomizeBanner || isStrictOwner
+                          ? 'فتح الاستوديو لاختيار صورة من هاتفك أو حاسوبك'
+                          : 'ميزة مخصصة للأعضاء المُرقّين — قم بترقية العضوية لتغيير الصورة من الهاتف 👑'}
                       </p>
                     </div>
                   </div>
                   <span className="text-teal-600 dark:text-teal-400 font-bold text-xs">
-                    رفع ❯
+                    {canCustomizeBanner || isStrictOwner ? 'رفع ❯' : 'ترقية 👑'}
                   </span>
                 </button>
               </div>

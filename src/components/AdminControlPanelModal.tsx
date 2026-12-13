@@ -914,6 +914,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       setUsersList((prev) => prev.map((u) => (u.id === member.id ? { ...u, ...updates } : u)));
       if (onUserModified) onUserModified({ id: member.id, ...updates });
       showNotification(`تم حفظ بيانات العضو "${updates.name}" لحظياً ✅`);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر حفظ تعديلات العضو في قاعدة البيانات';
+      toast.error(msg);
+      showNotification(msg);
     } finally {
       setIsSavingMemberEdit(false);
     }

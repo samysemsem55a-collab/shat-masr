@@ -578,10 +578,15 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           const retainedOptimistic = prev.filter((m) => {
             const keys = [m.id, m.tempId, m.clientId].filter(Boolean) as string[];
             if (keys.some((k) => matchedKeys.has(k))) return false;
-            if (m.uploadProgress !== undefined || m.status === 'pending_offline' || m.status === 'failed') {
+            const msgTs = Number(m.createdAt || m.timestamp || 0);
+            const hasActiveLocalUpload =
+              m.uploadProgress !== undefined &&
+              (!m.mediaUrl || m.mediaUrl.startsWith('blob:') || m.mediaUrl.startsWith('data:')) &&
+              msgTs > 0 &&
+              nowMs - msgTs < 25000;
+            if (hasActiveLocalUpload || m.status === 'pending_offline' || m.status === 'failed') {
               return true;
             }
-            const msgTs = Number(m.createdAt || m.timestamp || 0);
             return m.senderId === currentUser.id && msgTs > 0 && nowMs - msgTs < 25000;
           });
           if (retainedOptimistic.length === 0) return next;
@@ -1143,6 +1148,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
         status: 'sent'
       };
       const sent = await sendDirectMessage(currentUser.id, activeContact.id, newMsg);
+      setIsUploadingMedia(false);
+      setUploadProgress(0);
       setMessages(prev => prev.map(m => {
         if (m.id === tempId || m.tempId === tempId) {
           const rank: Record<string, number> = { failed: 0, pending_offline: 1, sent: 2, delivered: 3, seen: 4, read: 5 };
@@ -1156,6 +1163,8 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       }, 1500);
       toast.success(mediaType === 'video' ? 'تم إرسال الفيديو بنجاح 🎬' : 'تم إرسال الصورة بنجاح 🖼️');
     } catch (err: any) {
+      setIsUploadingMedia(false);
+      setUploadProgress(0);
       setMessages(prev => prev.map(m => (m.id === tempId || m.tempId === tempId) ? { ...m, status: 'failed', uploadProgress: undefined } : m));
       toast.error(err?.message || 'حدث خطأ أثناء رفع الوسائط.');
     } finally {
