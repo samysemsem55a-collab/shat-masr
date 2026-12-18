@@ -118,6 +118,17 @@ let auth: Auth | null = null;
 let storage: FirebaseStorage | null = null;
 let isFirebaseAvailable = false;
 let currentAuthUid: string | null = null;
+async function fetchWithFirebaseAuth(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers || {});
+  if (auth?.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      headers.set('Authorization', `Bearer ${token}`);
+    } catch {}
+  }
+  return fetch(input, { ...init, headers });
+}
+
 
 export enum OperationType {
   CREATE = 'create',
@@ -3395,7 +3406,7 @@ export async function broadcastOwnerAnnouncement(params: {
     timestamp: nowTs,
     active: true,
   });
-  fetch('/api/admin/broadcast', {
+  fetchWithFirebaseAuth('/api/admin/broadcast', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -3476,7 +3487,7 @@ export async function stopOwnerBroadcast(actor?: Pick<User, 'id' | 'name'>): Pro
   const nowTs = getServerNowMs();
 
   realtimeSocket.sendOwnerBroadcastUpdate(null);
-  fetch('/api/admin/broadcast', { method: 'DELETE' }).catch(() => {});
+  fetchWithFirebaseAuth('/api/admin/broadcast', { method: 'DELETE' }).catch(() => {});
 
   if (db) {
     setDoc(doc(db, 'app_config', 'owner_broadcast'), {
@@ -3547,7 +3558,7 @@ export function subscribeToOwnerBroadcast(
     }
   };
 
-  fetch('/api/admin/broadcast')
+  fetchWithFirebaseAuth('/api/admin/broadcast')
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok) {
@@ -12002,7 +12013,7 @@ export async function createDailyBackupSnapshot(
   };
 
   try {
-    await fetch('/api/backups', {
+    await fetchWithFirebaseAuth('/api/backups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(snapshot)
@@ -12024,7 +12035,7 @@ export function subscribeToBackups(onUpdate: (list: BackupSnapshot[]) => void): 
     onUpdate(sorted);
   };
 
-  fetch('/api/backups')
+  fetchWithFirebaseAuth('/api/backups')
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
       if (Array.isArray(d?.backups)) {
@@ -14043,7 +14054,7 @@ export function subscribeAllDirectChatsForOwner(
   };
 
   if (typeof fetch === 'function') {
-    fetch('/api/admin/direct-chats')
+    fetchWithFirebaseAuth('/api/admin/direct-chats')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data?.threads)) {
@@ -14143,7 +14154,7 @@ export async function fetchFullDirectConversationForOwner(
 
   if (typeof fetch === 'function') {
     try {
-      const res = await fetch(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`);
+      const res = await fetchWithFirebaseAuth(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.messages)) {
@@ -14226,7 +14237,7 @@ export function subscribeDirectMessagesSilentForOwner(
   };
 
   if (typeof fetch === 'function') {
-    fetch(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`)
+    fetchWithFirebaseAuth(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data?.messages) && data.messages.length > 0) {
@@ -16969,7 +16980,7 @@ export function subscribeToAdminTicker(onUpdate: (ticker: AdminTickerPayload | n
     }
   } catch {}
 
-  fetch('/api/admin/ticker')
+  fetchWithFirebaseAuth('/api/admin/ticker')
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok) {
@@ -17064,7 +17075,7 @@ export async function publishAdminTicker(payload: {
   if (rtdb) {
     set(ref(rtdb, 'app_config/admin_ticker'), ticker).catch(() => {});
   }
-  await fetch('/api/admin/ticker', {
+  await fetchWithFirebaseAuth('/api/admin/ticker', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ticker }),
@@ -17089,7 +17100,7 @@ export async function stopAdminTicker(actor?: { id?: string; name?: string }): P
     localStorage.removeItem(LOCAL_TICKER_KEY);
   } catch {}
   realtimeSocket.sendAdminTickerUpdate(null);
-  await fetch('/api/admin/ticker', { method: 'DELETE' }).catch(() => {});
+  await fetchWithFirebaseAuth('/api/admin/ticker', { method: 'DELETE' }).catch(() => {});
   if (db) {
     setDoc(doc(db, 'admin_ticker', 'current'), { active: false, text: '', updatedAt: getServerNowMs() }).catch(() => {});
   }
