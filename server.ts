@@ -652,7 +652,6 @@ wss.on('connection', (ws: WebSocket) => {
     try {
       const action = JSON.parse(raw.toString());
       const { type, payload } = action;
-      const msgInfo = socketToUser.get(ws);
 
       // Authenticate registration and refresh before processing any state-changing event.
       if (type === 'USER_REGISTER') {
@@ -1243,6 +1242,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'UPDATE_ROOM_LOCK': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId, isLocked } = payload || {};
           if (!roomId) return;
           const nextLocked = Boolean(isLocked);
@@ -1262,10 +1262,21 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'UPDATE_PROFILE': {
           const user: UserProfile = payload.user;
-          if (user && user.id) {
+          const authenticatedUserId = verifiedSocketUsers.get(ws)?.uid || '';
+          if (user && user.id && (user.id === authenticatedUserId || isSocketAdmin(ws))) {
+            const currentProfile = usersStore.get(user.id);
+            const safeUser = isSocketAdmin(ws) ? user : {
+              ...user,
+              id: authenticatedUserId,
+              role: currentProfile?.role || 'member',
+              coins: currentProfile?.coins || 0,
+              earningsEgp: currentProfile?.earningsEgp || 0,
+              isBanned: currentProfile?.isBanned || false,
+              isMuted: currentProfile?.isMuted || false
+            };
             usersStore.set(user.id, {
-              ...usersStore.get(user.id),
-              ...user
+              ...currentProfile,
+              ...safeUser
             });
 
             // Update in room occupants
@@ -1298,7 +1309,8 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'UPDATE_AVATAR': {
           const { userId, avatar } = payload;
-          if (userId && avatar) {
+          const authenticatedUserId = verifiedSocketUsers.get(ws)?.uid || '';
+          if (userId && avatar && (String(userId) === authenticatedUserId || isSocketAdmin(ws))) {
             const user = usersStore.get(userId);
             if (user) {
               user.avatar = avatar;
@@ -1328,6 +1340,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'ADMIN_ACTION': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { targetUserId, updates } = payload;
           if (targetUserId && updates) {
             const current = usersStore.get(targetUserId) || {
@@ -1372,6 +1385,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'PAYMOB_CREDIT_COINS': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { userId, coinsToAdd, order } = payload;
           if (userId && coinsToAdd) {
             const current = usersStore.get(userId) || {
@@ -1661,6 +1675,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'ADMIN_TICKER_UPDATE': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const ticker = payload?.ticker as AdminTickerState | null;
           if (ticker && ticker.active && ticker.text) {
             currentAdminTicker = ticker;
@@ -1682,6 +1697,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'OWNER_BROADCAST_UPDATE': {
+          if (!isSocketOwner(ws)) { rejectUnauthorized(ws, 'OWNER_ONLY'); break; }
           const b = payload?.broadcast as OwnerBroadcastState | null;
           if (b && b.active !== false && b.message && String(b.message).trim()) {
             currentOwnerBroadcast = {
@@ -1704,6 +1720,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'PROMOTION_ANNOUNCED': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const promotion = payload?.promotion || payload;
           if (promotion && promotion.userId) {
             const target = usersStore.get(promotion.userId);
@@ -1724,6 +1741,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'CLEAR_ROOM_MESSAGES': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId } = payload || {};
           if (roomId) {
             messagesByRoom.set(roomId, []);
@@ -1736,6 +1754,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'DELETE_ROOM_MESSAGE': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId, messageId } = payload || {};
           if (roomId && messageId) {
             const roomMsgs = messagesByRoom.get(roomId);
