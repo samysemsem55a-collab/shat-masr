@@ -1356,60 +1356,37 @@ wss.on('connection', (ws: WebSocket) => {
             // Cache recent direct messages with 30-day auto-expiration, preserving plaintext over ciphertext
             const enrichedDm = upsertDirectMessageInStore(convId, message);
             
-            // 1. Direct delivery to recipient (by userId or active sessionId) and sender sockets
-            if (targetId) {
+            // Deliver private messages only to the two conversation participants.
+            // Never broadcast private message content to every connected socket.
+            const deliveryTargets = new Set<string>(
+              [targetId, recipientSessionId, enrichedDm.senderId]
+                .filter((id): id is string => typeof id === 'string' && id.length > 0)
+            );
+
+            for (const uid of deliveryTargets) {
+              sendToUser(uid, {
+                type: 'NEW_DIRECT_MESSAGE',
+                convId,
+                message: enrichedDm
+              });
+
+              sendToUser(uid, {
+                type: 'DIRECT_CHATS_UPDATED',
+                convId,
+                message: enrichedDm
+              });
+            }
+
+            if (targetId && enrichedDm.senderId) {
               sendToUser(targetId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
-              });
-              if (enrichedDm.senderId) {
-                sendToUser(targetId, {
-                  type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: enrichedDm.senderId,
-                  senderName: enrichedDm.senderName || '',
-                  targetUserId: targetId,
-                  isTyping: false
-                });
-              }
-            }
-            if (recipientSessionId) {
-              sendToUser(recipientSessionId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
-              });
-              if (enrichedDm.senderId) {
-                sendToUser(recipientSessionId, {
-                  type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: enrichedDm.senderId,
-                  senderName: enrichedDm.senderName || '',
-                  targetUserId: recipientSessionId,
-                  isTyping: false
-                });
-              }
-            }
-            if (enrichedDm.senderId) {
-              sendToUser(enrichedDm.senderId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
+                type: 'PRIVATE_TYPING_UPDATE',
+                senderId: enrichedDm.senderId,
+                senderName: enrichedDm.senderName || '',
+                targetUserId: targetId,
+                isTyping: false
               });
             }
 
-            // 2. Guaranteed broadcast to all clients so any open conversation listener receives it immediately
-            broadcastToAll({
-              type: 'NEW_DIRECT_MESSAGE',
-              convId,
-              message: enrichedDm
-            });
-
-            // 3. Also broadcast on recent chats update
-            broadcastToAll({
-              type: 'DIRECT_CHATS_UPDATED',
-              convId,
-              message: enrichedDm
-            });
           }
           break;
         }
