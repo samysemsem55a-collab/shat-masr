@@ -13752,16 +13752,6 @@ export function subscribeToOwnerPendingItems(
     } catch {}
   }
 
-  const unsubWsReports = realtimeSocket.subscribeToAdminReports((r: UserReport) => {
-    if (!r?.id) return;
-    if ((r.status || 'pending') === 'pending') {
-      pendingReportsMap.set(r.id, r);
-    } else {
-      pendingReportsMap.delete(r.id);
-    }
-    emitSummary();
-  });
-
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'NEW_PAYMENT_REQUEST' && e.data.order?.id) {
       pendingPaymentsMap.set(e.data.order.id, { ...e.data.order, status: 'pending' });
