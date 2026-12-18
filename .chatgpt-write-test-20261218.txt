@@ -1,2 +1,0 @@
-GitHub write-access test
-Created on an isolated test branch; safe to delete.
