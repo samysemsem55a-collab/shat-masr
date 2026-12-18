@@ -230,15 +230,17 @@ const AdminUserRow: React.FC<AdminUserRowProps> = React.memo(({
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => onAddCoins(user, 1000)}
-            title="إضافة 1,000 كوينز للحساب"
-            className="px-2 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-black flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
-          >
-            <span>+1,000</span>
-            <span>🪙</span>
-          </button>
+          {isPrimaryOwner && (
+            <button
+              type="button"
+              onClick={() => onAddCoins(user, 1000)}
+              title="إضافة 1,000 كوينز للحساب"
+              className="px-2 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-black flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+            >
+              <span>+1,000</span>
+              <span>🪙</span>
+            </button>
+          )}
 
           {isPrimaryOwner && (
             <button
@@ -1108,6 +1110,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     mode: 'add' | 'deduct' | 'set',
     note: string = ''
   ) => {
+    if (!isPrimaryOwner) {
+      toast.error('إدارة أرصدة الكوينز متاحة للمالك الأساسي فقط');
+      return;
+    }
     if (!Number.isFinite(amount) || amount < 0) {
       toast.error('قيمة الكوينز غير صحيحة');
       return;
@@ -3226,6 +3232,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                   </div>
                 </div>
 
+                {isPrimaryOwner && (
                 {/* 4. Coins Management */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
                   <div className="flex items-center justify-between">
@@ -3304,6 +3311,8 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                     </button>
                   </div>
                 </div>
+                )}
+
               </div>
             </div>
           </div>
