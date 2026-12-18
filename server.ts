@@ -3295,78 +3295,79 @@ app.post('/api/direct-chats/send', (req: Request, res: Response) => {
 });
 
 // 3. Friend Requests & Friends APIs
-app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {
+app.get('/api/friend-requests/:userId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = req.params.userId;
+  if (identity.uid !== userId) return res.status(403).json({ ok: false, error: 'FORBIDDEN' });
   const reqs = Array.from(friendRequestsStoreMap.values())
     .filter((r: any) => (r.toUid === userId || r.toId === userId || r.receiverId === userId) && r.status === 'pending')
     .sort((a: any, b: any) => (b.timestamp || b.createdAtMs || b.createdAt || 0) - (a.timestamp || a.createdAtMs || a.createdAt || 0));
   res.json({ ok: true, requests: reqs });
 });
 
-app.post('/api/friend-requests/send', (req: Request, res: Response) => {
+app.post('/api/friend-requests/send', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const rawReq = req.body?.request || req.body;
   const fromId = String(rawReq?.fromUid || rawReq?.fromId || rawReq?.senderId || '');
   const toId = String(rawReq?.toUid || rawReq?.toId || rawReq?.receiverId || '');
-  if (!rawReq?.id && !(fromId && toId)) {
-    return res.status(400).json({ ok: false, error: 'Invalid request data' });
+  if (!fromId || !toId || fromId !== identity.uid || fromId === toId) {
+    return res.status(403).json({ ok: false, error: 'FRIEND_REQUEST_IDENTITY_MISMATCH' });
   }
-  const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
+  const reqId = `freq_${fromId}_${toId}`;
+  const existing = friendRequestsStoreMap.get(reqId);
+  if (existing?.status === 'pending') {
+    return res.json({ ok: true, request: existing, duplicate: true });
+  }
   const fromName = String(rawReq.fromName || rawReq.senderName || 'عضو شات مصر');
   const fromPhoto = String(rawReq.fromPhoto || rawReq.fromAvatar || rawReq.senderAvatar || '');
-  const ts = Number(rawReq.timestamp || rawReq.createdAtMs || rawReq.createdAt) || Date.now();
+  const ts = Date.now();
   const reqData = {
-    ...rawReq,
-    id: reqId,
-    fromUid: fromId,
-    fromId,
-    senderId: fromId,
-    fromName,
-    senderName: fromName,
-    fromPhoto,
-    fromAvatar: fromPhoto,
-    senderAvatar: fromPhoto,
-    toUid: toId,
-    toId,
-    receiverId: toId,
-    status: rawReq.status || 'pending',
-    createdAtMs: ts,
-    createdAt: ts,
-    timestamp: ts,
+    id: reqId, fromUid: fromId, fromId, senderId: fromId,
+    fromName, senderName: fromName, fromPhoto, fromAvatar: fromPhoto, senderAvatar: fromPhoto,
+    toUid: toId, toId, receiverId: toId, status: 'pending',
+    createdAtMs: ts, createdAt: ts, timestamp: ts,
   };
   friendRequestsStoreMap.set(reqId, reqData);
   persistFriendRequests();
-  if (toId) {
-    sendToUser(toId, { type: 'NEW_FRIEND_REQUEST', request: reqData });
-  }
+  sendToUser(toId, { type: 'NEW_FRIEND_REQUEST', request: reqData });
   sendToUser(fromId, { type: 'FRIEND_REQUEST_SENT', request: reqData });
   res.json({ ok: true, request: reqData });
 });
 
-app.post('/api/friend-requests/respond', (req: Request, res: Response) => {
-  const { requestId, status, userId, friendId, friendData, currentUserData } = req.body || {};
-  const existingReq = requestId ? friendRequestsStoreMap.get(requestId) : null;
-  const resolvedFriendId = String(friendId || friendData?.id || existingReq?.fromUid || existingReq?.fromId || existingReq?.senderId || '');
-  const resolvedUserId = String(userId || existingReq?.toUid || existingReq?.toId || existingReq?.receiverId || '');
-
-  if (status === 'accepted' && resolvedUserId && resolvedFriendId) {
-    applyMutualFriendAccept(String(requestId || ''), resolvedUserId, resolvedFriendId, friendData, currentUserData);
+app.post('/api/friend-requests/respond', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+  const { requestId, status, friendData, currentUserData } = req.body || {};
+  const existingReq = requestId ? friendRequestsStoreMap.get(String(requestId)) : null;
+  if (!existingReq || existingReq.status !== 'pending') {
+    return res.status(409).json({ ok: false, error: 'FRIEND_REQUEST_ALREADY_RESOLVED_OR_MISSING' });
+  }
+  const resolvedFriendId = String(existingReq.fromUid || existingReq.fromId || existingReq.senderId || '');
+  const resolvedUserId = String(existingReq.toUid || existingReq.toId || existingReq.receiverId || '');
+  if (!['accepted', 'declined', 'rejected'].includes(String(status))) {
+    return res.status(400).json({ ok: false, error: 'INVALID_FRIEND_REQUEST_STATUS' });
+  }
+  if (!resolvedUserId || identity.uid !== resolvedUserId || !resolvedFriendId) {
+    return res.status(403).json({ ok: false, error: 'ONLY_RECIPIENT_CAN_RESPOND' });
+  }
+  existingReq.status = status;
+  existingReq.respondedAt = Date.now();
+  existingReq.updatedAt = existingReq.respondedAt;
+  friendRequestsStoreMap.set(String(requestId), existingReq);
+  persistFriendRequests();
+  if (status === 'accepted') {
+    applyMutualFriendAccept(String(requestId), resolvedUserId, resolvedFriendId, friendData, currentUserData);
   } else {
-    if (existingReq) {
-      existingReq.status = status;
-      existingReq.updatedAt = Date.now();
-      friendRequestsStoreMap.set(requestId, existingReq);
-      persistFriendRequests();
-    }
     const packet = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status, userId: resolvedUserId, friendId: resolvedFriendId };
-    if (resolvedUserId) sendToUser(resolvedUserId, packet);
-    if (resolvedFriendId) sendToUser(resolvedFriendId, packet);
-    broadcastToAll(packet);
+    sendToUser(resolvedUserId, packet);
+    sendToUser(resolvedFriendId, packet);
   }
   res.json({ ok: true });
 });
 
-app.get('/api/friends/:userId', (req: Request, res: Response) => {
+app.get('/api/friends/:userId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = req.params.userId;
+  if (identity.uid !== userId) return res.status(403).json({ ok: false, error: 'FORBIDDEN' });
   res.json({ ok: true, friends: friendsMapStore.get(userId) || [] });
 });
 
