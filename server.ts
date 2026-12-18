@@ -3579,13 +3579,14 @@ app.post('/api/groups/:groupId/read', (req: Request, res: Response) => {
 });
 
 // 3c. Authoritative Random Ludo Matchmaking & Match Sync APIs
-app.get('/api/ludo/queue', (_req: Request, res: Response) => {
+app.get('/api/ludo/queue', requireHttpIdentity, (_req: Request, res: Response) => {
   res.json({ ok: true, entries: getActiveLudoQueue() });
 });
 
-app.post('/api/ludo/queue/join', (req: Request, res: Response) => {
+app.post('/api/ludo/queue/join', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const entry = req.body?.entry || req.body;
-  if (!entry?.userId) return res.status(400).json({ ok: false });
+  if (!entry?.userId || String(entry.userId) !== identity.uid) return res.status(403).json({ ok: false, error: 'QUEUE_IDENTITY_MISMATCH' });
   const now = Date.now();
   const normalized = {
     userId: String(entry.userId),
@@ -3609,8 +3610,10 @@ app.post('/api/ludo/queue/join', (req: Request, res: Response) => {
   res.json({ ok: true, entry: normalized, entries });
 });
 
-app.post('/api/ludo/queue/heartbeat', (req: Request, res: Response) => {
+app.post('/api/ludo/queue/heartbeat', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = String(req.body?.userId || '').trim();
+  if (userId !== identity.uid) return res.status(403).json({ ok: false, error: 'QUEUE_IDENTITY_MISMATCH' });
   if (!userId) return res.status(400).json({ ok: false });
   const existing = ludoQueueMap.get(userId);
   if (!existing) {
@@ -3626,8 +3629,10 @@ app.post('/api/ludo/queue/heartbeat', (req: Request, res: Response) => {
   res.json({ ok: true, entry: existing, entries });
 });
 
-app.post('/api/ludo/queue/leave', (req: Request, res: Response) => {
+app.post('/api/ludo/queue/leave', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = String(req.body?.userId || '').trim();
+  if (userId !== identity.uid) return res.status(403).json({ ok: false, error: 'QUEUE_IDENTITY_MISMATCH' });
   if (userId && ludoQueueMap.has(userId)) {
     ludoQueueMap.delete(userId);
     broadcastToAll({ type: 'LUDO_QUEUE_UPDATED', entries: getActiveLudoQueue() });
@@ -3635,8 +3640,10 @@ app.post('/api/ludo/queue/leave', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-app.post('/api/ludo/queue/pair', (req: Request, res: Response) => {
+app.post('/api/ludo/queue/pair', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const { requesterId, opponentId, match } = req.body || {};
+  if (String(requesterId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'ONLY_REQUESTER_CAN_PAIR' });
   if (!requesterId || !opponentId || requesterId === opponentId) {
     return res.status(400).json({ ok: false, error: 'بيانات المطابقة غير صالحة' });
   }
@@ -3718,9 +3725,11 @@ app.post('/api/ludo/queue/pair', (req: Request, res: Response) => {
   return res.json({ ok: true, matchId, hostId, match: fullMatch });
 });
 
-app.post('/api/ludo/matches', (req: Request, res: Response) => {
+app.post('/api/ludo/matches', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const match = req.body?.match || req.body;
-  if (!match?.id || !match?.hostId) return res.status(400).json({ ok: false });
+  const players = Array.isArray(match?.players) ? match.players.map(String) : [];
+  if (!match?.id || !match?.hostId || String(match.hostId) !== identity.uid || !players.includes(identity.uid)) return res.status(403).json({ ok: false, error: 'MATCH_HOST_IDENTITY_MISMATCH' });
   const key = `${match.hostId}__${match.id}`;
   const stored = { ...match, updatedAt: Date.now() };
   ludoMatchesMap.set(key, stored);
@@ -3728,13 +3737,17 @@ app.post('/api/ludo/matches', (req: Request, res: Response) => {
   res.json({ ok: true, match: stored });
 });
 
-app.get('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) => {
+app.get('/api/ludo/matches/:hostId/:matchId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const { hostId, matchId } = req.params;
   const match = ludoMatchesMap.get(`${hostId}__${matchId}`) || null;
+  const players = Array.isArray(match?.players) ? match.players.map(String) : [];
+  if (match && !players.includes(identity.uid)) return res.status(403).json({ ok: false, error: 'MATCH_PARTICIPANTS_ONLY' });
   res.json({ ok: Boolean(match), match });
 });
 
-app.patch('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) => {
+app.patch('/api/ludo/matches/:hostId/:matchId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const { hostId, matchId } = req.params;
   const patch = req.body?.patch || req.body || {};
   const key = `${hostId}__${matchId}`;
@@ -3742,6 +3755,8 @@ app.patch('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) =>
   if (!existing) {
     return res.json({ ok: false, match: null });
   }
+  const existingPlayers = Array.isArray(existing.players) ? existing.players.map(String) : [];
+  if (!existingPlayers.includes(identity.uid)) return res.status(403).json({ ok: false, error: 'MATCH_PARTICIPANTS_ONLY' });
   const updated = applyDotPatch(existing, { ...patch, updatedAt: Date.now() });
   ludoMatchesMap.set(key, updated);
   broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: updated });
