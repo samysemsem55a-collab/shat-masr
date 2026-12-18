@@ -4845,7 +4845,7 @@ export function subscribeToFriendRequests(
 
   const fetchFriendRequestsFromRest = () => {
     if (typeof fetch !== 'function' || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-    fetch(`/api/friend-requests/${encodeURIComponent(userId)}`)
+    fetchWithFirebaseAuth(`/api/friend-requests/${encodeURIComponent(userId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
         if (!res?.ok || !Array.isArray(res.requests)) return;
@@ -6040,7 +6040,7 @@ export async function acceptFriendRequestInDB(
   clearSeenFriendRequestAlert(currentUserId, effectiveReqId);
   activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
 
-  fetch('/api/friend-requests/respond', {
+  fetchWithFirebaseAuth('/api/friend-requests/respond', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
