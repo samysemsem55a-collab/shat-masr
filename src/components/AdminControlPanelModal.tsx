@@ -211,7 +211,7 @@ const AdminUserRow: React.FC<AdminUserRowProps> = React.memo(({
           <select
             aria-label={`تغيير رتبة ${user.name}`}
             value={user.role || 'member'}
-            disabled={user.role === 'owner' && !isPrimaryOwner}
+            disabled={!isPrimaryOwner || user.role === 'owner'}
             onChange={(e) => {
               const selectedRole = e.target.value as UserRole;
               const opt = ROLE_OPTIONS.find((r) => r.value === selectedRole);
