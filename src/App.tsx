@@ -437,17 +437,9 @@ export default function App() {
     }
   });
 
-  // Authoritative cumulative visitors count, synchronized from the realtime server
-  const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('shat_masr_cumulative_visitors_v1');
-      if (saved) {
-        const val = parseInt(saved, 10);
-        if (!isNaN(val) && val >= 0) return val;
-      }
-    } catch {}
-    return 0;
-  });
+  // Shared visitor total starts neutral and is populated only by the
+  // server-confirmed Firestore counter, never by a device-local cached value.
+  const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(0);
 
   const [rooms, setRooms] = useState<Room[]>(() => {
     const hydrateRoomBg = (list: Room[]) =>
