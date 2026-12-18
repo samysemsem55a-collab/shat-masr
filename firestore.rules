@@ -274,7 +274,8 @@ service cloud.firestore {
     match /promotions/{promoId} {
       allow get: if isValidId(promoId);
       allow list: if isActiveRequest();
-      allow create, update: if isAdmin() && isValidId(promoId) && isValidPromotion(incoming());
+      allow create, update: if isAdmin() && isValidId(promoId) && isValidPromotion(incoming())
+        && (!('newRole' in incoming()) || (incoming().newRole != 'owner' && incoming().newRole != 'super_admin') || isVerifiedOwner());
       allow delete: if isVerifiedOwner();
     }
 
