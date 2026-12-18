@@ -1002,8 +1002,8 @@ async function generateAiBotReply(apiKey: string, persona: (typeof AI_BOT_PERSON
 }
 
 export const aiBotsAdmin = onRequest({ cors: true }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).json({ success: false, error: "POST required" });
+  if (req.method !== "POST" && req.method !== "GET") {
+    res.status(405).json({ success: false, error: "GET or POST required" });
     return;
   }
   try {
@@ -1015,6 +1015,11 @@ export const aiBotsAdmin = onRequest({ cors: true }, async (req, res) => {
     const decoded = await admin.auth().verifyIdToken(token);
     if ((decoded.email || "").toLowerCase().trim() !== PRIMARY_OWNER_EMAIL || decoded.email_verified !== true) {
       res.status(403).json({ success: false, error: "Verified owner only" });
+      return;
+    }
+    if (req.method === "GET") {
+      const saved = (await rtdbAdmin.ref("app_config/ai_bots").once("value")).val() || {};
+      res.json({ success: true, config: saved });
       return;
     }
     const body = req.body && typeof req.body === "object" ? req.body : {};
