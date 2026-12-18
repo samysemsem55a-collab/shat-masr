@@ -3202,13 +3202,6 @@ export async function adminUpdateUser(
     } else if (cleanUpdates.verified !== undefined) {
       action = 'set_verified';
       payload = { verified: Boolean(cleanUpdates.verified) };
-    } else {
-      const allowedProfileFields = ['name', 'avatar', 'bio', 'countryFlag', 'status', 'badges', 'warningsCount', 'muteReason', 'mutedUntil'];
-      const profileUpdates = Object.fromEntries(Object.entries(cleanUpdates).filter(([key]) => allowedProfileFields.includes(key)));
-      if (Object.keys(profileUpdates).length) {
-        action = 'update_profile';
-        payload = { updates: profileUpdates };
-      }
     }
 
     if (action) {
