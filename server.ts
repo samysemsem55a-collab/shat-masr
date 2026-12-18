@@ -1601,6 +1601,40 @@ wss.on('connection', (ws: WebSocket) => {
           break;
         }
 
+        case 'DECLINE_FRIEND': {
+          const { requestId, userId, friendId } = payload || {};
+          const registeredUserId = socketToUser.get(ws)?.userId || '';
+          const pendingRequest = friendRequestsStoreMap.get(String(requestId || ''));
+          const expectedRecipient = String(pendingRequest?.toUid || pendingRequest?.toId || pendingRequest?.receiverId || '');
+          const expectedSender = String(pendingRequest?.fromUid || pendingRequest?.fromId || pendingRequest?.senderId || '');
+          if (
+            registeredUserId &&
+            String(userId || '') === registeredUserId &&
+            String(friendId || '') === expectedSender &&
+            expectedRecipient === registeredUserId
+          ) {
+            friendRequestsStoreMap.delete(String(requestId));
+            persistFriendRequests();
+            const now = Date.now();
+            const recipientPacket = {
+              type: 'FRIEND_REQUEST_RESOLVED',
+              requestId: String(requestId),
+              status: 'rejected',
+              userId: registeredUserId,
+              friendId: expectedSender,
+              resolvedAt: now,
+            };
+            const senderPacket = {
+              ...recipientPacket,
+              userId: expectedSender,
+              friendId: registeredUserId,
+            };
+            sendToUser(registeredUserId, recipientPacket);
+            sendToUser(expectedSender, senderPacket);
+          }
+          break;
+        }
+
         case 'ACCEPT_FRIEND': {
           const { requestId, userId, friendId, friendData, currentUserData } = payload || {};
           const registeredUserId = socketToUser.get(ws)?.userId || '';
