@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { createVerify } from 'node:crypto';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,6 +13,70 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const server = http.createServer(app);
 const PORT = Number(process.env.PORT) || 3000;
+// Firebase ID-token verification for WebSocket identity and authorization.
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'shatmasr-c7e60';
+const PRIMARY_OWNER_EMAIL_SERVER = 'samielsayed555@gmail.com';
+type VerifiedSocketIdentity = { uid: string; email: string; claims: Record<string, any> };
+let firebaseSigningCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebaseSigningCerts(): Promise<Record<string, string>> {
+  if (firebaseSigningCerts && firebaseSigningCerts.expiresAt > Date.now()) return firebaseSigningCerts.certs;
+  const response = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com');
+  if (!response.ok) throw new Error('Unable to load Firebase signing certificates');
+  const certs = await response.json() as Record<string, string>;
+  const cacheControl = response.headers.get('cache-control') || '';
+  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 3600);
+  firebaseSigningCerts = { certs, expiresAt: Date.now() + Math.max(60, maxAge - 60) * 1000 };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(token: unknown): Promise<VerifiedSocketIdentity | null> {
+  if (typeof token !== 'string' || token.split('.').length !== 3) return null;
+  try {
+    const [encodedHeader, encodedPayload, encodedSignature] = token.split('.');
+    const header = JSON.parse(Buffer.from(encodedHeader, 'base64url').toString('utf8'));
+    const claims = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
+    const certs = await getFirebaseSigningCerts();
+    const cert = certs[header.kid];
+    if (!cert) return null;
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(encodedHeader + '.' + encodedPayload);
+    verifier.end();
+    if (!verifier.verify(cert, Buffer.from(encodedSignature, 'base64url'))) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      claims.aud !== FIREBASE_PROJECT_ID ||
+      claims.iss !== 'https://securetoken.google.com/' + FIREBASE_PROJECT_ID ||
+      typeof claims.sub !== 'string' || !claims.sub ||
+      typeof claims.exp !== 'number' || claims.exp <= now ||
+      typeof claims.iat !== 'number' || claims.iat > now + 60 ||
+      typeof claims.auth_time !== 'number' || claims.auth_time > now + 60
+    ) return null;
+    return { uid: claims.sub, email: String(claims.email || '').toLowerCase(), claims };
+  } catch (error) {
+    console.warn('[WebSocket Auth] Firebase token verification failed:', error instanceof Error ? error.message : 'unknown');
+    return null;
+  }
+}
+
+const verifiedSocketUsers = new Map<WebSocket, VerifiedSocketIdentity>();
+const pendingSocketAuth = new Map<WebSocket, Promise<VerifiedSocketIdentity | null>>();
+function isSocketAdmin(ws: WebSocket): boolean {
+  const identity = verifiedSocketUsers.get(ws);
+  return Boolean(identity && (
+    identity.email === PRIMARY_OWNER_EMAIL_SERVER ||
+    identity.claims.admin === true ||
+    identity.claims.role === 'admin'
+  ));
+}
+function isSocketOwner(ws: WebSocket): boolean {
+  return verifiedSocketUsers.get(ws)?.email === PRIMARY_OWNER_EMAIL_SERVER;
+}
+function rejectUnauthorized(ws: WebSocket, reason = 'UNAUTHORIZED'): void {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ACTION_REJECTED', reason }));
+}
+
 
 function computeServerBuildVersion(): string {
   try {
@@ -583,10 +648,47 @@ wss.on('connection', (ws: WebSocket) => {
     }));
   }
 
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     try {
       const action = JSON.parse(raw.toString());
       const { type, payload } = action;
+      const msgInfo = socketToUser.get(ws);
+
+      // Authenticate registration and refresh before processing any state-changing event.
+      if (type === 'USER_REGISTER') {
+        const pending = verifyFirebaseIdToken(payload?.token).then((identity) => {
+          if (!identity || identity.uid !== String(payload?.user?.id || '')) return null;
+          verifiedSocketUsers.set(ws, identity);
+          return identity;
+        });
+        pendingSocketAuth.set(ws, pending);
+        const identity = await pending;
+        pendingSocketAuth.delete(ws);
+        if (!identity) {
+          rejectUnauthorized(ws, 'INVALID_FIREBASE_TOKEN');
+          ws.close(4003, 'Authentication required');
+          return;
+        }
+      } else if (type === 'TOKEN_REFRESH') {
+        const identity = await verifyFirebaseIdToken(payload?.token);
+        const currentIdentity = verifiedSocketUsers.get(ws);
+        if (!identity || !currentIdentity || identity.uid !== currentIdentity.uid || payload?.userId !== currentIdentity.uid) {
+          rejectUnauthorized(ws, 'INVALID_FIREBASE_TOKEN');
+          ws.close(4003, 'Authentication required');
+          return;
+        }
+        verifiedSocketUsers.set(ws, identity);
+      } else if (!['PING', 'HEARTBEAT'].includes(type)) {
+        if (!verifiedSocketUsers.has(ws)) {
+          const pending = pendingSocketAuth.get(ws);
+          if (pending) await pending;
+        }
+        if (!verifiedSocketUsers.has(ws)) {
+          rejectUnauthorized(ws, 'AUTHENTICATION_REQUIRED');
+          return;
+        }
+      }
+
       const msgInfo = socketToUser.get(ws);
       if (msgInfo) {
         msgInfo.lastHeartbeatAt = Date.now();
@@ -603,7 +705,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'HEARTBEAT': {
-          const uid = payload?.userId || msgInfo?.userId;
+          const uid = msgInfo?.userId;
           const now = Date.now();
           if (uid) {
             const entry = connectedUsers.get(uid);
@@ -627,13 +729,24 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'USER_REGISTER': {
           const user: UserProfile = payload.user;
-          if (user && user.id) {
-            const existing = usersStore.get(user.id);
-            const merged = { ...existing, ...user };
-            usersStore.set(user.id, merged);
+          const identity = verifiedSocketUsers.get(ws);
+          if (user && identity && user.id === identity.uid) {
+            const existing = usersStore.get(identity.uid);
+            const trustedRole = isSocketOwner(ws) ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : 'member';
+            const merged = {
+              ...existing,
+              ...user,
+              id: identity.uid,
+              role: trustedRole,
+              coins: existing?.coins ?? 0,
+              earningsEgp: existing?.earningsEgp ?? 0,
+              isBanned: existing?.isBanned ?? false,
+              isMuted: existing?.isMuted ?? false
+            };
+            usersStore.set(identity.uid, merged);
             const prevInfo = socketToUser.get(ws);
-            socketToUser.set(ws, { userId: user.id, sessionId: user.sessionId, roomId: prevInfo?.roomId, lastHeartbeatAt: Date.now() });
-            connectedUsers.set(user.id, { ws, user: merged, lastSeen: Date.now() });
+            socketToUser.set(ws, { userId: identity.uid, sessionId: user.sessionId, roomId: prevInfo?.roomId, lastHeartbeatAt: Date.now() });
+            connectedUsers.set(identity.uid, { ws, user: merged, lastSeen: Date.now() });
 
             // Broadcast instant Global Join notification for anyone joining with a valid display name (with cooldown)
             const cleanName = typeof merged.name === 'string' ? merged.name.trim() : '';
@@ -1889,6 +2002,8 @@ wss.on('connection', (ws: WebSocket) => {
   });
 
   ws.on('close', () => {
+    verifiedSocketUsers.delete(ws);
+    pendingSocketAuth.delete(ws);
     const info = socketToUser.get(ws);
     if (info) {
       const { userId, roomId } = info;
