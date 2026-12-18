@@ -10572,143 +10572,86 @@ export function syncCumulativeVisitorsRealtime(
   localBaseline: number,
   onCountUpdate: (highestCount: number) => void
 ): () => void {
-  const BASE = 0;
-  let currentMax = Math.max(BASE, localBaseline || BASE);
+  void localBaseline; // Legacy argument retained for existing callers.
   let lastEmittedVal = -1;
-  void localBaseline; // retained for backwards-compatible callers; server value is authoritative.
+  let hasSeenVisitorsNode = false;
+  let visitorRegistrationStarted = false;
 
-  const emitValue = (candidate: number, isAuthoritativeServer = false) => {
-    if (typeof candidate !== 'number' || isNaN(candidate) || candidate < 0) return;
-    // Never display a device cache, websocket, REST or RTDB mirror as the
-    // shared total. Only a server-confirmed Firestore snapshot or committed
-    // Firestore transaction is authoritative for every client.
-    if (!isAuthoritativeServer) return;
-    const cleanCandidate = Math.floor(candidate);
-    const next = Math.max(BASE, cleanCandidate);
-    currentMax = next;
-    if (currentMax === lastEmittedVal) return;
-    lastEmittedVal = currentMax;
+  const readPersistedFallback = (): number => {
     try {
-      localStorage.setItem('shat_masr_cumulative_visitors', String(currentMax));
-    } catch {}
-    onCountUpdate(currentMax);
+      const values = [
+        localStorage.getItem('shat_masr_cumulative_visitors_v1'),
+        localStorage.getItem('shat_masr_cumulative_visitors')
+      ].map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0);
+      return values.length ? Math.floor(Math.max(...values)) : 0;
+    } catch {
+      return 0;
+    }
   };
 
-  // Firestore is the sole durable increment authority. WebSocket and REST no longer
-  // increment independently, which previously allowed the same first visit to count twice.
-  const unsubSocket = realtimeSocket.subscribeToCumulativeVisitors((wsCount) => {
-    emitValue(wsCount, false);
-  });
+  const emitCount = (count: number, source: string) => {
+    const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+    console.info('[Counters] source=' + source + ' rawCount=' + safeCount);
+    if (safeCount === lastEmittedVal) return;
+    lastEmittedVal = safeCount;
+    try {
+      localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount));
+      localStorage.setItem('shat_masr_cumulative_visitors', String(safeCount));
+    } catch {}
+    onCountUpdate(safeCount);
+  };
 
-  // Read the durable REST snapshot for quick hydration only; never increment from this API.
-  if (typeof fetch === 'function') {
-    fetch('/api/stats/visitors')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && typeof data.count === 'number') emitValue(data.count, false);
-      })
-      .catch(() => {});
+  if (!rtdb) {
+    emitCount(readPersistedFallback(), 'localStorage:fallback (RTDB unavailable)');
+    return () => {};
   }
 
-  // 1. Firebase Firestore authoritative counter `stats/visitors` with atomic device de-duplication
-  const syncRtdbVisitorCount = (val: number) => {
-    if (!rtdb || typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return;
-    rtdbRunTransaction(ref(rtdb, 'platform_stats/cumulative_visitors'), (cur) => {
-      const curNum = typeof cur === 'number' && Number.isFinite(cur) ? cur : 0;
-      return Math.max(curNum, Math.floor(val));
-    }).catch(() => {});
-  };
-
-  let unsubFirestore: (() => void) | null = null;
-  if (db && !isFirestoreQuotaExceeded) {
-    try {
-      const visitorsDocRef = doc(db, 'stats', 'visitors');
-      unsubFirestore = onSnapshot(
-        visitorsDocRef,
-        (snap) => {
-          if (snap.exists()) {
-            const val = Number(snap.data()?.totalVisitors);
-            if (Number.isFinite(val) && val >= 0) {
-              emitValue(val, !snap.metadata?.fromCache);
-              realtimeSocket.syncCumulativeVisitorsCount(val);
-              syncRtdbVisitorCount(val);
-            }
-          }
-        },
-        (error) => {
-          handleFirestoreError(error, OperationType.GET, 'stats/visitors');
-        }
-      );
-
-      // Perform unique first-time device visit increment atomically via visitors_devices/{deviceId} (create-only per firestore.rules)
-      if (shouldIncrementThisSession && visitToken) {
-        const deviceRef = doc(db, 'visitors_devices', visitToken);
-        runTransaction(db!, async (tx) => {
-          const devSnap = await tx.get(deviceRef);
-          if (devSnap.exists()) {
-            return;
-          }
-          const statsSnap = await tx.get(visitorsDocRef);
-          const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
-          const seedVal = Math.max(currentRemote, BASE);
-          tx.set(deviceRef, {
-            deviceId: visitToken,
-            firstVisitAt: serverTimestamp(),
-            firstVisitAtMs: getServerNowMs()
-          });
-          tx.set(
-            visitorsDocRef,
-            { totalVisitors: seedVal + 1, updatedAt: serverTimestamp() },
-            { merge: true }
-          );
-          return seedVal + 1;
-        })
-          .then((nextVal) => {
-            if (typeof nextVal === 'number') {
-              // Publish the committed Firestore transaction immediately; do not wait for
-              // the next snapshot round-trip before every client sees the new total.
-              emitValue(nextVal, true);
-              realtimeSocket.syncCumulativeVisitorsCount(nextVal);
-              syncRtdbVisitorCount(nextVal);
-            }
-            try {
-              localStorage.setItem('shat_masr_unique_visitor_counted_v1', 'true');
-              if (typeof document !== 'undefined') {
-                document.cookie = 'shat_masr_unique_visitor_counted_v1=true; max-age=315360000; path=/; SameSite=Lax';
-              }
-            } catch {}
-          })
-          .catch((err) => {
-            handleFirestoreError(err, OperationType.WRITE, 'stats/visitors');
-          });
+  const visitorsRef = ref(rtdb, 'visitors');
+  const unsubVisitors = onValue(
+    visitorsRef,
+    (snapshot) => {
+      const raw = snapshot.val();
+      const nodeExists = snapshot.exists() && raw && typeof raw === 'object';
+      if (!nodeExists) {
+        // An absent visitors node is not an authoritative zero. Preserve the
+        // last persisted cumulative value and never replace/create the node.
+        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors absent)');
+        return;
       }
-    } catch {}
-  }
 
-  // 4. RTDB is a live read-only mirror of the Firestore-authoritative total.
-  // Do not increment here: the Firestore transaction above already counted this device.
-  let unsubRtdb: (() => void) | null = null;
-  if (rtdb) {
-    try {
-      const visitorsRef = ref(rtdb, 'platform_stats/cumulative_visitors');
-      unsubRtdb = onValue(
-        visitorsRef,
-        (snapshot) => {
-          const remoteVal = snapshot.val();
-          if (typeof remoteVal === 'number' && !isNaN(remoteVal) && remoteVal >= 0) {
-            emitValue(remoteVal, false);
-            realtimeSocket.syncCumulativeVisitorsCount(Math.max(currentMax, remoteVal));
-          }
-        },
-        () => {}
-      );
-    } catch {}
-  }
+      hasSeenVisitorsNode = true;
+      const entries = Object.entries(raw as Record<string, unknown>)
+        .filter(([, entry]) => entry !== null && entry !== undefined);
+      emitCount(entries.length, '/visitors');
+
+      // Add this device once, only when the authoritative visitors collection
+      // already exists. A transaction prevents duplicate records across tabs.
+      if (shouldIncrementThisSession && visitToken && !visitorRegistrationStarted) {
+        visitorRegistrationStarted = true;
+        const ownVisitorRef = ref(rtdb, 'visitors/' + visitToken);
+        rtdbRunTransaction(ownVisitorRef, (current) => {
+          if (current !== null && current !== undefined) return;
+          return {
+            visitorId: visitToken,
+            firstSeenAt: rtdbServerTimestamp(),
+            firstSeenAtMs: getServerNowMs()
+          };
+        }).catch((error) => {
+          visitorRegistrationStarted = false;
+          console.warn('[Counters] visitors registration failed at /visitors/' + visitToken, error);
+        });
+      }
+    },
+    (error) => {
+      console.warn('[Counters] unable to read /visitors; using persisted fallback', error);
+      if (!hasSeenVisitorsNode) {
+        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors read error)');
+      }
+    }
+  );
 
   return () => {
-    unsubSocket();
-    if (unsubFirestore) unsubFirestore();
-    if (unsubRtdb) unsubRtdb();
+    unsubVisitors();
   };
 }
 
@@ -10857,6 +10800,7 @@ export function subscribeToRegisteredUsersCount(
   const rtdbRankPatchesMap = new Map<string, Partial<User>>();
   let fsHasServer = false;
   let rtdbHasServer = false;
+  let rtdbRawUsersCount = 0;
 
   const emitMembers = () => {
     const nowMs = getServerNowMs();
@@ -10912,16 +10856,12 @@ export function subscribeToRegisteredUsersCount(
     if (!hasFirestoreDirectory && lastCount > 0 && registeredUsers.length < lastCount) {
       return;
     }
-    const nextCount = hasFirestoreDirectory
-      ? (isBrowserOnline ? registeredUsers.length : lastCount)
-      : lastCount;
+    // The registered-member total is exclusively the number of non-null records
+    // keyed under RTDB /users. Firestore remains profile enrichment only.
+    const nextCount = rtdbHasServer ? rtdbRawUsersCount : 0;
     lastCount = nextCount;
-    try {
-      if (hasFirestoreDirectory || nextCount > 0) {
-        localStorage.setItem(cacheKey, String(nextCount));
-      }
-    } catch {}
-    onUpdate(nextCount, upgradedUsers, allUsers, hasFirestoreDirectory);
+    console.info('[Counters] source=/users rawCount=' + rtdbRawUsersCount);
+    onUpdate(nextCount, upgradedUsers, allUsers, rtdbHasServer);
   };
 
   const unsubFs = subscribeSharedFirestoreUsers((usersMap, meta) => {
@@ -10940,6 +10880,9 @@ export function subscribeToRegisteredUsersCount(
         ref(rtdb, 'users'),
         (snap) => {
           const val = snap.val();
+          rtdbRawUsersCount = val && typeof val === 'object'
+            ? Object.values(val).filter((entry) => entry !== null && entry !== undefined).length
+            : 0;
           rtdbUsersMap = new Map<string, User>();
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
@@ -10966,6 +10909,7 @@ export function subscribeToRegisteredUsersCount(
             });
           }
           rtdbHasServer = true;
+          console.info('[Counters] source=/users rawCount=' + rtdbRawUsersCount);
           emitMembers();
         },
         () => {
