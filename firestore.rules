@@ -40,6 +40,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isFriendOf(userId) {
+      return isSignedIn()
+        && userId is string
+        && exists(/databases/$(database)/documents/friends/$(request.auth.uid)/items/$(userId));
+    }
+
+    function canReadFriendsContent(ownerId) {
+      return isSignedIn() && (ownerId == request.auth.uid || isFriendOf(ownerId));
+    }
+
     function isValidId(id) {
       return id is string
         && id.size() >= 1
@@ -510,8 +520,8 @@ service cloud.firestore {
 
     // 4. 24-Hour Stories
     match /stories/{storyId} {
-      allow get: if isValidId(storyId);
-      allow list: if isActiveRequest();
+      allow get: if isValidId(storyId) && canReadFriendsContent(existing().get('userId', ''));
+      allow list: if isSignedIn() && canReadFriendsContent(resource.data.get('userId', ''));
       allow create: if isSignedIn() && isValidId(storyId)
         && isValidStory(incoming())
         && incoming().get('userId', '') == request.auth.uid;
@@ -651,8 +661,8 @@ service cloud.firestore {
 
     // 8. Community Forum & Comments
     match /forum_posts/{postId} {
-      allow get: if isValidId(postId);
-      allow list: if isActiveRequest();
+      allow get: if isValidId(postId) && canReadFriendsContent(existing().get('authorId', ''));
+      allow list: if isSignedIn() && canReadFriendsContent(resource.data.get('authorId', ''));
       allow create: if isSignedIn() && isValidId(postId)
         && isValidForumPost(incoming())
         && incoming().get('authorId', '') == request.auth.uid;
@@ -664,8 +674,10 @@ service cloud.firestore {
         && (existing().get('authorId', '') == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
-        allow get: if isValidId(postId) && isValidId(commentId);
-        allow list: if isValidId(postId);
+        allow get: if isValidId(postId) && isValidId(commentId)
+          && canReadFriendsContent(get(/databases/$(database)/documents/forum_posts/$(postId)).data.get('authorId', ''));
+        allow list: if isValidId(postId)
+          && canReadFriendsContent(get(/databases/$(database)/documents/forum_posts/$(postId)).data.get('authorId', ''));
         allow create: if isSignedIn() && isValidId(postId) && isValidId(commentId)
           && incoming().size() <= 24
           && incoming().get('authorId', '') == request.auth.uid
