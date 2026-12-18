@@ -2804,17 +2804,26 @@ export default function App() {
         .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
       setPendingFriendRequests(pending);
       const pendingIds = new Set(pending.map((r) => r.id));
-      Array.from(seenFriendBannerIdsRef.current).forEach((seenId) => {
-        if (!pendingIds.has(seenId)) seenFriendBannerIdsRef.current.delete(seenId);
-      });
-      Array.from(processedBrowserNotifFreqIdsRef.current).forEach((seenId) => {
-        if (!pendingIds.has(seenId)) processedBrowserNotifFreqIdsRef.current.delete(seenId);
-      });
+      // Keep request IDs marked as handled across overlapping RTDB/Firestore/socket snapshots.
+      // Removing them merely because one source briefly omits a request caused repeated alerts.
       if (pending.length > 0) {
-        const unseen = pending.filter(r => !seenFriendBannerIdsRef.current.has(r.id));
+        const persistedKey = `shat_masr_seen_friend_requests_${currentUser.id}`;
+        let persistedIds = new Set<string>();
+        try {
+          const raw = localStorage.getItem(persistedKey);
+          const parsed = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(parsed)) persistedIds = new Set(parsed.filter((id) => typeof id === 'string'));
+        } catch {}
+        const unseen = pending.filter(
+          (r) => !seenFriendBannerIdsRef.current.has(r.id) && !persistedIds.has(r.id)
+        );
         if (unseen.length > 0) {
           const newest = unseen[0];
           seenFriendBannerIdsRef.current.add(newest.id);
+          persistedIds.add(newest.id);
+          try {
+            localStorage.setItem(persistedKey, JSON.stringify(Array.from(persistedIds).slice(-300)));
+          } catch {}
           setFriendReqBanner((prev) => {
             if (prev && prev.id === newest.id) return prev;
             return newest;
