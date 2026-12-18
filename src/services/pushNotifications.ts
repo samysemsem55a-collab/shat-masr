@@ -58,7 +58,7 @@ export async function saveUserFcmToken(uid: string, token: string): Promise<void
 
   // Persist per-device token to RTDB /users/{uid}/fcmTokens/{deviceKey} (works for all signed-in & guest profiles)
   if (rtdb) {
-    await set(ref(rtdb, `users/${uid}/fcmTokens/${deviceKey}`), {
+    await set(ref(rtdb, `private_fcm_tokens/${uid}/${deviceKey}`), {
       token,
       deviceId: deviceKey,
       platform: 'web',
