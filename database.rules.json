@@ -267,20 +267,34 @@
     },
     "app_config": {
       ".read": true,
-      ".write": "auth != null",
+      ".write": false,
       "stories_feed": {
+        "$storyId": {
+          ".write": "auth != null && ((newData.exists() && (newData.child('userId').val() === auth.uid || newData.child('ownerId').val() === auth.uid || newData.child('authorId').val() === auth.uid)) || (!newData.exists() && (data.child('userId').val() === auth.uid || data.child('ownerId').val() === auth.uid || data.child('authorId').val() === auth.uid)))"
+        },
         ".indexOn": [
           "createdAt",
           "expiresAt"
         ]
       },
       "forum_feed": {
+        "$postId": {
+          ".write": "auth != null && ((newData.exists() && (newData.child('authorId').val() === auth.uid || newData.child('userId').val() === auth.uid)) || (!newData.exists() && (data.child('authorId').val() === auth.uid || data.child('userId').val() === auth.uid)) || auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin'))"
+        },
         ".indexOn": [
           "createdAt",
           "isPinned"
         ]
       },
+      "user_ranks": { ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')" },
+      "owner_broadcast": { ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')" },
+      "latest_promotion": { ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')" },
+      "version": { ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')" },
+      "admin_ticker": { ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')" },
+      "story_stats": { ".write": "auth != null" },
+      "forum_stats": { ".write": "auth != null" },
       "groups": {
+        ".write": "auth != null",
         ".indexOn": [
           "lastTimestamp",
           "createdAt"
@@ -289,25 +303,25 @@
     },
     "moderation": {
       ".read": true,
-      ".write": "auth != null",
+      ".write": false,
       "broadcasts": {
         ".read": true,
-        ".write": "auth != null"
+        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')"
       },
       "banned_words": {
         ".read": true,
-        ".write": "auth != null"
+        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')"
       },
       "promotions": {
         ".read": true,
-        ".write": "auth != null",
+        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')",
         ".indexOn": [
           "createdAt"
         ]
       },
       "admin_logs": {
         ".read": true,
-        ".write": "auth != null",
+        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')",
         ".indexOn": [
           "timestamp",
           "createdAtMs"
