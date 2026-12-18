@@ -10808,24 +10808,16 @@ export function subscribeToRegisteredUsersCount(
   ) => void
 ): () => void {
   const cacheKey = 'shat_masr_upgraded_members_count_v2';
+  // Never present a device-local cached value as the shared member total.
   let lastCount = 0;
-  try {
-    const saved = Number(localStorage.getItem(cacheKey) || '0');
-    if (Number.isFinite(saved) && saved > 0) {
-      lastCount = saved;
-      onUpdate(lastCount, [], [], false);
-    }
-  } catch {}
 
   let fsUsersMap = new Map<string, User>();
   let rtdbUsersMap = new Map<string, User>();
   const rtdbRankPatchesMap = new Map<string, Partial<User>>();
   let fsHasServer = false;
   let rtdbHasServer = false;
-  let hasSettledInitial = false;
 
-  const emitMembers = (forceSettled: boolean = false) => {
-    if (forceSettled) hasSettledInitial = true;
+  const emitMembers = () => {
     const nowMs = getServerNowMs();
     const combined = new Map<string, User>();
     rtdbUsersMap.forEach((u, id) => {
@@ -10838,8 +10830,7 @@ export function subscribeToRegisteredUsersCount(
     });
 
     const allUsers = Array.from(combined.values());
-    const hasFirestoreDirectory =
-      fsHasServer || rtdbHasServer || hasSettledInitial || fsUsersMap.size >= 2 || rtdbUsersMap.size >= 2;
+    const hasFirestoreDirectory = fsHasServer || rtdbHasServer;
     const normalizedOwnerEmail = PRIMARY_OWNER_EMAIL.toLowerCase().trim();
     const upgradedUsers = allUsers.filter((u) => {
       if (!u || !u.id) return false;
@@ -10871,10 +10862,9 @@ export function subscribeToRegisteredUsersCount(
     if (!hasFirestoreDirectory && lastCount > 0 && upgradedUsers.length < lastCount) {
       return;
     }
-    const nextCount =
-      hasFirestoreDirectory && isBrowserOnline
-        ? upgradedUsers.length
-        : Math.max(lastCount, upgradedUsers.length);
+    const nextCount = hasFirestoreDirectory
+      ? (isBrowserOnline ? upgradedUsers.length : lastCount)
+      : lastCount;
     lastCount = nextCount;
     try {
       if (hasFirestoreDirectory || nextCount > 0) {
@@ -10886,9 +10876,8 @@ export function subscribeToRegisteredUsersCount(
 
   const unsubFs = subscribeSharedFirestoreUsers((usersMap, meta) => {
     fsUsersMap = usersMap;
-    if ((meta && !meta.fromCache) || usersMap.size >= 2) {
+    if (meta && !meta.fromCache) {
       fsHasServer = true;
-      hasSettledInitial = true;
     }
     emitMembers();
   });
@@ -10927,11 +10916,10 @@ export function subscribeToRegisteredUsersCount(
             });
           }
           rtdbHasServer = true;
-          hasSettledInitial = true;
           emitMembers();
         },
         () => {
-          emitMembers(true);
+          emitMembers();
         }
       );
     } catch {}
@@ -10968,7 +10956,7 @@ export function subscribeToRegisteredUsersCount(
   }
 
   const safetyTimer = setTimeout(() => {
-    emitMembers(true);
+    emitMembers();
   }, 3500);
 
   return () => {
