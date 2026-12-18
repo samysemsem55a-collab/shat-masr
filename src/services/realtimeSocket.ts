@@ -325,7 +325,15 @@ class RealtimeSocketManager {
     try {
       this.socket = new WebSocket(wsUrl);
 
-      this.socket.onopen = () => {
+      this.socket.onopen = async () => {
+        const openedSocket = this.socket;
+        const authToken = await this.getValidToken(false);
+        if (this.socket !== openedSocket || openedSocket?.readyState !== WebSocket.OPEN) return;
+        if (!authToken) {
+          console.warn('[RealtimeSocket] Firebase authentication is required; closing unauthenticated socket.');
+          openedSocket?.close(4001, 'Firebase authentication required');
+          return;
+        }
         console.log('[RealtimeSocket] Connected to real-time server 🚀');
         clearTimeout(this.disconnectGraceTimer);
         const reconnected = this.wasDisconnected;
@@ -341,7 +349,7 @@ class RealtimeSocketManager {
 
         // Register user immediately
         if (this.currentUser) {
-          this.send('USER_REGISTER', { user: this.currentUser });
+          this.send('USER_REGISTER', { user: this.currentUser, token: authToken });
         }
 
         // Rejoin active room once (avoid duplicate JOIN_ROOM from pendingQueue)
@@ -359,15 +367,6 @@ class RealtimeSocketManager {
             } catch {}
           }
         }
-
-        // Refresh Firebase ID token asynchronously without blocking WebSocket open
-        this.getValidToken(hadPrevFailures)
-          .then((freshToken) => {
-            if (freshToken && this.socket && this.socket.readyState === WebSocket.OPEN) {
-              this.send('TOKEN_REFRESH', { token: freshToken, userId: this.currentUser?.id });
-            }
-          })
-          .catch(() => {});
 
         if (reconnected) {
           this.reconnectSuccessListeners.forEach((cb) => {
