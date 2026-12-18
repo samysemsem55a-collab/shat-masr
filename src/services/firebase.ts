@@ -10587,7 +10587,7 @@ export function syncCumulativeVisitorsRealtime(
         (snap) => {
           if (snap.exists()) {
             const val = Number(snap.data()?.totalVisitors);
-            if (!isNaN(val) && val > 0) {
+            if (Number.isFinite(val) && val >= 0) {
               emitValue(val, !snap.metadata?.fromCache);
               realtimeSocket.syncCumulativeVisitorsCount(val);
               syncRtdbVisitorCount(val);
