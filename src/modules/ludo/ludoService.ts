@@ -23,7 +23,7 @@ import { realtimeSocket } from '../../services/realtimeSocket';
 import { auth } from '../../services/firebase';
 
 async function fetchWithLudoIdentity(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const user = auth.currentUser;
+  const user = auth?.currentUser;
   if (!user) throw new Error('يجب تسجيل الدخول أولاً');
   const token = await user.getIdToken();
   const headers = new Headers(init.headers || {});
