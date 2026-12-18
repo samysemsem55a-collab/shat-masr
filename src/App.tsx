@@ -2795,16 +2795,17 @@ export default function App() {
       friendId: string,
       friendName: string,
       friendAvatar: string,
-      dedupBaseTs: number
+      dedupBaseTs: number,
+      requestId?: string
     ) => {
       if (!friendId || friendId === currentUser.id) return;
       const bucket = Math.floor((dedupBaseTs || Date.now()) / 8000);
-      const dedupKey = `${friendId}_${bucket}`;
+      const dedupKey = requestId ? `acc_${requestId}` : `${friendId}_${bucket}`;
       if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
       seenFriendAcceptKeysRef.current.add(dedupKey);
       sounds.playFriendAccept();
       pushLiveAlertBanner({
-        id: `friend-acc-${friendId}-${bucket}`,
+        id: `friend-acc-${requestId || friendId}-${bucket}`,
         senderId: friendId,
         senderName: friendName || 'صديق جديد',
         senderAvatar: friendAvatar || '',
@@ -2842,7 +2843,8 @@ export default function App() {
           String(detail.friendId),
           String(detail.friendName || 'صديق جديد'),
           String(detail.friendAvatar || ''),
-          Date.now()
+          Date.now(),
+          detail.requestId ? String(detail.requestId) : undefined
         );
       } else {
         sounds.playFriendAccept();
@@ -2857,7 +2859,8 @@ export default function App() {
           String(ev.friendId),
           String(ev.friendName || 'صديق جديد'),
           String(ev.friendAvatar || ''),
-          Date.now()
+          Date.now(),
+          ev.requestId ? String(ev.requestId) : undefined
         );
       }
     });
@@ -2867,12 +2870,13 @@ export default function App() {
           ev.targetId,
           ev.targetName,
           ev.targetAvatar || '',
-          ev.timestamp
+          ev.timestamp,
+          ev.requestId ? String(ev.requestId) : undefined
         );
       },
       onRejected: (ev) => {
         const bucket = Math.floor((ev.timestamp || Date.now()) / 8000);
-        const dedupKey = `rej_${ev.targetId}_${bucket}`;
+        const dedupKey = ev.requestId ? `rej_${ev.requestId}` : `rej_${ev.targetId}_${bucket}`;
         if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
         seenFriendAcceptKeysRef.current.add(dedupKey);
         sounds.playNotificationChime();
