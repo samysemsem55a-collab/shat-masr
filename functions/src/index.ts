@@ -817,3 +817,68 @@ export const scheduledRetentionCleanup = onSchedule(
   }
 );
 
+/**
+ * Push notifications for private messages, friend requests and Ludo invitations.
+ * Message bodies are intentionally never included: private chat content is encrypted.
+ */
+export const notifyRecipientOnPrivateMessage = onDocumentCreated(
+  {
+    document: "privateChats/{convId}/messages/{messageId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
+  async (event) => {
+    const message = event.data?.data() || {};
+    const senderId = String(message.senderId || "").trim();
+    const recipientId = String(message.recipientId || message.receiverId || "").trim();
+    if (!senderId || !recipientId || senderId === recipientId) return;
+
+    const senderName = String(message.senderName || "صديقك").trim() || "صديقك";
+    await dispatchWebPushToUsers([recipientId], {
+      title: `رسالة جديدة من ${senderName}`,
+      body: "لديك رسالة خاصة جديدة على شات مصر",
+      data: { kind: "direct_message", convId: event.params.convId, messageId: event.params.messageId },
+    });
+  }
+);
+
+export const notifyRecipientOnFriendRequest = onDocumentCreated(
+  {
+    document: "friendRequests/{requestId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
+  async (event) => {
+    const request = event.data?.data() || {};
+    if (String(request.status || "pending") !== "pending") return;
+    const senderId = String(request.fromUid || request.fromId || request.senderId || "").trim();
+    const recipientId = String(request.toUid || request.toId || request.receiverId || "").trim();
+    if (!senderId || !recipientId || senderId === recipientId) return;
+
+    const senderName = String(request.fromName || request.senderName || "عضو شات مصر").trim();
+    await dispatchWebPushToUsers([recipientId], {
+      title: "طلب صداقة جديد",
+      body: `أرسل لك ${senderName} طلب صداقة جديداً 🤝`,
+      data: { kind: "friend_request", requestId: event.params.requestId },
+    });
+  }
+);
+
+export const notifyRecipientOnLudoInvite = onDocumentCreated(
+  {
+    document: "users/{userId}/ludo_invites/{inviteId}",
+    database: FIRESTORE_DATABASE_ID,
+  },
+  async (event) => {
+    const invite = event.data?.data() || {};
+    if (String(invite.status || "pending") !== "pending") return;
+    const recipientId = String(event.params.userId || "").trim();
+    const hostId = String(invite.hostId || invite.fromId || "").trim();
+    if (!recipientId || !hostId || recipientId === hostId) return;
+
+    const hostName = String(invite.hostName || invite.fromName || "صديقك").trim();
+    await dispatchWebPushToUsers([recipientId], {
+      title: "دعوة لودو جديدة 🎲",
+      body: `دعاك ${hostName} للعب اللودو`,
+      data: { kind: "ludo_invite", ludoMatchId: event.params.inviteId },
+    });
+  }
+);
