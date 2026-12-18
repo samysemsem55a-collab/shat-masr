@@ -1997,28 +1997,13 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'REGISTER_VISIT': {
-          const visitKey = String(payload?.visitToken || payload?.deviceId || '').trim();
+          // Legacy compatibility only. Durable first-visit increments are handled atomically in Firestore.
           const clientHighest = Number(payload?.clientHighestCount) || BASE_VISITORS_COUNT;
-          let shouldIncrement = false;
-          if (visitKey && !recordedVisitTokens.has(visitKey)) {
-            recordedVisitTokens.add(visitKey);
-            if (recordedVisitTokens.size > 5000) {
-              const first = recordedVisitTokens.values().next().value;
-              if (first) recordedVisitTokens.delete(first);
-            }
-            shouldIncrement = true;
-          }
-          const changed = raiseCumulativeVisitorsMonotonic(clientHighest, shouldIncrement ? 1 : 0);
+          const changed = raiseCumulativeVisitorsMonotonic(clientHighest, 0);
           if (changed) {
-            broadcastToAll({
-              type: 'CUMULATIVE_VISITORS_UPDATE',
-              count: cumulativeVisitorsCount
-            });
+            broadcastToAll({ type: 'CUMULATIVE_VISITORS_UPDATE', count: cumulativeVisitorsCount });
           } else {
-            ws.send(JSON.stringify({
-              type: 'CUMULATIVE_VISITORS_UPDATE',
-              count: cumulativeVisitorsCount
-            }));
+            ws.send(JSON.stringify({ type: 'CUMULATIVE_VISITORS_UPDATE', count: cumulativeVisitorsCount }));
           }
           break;
         }
@@ -4162,20 +4147,9 @@ app.post('/api/bonus/referral', (req: Request, res: Response) => {
 });
 
 app.post('/api/stats/visitors/visit', (req: Request, res: Response) => {
-  const visitKey = String(req.body?.visitToken || req.body?.deviceId || '').trim();
+  // Legacy compatibility only; never increment here because Firestore owns unique counting.
   const clientHighest = Number(req.body?.clientHighestCount) || BASE_VISITORS_COUNT;
-  let shouldIncrement = false;
-  if (visitKey && !recordedVisitTokens.has(visitKey)) {
-    recordedVisitTokens.add(visitKey);
-    shouldIncrement = true;
-  }
-  const changed = raiseCumulativeVisitorsMonotonic(clientHighest, shouldIncrement ? 1 : 0);
-  if (changed) {
-    broadcastToAll({
-      type: 'CUMULATIVE_VISITORS_UPDATE',
-      count: cumulativeVisitorsCount
-    });
-  }
+  raiseCumulativeVisitorsMonotonic(clientHighest, 0);
   res.json({ count: cumulativeVisitorsCount });
 });
 
