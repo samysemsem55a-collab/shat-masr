@@ -1294,7 +1294,8 @@ wss.on('connection', (ws: WebSocket) => {
           const rawReq = payload?.request || payload;
           const fromId = String(rawReq?.fromUid || rawReq?.fromId || rawReq?.senderId || '');
           const toId = String(rawReq?.toUid || rawReq?.toId || rawReq?.receiverId || '');
-          if (rawReq && (rawReq.id || (fromId && toId))) {
+          const registeredSenderId = socketToUser.get(ws)?.userId || '';
+          if (rawReq && registeredSenderId && fromId === registeredSenderId && toId && (rawReq.id || (fromId && toId))) {
             const reqId = String(rawReq.id || `freq_${fromId}_${toId}`);
             const fromName = String(rawReq.fromName || rawReq.senderName || 'عضو شات مصر');
             const fromPhoto = String(rawReq.fromPhoto || rawReq.fromAvatar || rawReq.senderAvatar || '');
@@ -1345,8 +1346,9 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'REMOVE_FRIEND': {
           const { userId, friendId } = payload || {};
-          if (userId && friendId) {
-            applyMutualFriendRemove(String(userId), String(friendId));
+          const registeredUserId = socketToUser.get(ws)?.userId || '';
+          if (registeredUserId && String(userId || '') === registeredUserId && friendId) {
+            applyMutualFriendRemove(registeredUserId, String(friendId));
           }
           break;
         }
@@ -1726,28 +1728,37 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'LUDO_INVITE': {
           const { targetUserId, invite } = payload || {};
-          if (targetUserId && invite) {
-            const delivered = sendToUser(targetUserId, {
+          const registeredSenderId = socketToUser.get(ws)?.userId || '';
+          if (
+            registeredSenderId &&
+            targetUserId &&
+            invite &&
+            String(invite.hostId || invite.fromId || registeredSenderId) === registeredSenderId
+          ) {
+            // Ludo invitations are private: never fall back to a global broadcast.
+            // Offline recipients receive the persisted invite through the database listener.
+            sendToUser(String(targetUserId), {
               type: 'LUDO_INVITE',
               invite
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_INVITE', invite }, ws);
-            }
           }
           break;
         }
 
         case 'LUDO_ACCEPT': {
           const { hostId, accept } = payload || {};
-          if (hostId && accept) {
-            const delivered = sendToUser(hostId, {
+          const registeredAccepterId = socketToUser.get(ws)?.userId || '';
+          if (
+            registeredAccepterId &&
+            hostId &&
+            accept &&
+            String(accept.userId || accept.playerId || registeredAccepterId) === registeredAccepterId
+          ) {
+            // Acceptance is delivered only to the host, never to unrelated users.
+            sendToUser(String(hostId), {
               type: 'LUDO_ACCEPT',
               accept
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_ACCEPT', accept }, ws);
-            }
           }
           break;
         }
