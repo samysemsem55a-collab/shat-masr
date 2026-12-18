@@ -30,6 +30,12 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedOwner()
+        || (isSignedIn() && request.auth.token.admin == true)
+        || (isSignedIn() && request.auth.token.role == 'admin');
+    }
+
     function isOwnerDocId(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -259,16 +265,16 @@ service cloud.firestore {
     }
 
     match /adminLogs/{logId} {
-      allow get: if isValidId(logId);
-      allow list: if isActiveRequest();
-      allow create, update: if isSignedIn() && isValidId(logId) && isValidAdminLog(incoming());
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(logId) && isValidAdminLog(incoming());
       allow delete: if isVerifiedOwner();
     }
 
     match /promotions/{promoId} {
       allow get: if isValidId(promoId);
       allow list: if isActiveRequest();
-      allow create, update: if isSignedIn() && isValidId(promoId) && isValidPromotion(incoming());
+      allow create, update: if isAdmin() && isValidId(promoId) && isValidPromotion(incoming());
       allow delete: if isVerifiedOwner();
     }
 
@@ -280,10 +286,15 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isValidUserPayload(incoming())
         && !incoming().diff(existing()).affectedKeys().hasAny(['email', 'phoneNumber', 'passwordHash'])
-        && (!('role' in incoming())
-          || incoming().role == existing().role
-          || (incoming().role != 'owner' && incoming().role != 'super_admin')
-          || isVerifiedOwner());
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'role', 'coins', 'earningsEgp', 'isBanned', 'isMuted', 'bannedUntil',
+            'banReason', 'muteReason', 'verified', 'vipBadge', 'vipExpiresAt',
+            'xp', 'level', 'badges', 'frameStyle', 'nameColor', 'rank'
+          ])
+          || isAdmin()
+        )
+        && (!('role' in incoming()) || (incoming().role != 'owner' && incoming().role != 'super_admin') || isVerifiedOwner());
       allow delete: if isVerifiedOwner();
 
       // Owner-only PII & FCM subcollection (email, phoneNumber, push tokens)
@@ -499,7 +510,8 @@ service cloud.firestore {
       allow get: if isValidId(docId);
       allow list: if isActiveRequest();
       allow create, update: if isVerifiedOwner()
-        || (isSignedIn() && isValidId(docId) && isValidSharedAppConfigDoc(docId, incoming()));
+        || (isAdmin() && docId == 'admin_ticker' && isValidSharedAppConfigDoc(docId, incoming()))
+        || (isAdmin() && docId == 'banned_words' && isValidSharedAppConfigDoc(docId, incoming()));
       allow delete: if isVerifiedOwner();
     }
 
@@ -760,9 +772,13 @@ service cloud.firestore {
     }
 
     match /user_reports/{reportId} {
-      allow get: if isValidId(reportId);
-      allow list: if isVerifiedOwner() || isSignedIn();
-      allow create, update: if isValidId(reportId)
+      allow get: if isAdmin() && isValidId(reportId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(reportId)
+        && incoming().size() <= 24
+        && isValidBoundedText(incoming(), 'reason', 200)
+        && isValidBoundedText(incoming(), 'details', 1200);
+      allow update: if isAdmin() && isValidId(reportId)
         && incoming().size() <= 24
         && isValidBoundedText(incoming(), 'reason', 200)
         && isValidBoundedText(incoming(), 'details', 1200);
@@ -793,7 +809,7 @@ service cloud.firestore {
     match /admin_ticker/{docId} {
       allow get: if isValidId(docId);
       allow list: if isActiveRequest();
-      allow write: if isSignedIn() || isVerifiedOwner();
+      allow write: if isAdmin();
     }
 
     match /whatsapp_groups/{groupId} {
