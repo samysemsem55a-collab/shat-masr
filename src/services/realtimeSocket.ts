@@ -72,6 +72,7 @@ class RealtimeSocketManager {
   private roomPurgedListeners: Map<string, Set<() => void>> = new Map();
   private roomMessageDeletedListeners: Map<string, Set<(messageId: string) => void>> = new Map();
   private globalJoinListeners: Set<(user: { id: string; name: string; avatar?: string; role?: string; vipBadge?: string }) => void> = new Set();
+  private globalLeaveListeners: Set<(user: { id: string; name: string; avatar?: string; role?: string; vipBadge?: string }) => void> = new Set();
   private roomUserJoinedListeners: Map<string, Set<(user: { id: string; name: string; avatar?: string; role?: string; vipBadge?: string }, eventId?: string) => void>> = new Map();
   private allRoomLastMessageListeners: Set<(lastMessages: Record<string, { senderName: string; content: string; type?: string; timestamp: number }>) => void> = new Set();
   private latestRoomLastMessages: Record<string, { senderName: string; content: string; type?: string; timestamp: number }> = {};
@@ -940,6 +941,15 @@ class RealtimeSocketManager {
         break;
       }
 
+      case 'GLOBAL_USER_LEFT': {
+        if (action.user && action.user.id) {
+          this.globalLeaveListeners.forEach((cb) => {
+            try { cb(action.user); } catch {}
+          });
+        }
+        break;
+      }
+
       case 'ROOM_USER_JOINED': {
         const { roomId, user, eventId } = action;
         if (roomId && user && user.id && user.name) {
@@ -1801,6 +1811,15 @@ class RealtimeSocketManager {
     this.globalJoinListeners.add(callback);
     return () => {
       this.globalJoinListeners.delete(callback);
+    };
+  }
+
+  subscribeToGlobalUserLeft(
+    callback: (user: { id: string; name: string; avatar?: string; role?: string; vipBadge?: string }) => void
+  ): () => void {
+    this.globalLeaveListeners.add(callback);
+    return () => {
+      this.globalLeaveListeners.delete(callback);
     };
   }
 
