@@ -4632,11 +4632,16 @@ export async function sendFriendRequest(
     localStorage.setItem(pendingKey, JSON.stringify(next));
   } catch {}
 
-  fetch('/api/friend-requests/send', {
+  fetchWithFirebaseAuth('/api/friend-requests/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ request: req }),
-  }).catch(() => {});
+  }).then(async (response) => {
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      console.warn('[FriendRequest] Server sync rejected:', payload?.error || response.status);
+    }
+  }).catch((error) => console.warn('[FriendRequest] Server sync failed:', error));
 
   realtimeSocket.sendFriendRequest(req);
   liveChatBus?.postMessage({
