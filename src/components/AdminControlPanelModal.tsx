@@ -55,6 +55,7 @@ import {
   subscribeAllDirectChatsForOwner,
   subscribeDirectMessagesSilentForOwner,
   fetchFullDirectConversationForOwner,
+  fetchReportedConversationForOwner,
   checkFirestoreHealth,
   subscribeToRealtimeFirestoreHealth,
   SecretDirectChatThread,
@@ -379,6 +380,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   const [fullInspectorMessages, setFullInspectorMessages] = useState<Message[]>([]);
   const [loadingFullInspector, setLoadingFullInspector] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [activeReportReviewId, setActiveReportReviewId] = useState<string | null>(null);
   const inspectorMsgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Backups & Restore (Primary Owner Only)
@@ -642,6 +644,35 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       setLoadingFullInspector(false);
     }
   }, [isPrimaryOwner, selectedThread?.chatId, currentUser.email, secretMessages]);
+
+  const handleOpenReportedConversation = useCallback(async (report: UserReport) => {
+    if (!isPrimaryOwner || report.contextType !== 'dm' || !report.contextId) return;
+    const participants = [report.reporterId, report.reportedUserId].filter(Boolean);
+    setSelectedThread({
+      chatId: report.contextId,
+      participants,
+      lastMessage: report.details || 'محادثة مرتبطة ببلاغ',
+      lastTimestamp: Number(report.timestamp) || Date.now(),
+    });
+    setActiveReportReviewId(report.id);
+    setHighlightedMessageId(null);
+    setFullInspectorMessages([]);
+    setFullInspectorOpen(true);
+    setLoadingFullInspector(true);
+    try {
+      const result = await fetchReportedConversationForOwner(report.id);
+      if (result.conversationId !== report.contextId) {
+        throw new Error('معرّف المحادثة لا يطابق البلاغ.');
+      }
+      setFullInspectorMessages(result.messages);
+      showNotification('تم فتح المحادثة المرتبطة بالبلاغ وتسجيل عملية المراجعة.');
+    } catch (err: any) {
+      setFullInspectorOpen(false);
+      toast.error(err?.message || 'تعذر فتح المحادثة المرتبطة بالبلاغ.');
+    } finally {
+      setLoadingFullInspector(false);
+    }
+  }, [isPrimaryOwner]);
 
   useEffect(() => {
     if (!fullInspectorOpen || loadingFullInspector || !highlightedMessageId) return;
@@ -1565,6 +1596,16 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                           <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
                             المصدر: {r.contextType === 'room' ? 'غرفة عامة' : r.contextType === 'dm' ? 'خاص' : r.contextType === 'forum' ? 'منتدى' : 'ملف'}
                           </span>
+                        )}
+                        {r.contextType === 'dm' && r.contextId && isPrimaryOwner && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReportedConversation(r)}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
+                          >
+                            <MessageSquareLock className="w-3.5 h-3.5" />
+                            <span>مراجعة محادثة البلاغ</span>
+                          </button>
                         )}
                         <button
                           type="button"
@@ -3245,7 +3286,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                     </h4>
                   </div>
                   <p className="text-[10.5px] text-slate-300 mt-0.5">
-                    إجمالي الرسائل المحمّلة: {fullInspectorMessages.length} • قراءة صامتة بدون إشعار الأطراف
+                    إجمالي الرسائل المحمّلة: {fullInspectorMessages.length} • مراجعة مرتبطة بالبلاغ {activeReportReviewId || 'إداري'} • تم تسجيل الاطلاع
                   </p>
                 </div>
                 <button
