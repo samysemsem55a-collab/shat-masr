@@ -3172,7 +3172,10 @@ export async function adminUpdateUser(
   // The primary owner must write privileged moderation changes through the
   // Firebase-token-verified Cloud Function; client Firestore rules may deny these writes.
   const ownerEmail = (auth?.currentUser?.email || '').toLowerCase().trim();
-  if (auth?.currentUser && ownerEmail === PRIMARY_OWNER_EMAIL.toLowerCase() && auth.currentUser.emailVerified !== false) {
+  if (auth?.currentUser && ownerEmail === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+    if (auth.currentUser.emailVerified !== true) {
+      throw new Error('يجب توثيق بريد حساب المالك قبل تنفيذ إجراءات الإدارة');
+    }
     let action = '';
     let payload: Record<string, unknown> = {};
     if (cleanUpdates.role !== undefined) {
@@ -3227,7 +3230,7 @@ export async function adminUpdateUser(
           await postOwnerAction('/api/owner/moderation');
         } catch (proxyError) {
           // Use the direct Cloud Function only when the same-origin API proxy is unavailable.
-          if (proxyError instanceof Error && /HTTP 4\\d\\d/.test(proxyError.message)) throw proxyError;
+          if (proxyError instanceof Error && /HTTP (401|403)/.test(proxyError.message)) throw proxyError;
           await postOwnerAction(`${CLOUD_FUNCTIONS_BASE_URL}/ownerModerationAction`);
         }
         fsSucceeded = true;
