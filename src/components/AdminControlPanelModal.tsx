@@ -324,7 +324,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   onlineUsersCount,
   onlineUsersList,
 }) => {
-  const isAdminOrOwner = isUserAdminOrOwner(currentUser) || isUserAdmin(currentUser);
+  const isAdminOrOwner = currentUser.role === 'owner' || isUserAdminOrOwner(currentUser) || isUserAdmin(currentUser);
   const isPrimaryOwner =
     currentUser.role === 'owner' ||
     currentUser.email?.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase();
@@ -486,9 +486,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     }
     if (initialTab) {
       setActiveTab(initialTab);
-      if (initialTab !== 'users') {
-        setSectionModalTab(initialTab);
-      }
+      setSectionModalTab(initialTab === 'users' ? null : initialTab);
     }
   }, [isOpen, initialTab]);
 
@@ -528,9 +526,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
     const nextList = Array.from(mergedMap.values());
     if (nextList.length > 0) {
-      setUsersList((prev) => (nextList.length <= 1 && prev.length > 1 ? prev : nextList));
+      setUsersList((prev) => (nextList.length <= 1 && prev.length > 1 && !hasLoadedUsers ? prev : nextList));
+    } else if (hasLoadedUsers) {
+      setUsersList([]);
     }
-  }, [allUsers, liveFsUsers, onlineUsersList]);
+  }, [allUsers, liveFsUsers, onlineUsersList, hasLoadedUsers]);
 
   // Lightweight core health & remote version check (only when modal is open)
   useEffect(() => {
