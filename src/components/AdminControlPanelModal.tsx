@@ -2403,7 +2403,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         </div>
 
         {/* Main Content Layout: Quick Admin Tools + Unified Users Directory */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [webkit-overflow-scrolling:touch] p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
           {/* Quick Broadcast & Room Purge God Mode Controls */}
           <div className="bg-white border border-slate-200 p-3.5 rounded-2xl space-y-3 shadow-xs">
             <form onSubmit={handleSendBroadcast} className="space-y-2">
