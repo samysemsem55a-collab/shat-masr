@@ -1151,7 +1151,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   return (
     <div className="pb-24 pt-1.5 sm:pt-2 px-2 sm:px-4 max-w-6xl mx-auto space-y-1.5 sm:space-y-2" dir="rtl">
       {/* 1. Compact Live Stats Strip */}
-      <div className="grid grid-cols-2 grid-flow-col auto-cols-fr gap-1.5 sm:gap-2 w-full">
+      <div className="grid grid-cols-2 gap-1.5 sm:gap-2 w-full">
         {/* Live Online Users Count Only */}
         <div
           onClick={onOpenOnlineUsers}
