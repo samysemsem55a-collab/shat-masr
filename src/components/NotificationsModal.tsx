@@ -70,11 +70,11 @@ function getCategoryMeta(kind: RealtimeUserNotification['kind']) {
       iconBgClass: 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800',
     };
   }
-  if (kind === 'friend_request' || kind === 'friend_accept') {
+  if (kind === 'friend_request' || kind === 'friend_accept' || kind === 'friend_reject') {
     return {
       icon: '🤝',
       catLabel: 'الصداقة',
-      title: kind === 'friend_accept' ? 'تم قبول طلب صداقتك' : 'طلب صداقة جديد',
+      title: kind === 'friend_accept' ? 'تم قبول طلب صداقتك' : kind === 'friend_reject' ? 'تم رفض طلب صداقتك' : 'طلب صداقة جديد',
       badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-800',
       accentBorderClass: 'border-r-4 border-r-emerald-500',
       iconBgClass: 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
@@ -185,6 +185,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     'room_reply',
     'friend_request',
     'friend_accept',
+    'friend_reject',
     'ludo_invite',
     'promotion',
     'broadcast',
