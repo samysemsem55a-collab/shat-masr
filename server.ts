@@ -65,7 +65,7 @@ const pendingSocketAuth = new Map<WebSocket, Promise<VerifiedSocketIdentity | nu
 function isSocketAdmin(ws: WebSocket): boolean {
   const identity = verifiedSocketUsers.get(ws);
   return Boolean(identity && (
-    identity.email === PRIMARY_OWNER_EMAIL_SERVER ||
+    (identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true) ||
     identity.claims.admin === true ||
     identity.claims.role === 'admin'
   ));
