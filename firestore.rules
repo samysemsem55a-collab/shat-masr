@@ -548,19 +548,13 @@ service cloud.firestore {
     }
 
     // 7. Direct & Private Chats
+    // Legacy direct_chats is not used by the current client. Deny access until migrated
+    // to the participant-checked privateChats schema.
     match /direct_chats/{chatId} {
-      allow get: if isValidId(chatId);
-      allow list: if isActiveRequest();
-      allow create, update: if isValidId(chatId)
-        && incoming().size() <= 32
-        && isValidBoundedText(incoming(), 'lastMessage', 2000);
-      allow delete: if isVerifiedOwner();
+      allow read, write: if false;
 
       match /messages/{messageId} {
-        allow get: if isValidId(chatId) && isValidId(messageId);
-        allow list: if isValidId(chatId);
-        allow create, update: if isValidId(chatId) && isValidId(messageId) && isValidChatMessage(incoming());
-        allow delete: if isValidId(chatId) && isValidId(messageId);
+        allow read, write: if false;
       }
     }
 
