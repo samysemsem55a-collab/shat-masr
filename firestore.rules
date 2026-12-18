@@ -512,8 +512,15 @@ service cloud.firestore {
     match /stories/{storyId} {
       allow get: if isValidId(storyId);
       allow list: if isActiveRequest();
-      allow create, update: if isValidId(storyId) && isValidStory(incoming());
-      allow delete: if isValidId(storyId);
+      allow create: if isSignedIn() && isValidId(storyId)
+        && isValidStory(incoming())
+        && incoming().get('userId', '') == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(storyId)
+        && (existing().get('userId', '') == request.auth.uid || isAdmin())
+        && incoming().get('userId', '') == existing().get('userId', '')
+        && isValidStory(incoming());
+      allow delete: if isValidId(storyId)
+        && (existing().get('userId', '') == request.auth.uid || isAdmin());
     }
 
     // 5. System Backups & Remote Config (Owner-guarded writes)
@@ -646,17 +653,32 @@ service cloud.firestore {
     match /forum_posts/{postId} {
       allow get: if isValidId(postId);
       allow list: if isActiveRequest();
-      allow create, update: if isValidId(postId) && isValidForumPost(incoming());
-      allow delete: if isValidId(postId);
+      allow create: if isSignedIn() && isValidId(postId)
+        && isValidForumPost(incoming())
+        && incoming().get('authorId', '') == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(postId)
+        && (existing().get('authorId', '') == request.auth.uid || isAdmin())
+        && incoming().get('authorId', '') == existing().get('authorId', '')
+        && isValidForumPost(incoming());
+      allow delete: if isValidId(postId)
+        && (existing().get('authorId', '') == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
         allow get: if isValidId(postId) && isValidId(commentId);
         allow list: if isValidId(postId);
-        allow create, update: if isValidId(postId) && isValidId(commentId)
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(commentId)
+          && incoming().size() <= 24
+          && incoming().get('authorId', '') == request.auth.uid
+          && isValidBoundedText(incoming(), 'text', 1200)
+          && isValidBoundedText(incoming(), 'authorName', 120);
+        allow update: if isSignedIn() && isValidId(postId) && isValidId(commentId)
+          && (existing().get('authorId', '') == request.auth.uid || isAdmin())
+          && incoming().get('authorId', '') == existing().get('authorId', '')
           && incoming().size() <= 24
           && isValidBoundedText(incoming(), 'text', 1200)
           && isValidBoundedText(incoming(), 'authorName', 120);
-        allow delete: if isValidId(postId) && isValidId(commentId);
+        allow delete: if isValidId(postId) && isValidId(commentId)
+          && (existing().get('authorId', '') == request.auth.uid || isAdmin());
       }
     }
 
