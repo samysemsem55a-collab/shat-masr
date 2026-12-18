@@ -10518,38 +10518,23 @@ export function syncCumulativeVisitorsRealtime(
     onCountUpdate(currentMax);
   };
 
-  // 1. Subscribe to WebSocket authoritative counter & register visit
+  // Firestore is the sole durable increment authority. WebSocket and REST no longer
+  // increment independently, which previously allowed the same first visit to count twice.
   const unsubSocket = realtimeSocket.subscribeToCumulativeVisitors((wsCount) => {
     emitValue(wsCount, false);
   });
-  if (shouldIncrementThisSession) {
-    realtimeSocket.registerVisit(visitToken, currentMax);
-  } else {
-    realtimeSocket.syncCumulativeVisitorsCount(currentMax);
-  }
 
-  // 2. REST API authoritative sync (ensures instant hydration before/even without WS)
+  // Read the durable REST snapshot for quick hydration only; never increment from this API.
   if (typeof fetch === 'function') {
-    const endpoint = shouldIncrementThisSession ? '/api/stats/visitors/visit' : '/api/stats/visitors';
-    const init: RequestInit = shouldIncrementThisSession
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ visitToken, clientHighestCount: currentMax })
-        }
-      : { method: 'GET' };
-
-    fetch(endpoint, init)
+    fetch('/api/stats/visitors')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data && typeof data.count === 'number') {
-          emitValue(data.count, false);
-        }
+        if (data && typeof data.count === 'number') emitValue(data.count, false);
       })
       .catch(() => {});
   }
 
-  // 3. Firebase Firestore authoritative counter `stats/visitors` (`totalVisitors` + atomic `increment(1)`)
+  // 1. Firebase Firestore authoritative counter `stats/visitors` with atomic device de-duplication
   const syncRtdbVisitorCount = (val: number) => {
     if (!rtdb || typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return;
     rtdbRunTransaction(ref(rtdb, 'platform_stats/cumulative_visitors'), (cur) => {
@@ -10619,35 +10604,17 @@ export function syncCumulativeVisitorsRealtime(
     } catch {}
   }
 
-  // 4. Firebase RTDB real-time sync & fallback increment so visitor counter stays live for everyone even if Firestore is offline/slow
+  // 4. RTDB is a live read-only mirror of the Firestore-authoritative total.
+  // Do not increment here: the Firestore transaction above already counted this device.
   let unsubRtdb: (() => void) | null = null;
   if (rtdb) {
     try {
-      if (shouldIncrementThisSession && visitToken) {
-        const safeToken = visitToken.replace(/[.#$\[\]/]/g, '_').slice(0, 120);
-        if (safeToken) {
-          const tokenRef = ref(rtdb, `platform_stats/visitor_tokens/${safeToken}`);
-          rtdbRunTransaction(tokenRef, (existing) => {
-            if (existing) return undefined;
-            return { firstVisitAt: Date.now() };
-          })
-            .then((txRes) => {
-              if (txRes.committed) {
-                rtdbRunTransaction(ref(rtdb!, 'platform_stats/cumulative_visitors'), (cur) => {
-                  const curNum = typeof cur === 'number' && Number.isFinite(cur) ? cur : 0;
-                  return Math.max(curNum, currentMax, BASE) + 1;
-                }).catch(() => {});
-              }
-            })
-            .catch(() => {});
-        }
-      }
       const visitorsRef = ref(rtdb, 'platform_stats/cumulative_visitors');
       unsubRtdb = onValue(
         visitorsRef,
         (snapshot) => {
           const remoteVal = snapshot.val();
-          if (typeof remoteVal === 'number' && !isNaN(remoteVal) && remoteVal > 0) {
+          if (typeof remoteVal === 'number' && !isNaN(remoteVal) && remoteVal >= 0) {
             emitValue(remoteVal, false);
             realtimeSocket.syncCumulativeVisitorsCount(Math.max(currentMax, remoteVal));
           }
