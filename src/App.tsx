@@ -2485,7 +2485,7 @@ export default function App() {
               rawCandidate.startsWith('enc:') ||
               rawCandidate.startsWith('{');
             const preview = !rawCandidate || isCipher ? 'رسالة جديدة' : rawCandidate.slice(0, 90);
-            const bannerId = msg.tempId || msg.clientId || msg.id || `rtdb_dm_${msg.senderId}_${msg.timestamp}`;
+            const bannerId = (msg as any).tempId || (msg as any).clientId || msg.id || `rtdb_dm_${msg.senderId}_${msg.timestamp}`;
 
             if (!processedUnreadDmIdsRef.current.has(bannerId)) {
               processedUnreadDmIdsRef.current.add(bannerId);
