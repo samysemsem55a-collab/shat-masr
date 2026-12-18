@@ -1351,10 +1351,9 @@ wss.on('connection', (ws: WebSocket) => {
           const { convId, message, recipientId, recipientSessionId } = payload;
           if (message) {
             const targetId = recipientId || message.recipientId;
-            console.log(`[Direct Message] From ${message.senderName} (${message.senderId}) to ${targetId} in conv ${convId}`);
-
-            // Cache recent direct messages with 30-day auto-expiration, preserving plaintext over ciphertext
-            const enrichedDm = upsertDirectMessageInStore(convId, message);
+            // Keep private message bodies out of the server-side cache and disk store.
+            // Firebase remains the durable source; WebSocket is only a transient participant relay.
+            const enrichedDm = message;
             
             // Deliver private messages only to the two conversation participants.
             // Never broadcast private message content to every connected socket.
