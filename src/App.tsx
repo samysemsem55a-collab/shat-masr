@@ -769,6 +769,9 @@ export default function App() {
     const unsub = globalRadioPlayer.subscribe((snap) => {
       setIsRadioPlaying((prev) => (prev === snap.isPlaying ? prev : snap.isPlaying));
     });
+    // Attempt the default live 9090 FM stream once on app launch.
+    // If autoplay is blocked by the browser, the player resumes on the first user gesture.
+    globalRadioPlayer.tryAutoPlayFM();
     return unsub;
   }, []);
 
