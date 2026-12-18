@@ -3784,7 +3784,7 @@ app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
   post.likedUsers = post.likedBy;
   forumPostsStoreMap.set(postId, post);
   persistForumPosts();
-  broadcastToAll({ type: 'FORUM_UPDATED', post });
+  sendToUserAndFriends(String(post?.authorId || ''), { type: 'FORUM_UPDATED', post });
   res.json({ ok: true, post, liked: likedBy.has(userId) });
 });
 
@@ -3817,9 +3817,9 @@ app.post('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
     post.commentsCount = list.length;
     forumPostsStoreMap.set(postId, post);
     persistForumPosts();
-    broadcastToAll({ type: 'FORUM_UPDATED', post });
+    sendToUserAndFriends(String(post?.authorId || ''), { type: 'FORUM_UPDATED', post });
   }
-  broadcastToAll({ type: 'FORUM_COMMENT_ADDED', postId, comment });
+  sendToUserAndFriends(String(post?.authorId || comment?.authorId || comment?.userId || ''), { type: 'FORUM_COMMENT_ADDED', postId, comment });
   res.json({ ok: true, comment });
 });
 
@@ -3857,7 +3857,7 @@ app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
   story.likesCount = story.likedBy.length;
   storiesStoreMap.set(storyId, story);
   persistStories();
-  broadcastToAll({ type: 'STORIES_UPDATED', story });
+  sendToUserAndFriends(String(story?.userId || ''), { type: 'STORIES_UPDATED', story });
   res.json({ ok: true, story, liked: likedBy.has(userId) });
 });
 
@@ -3890,9 +3890,9 @@ app.post('/api/stories/:storyId/comments', (req: Request, res: Response) => {
     story.commentsCount = list.length;
     storiesStoreMap.set(storyId, story);
     persistStories();
-    broadcastToAll({ type: 'STORIES_UPDATED', story });
+    sendToUserAndFriends(String(story?.userId || ''), { type: 'STORIES_UPDATED', story });
   }
-  broadcastToAll({ type: 'STORY_COMMENT_ADDED', storyId, comment });
+  sendToUserAndFriends(String(story?.userId || comment?.userId || ''), { type: 'STORY_COMMENT_ADDED', storyId, comment });
   res.json({ ok: true, comment });
 });
 
