@@ -16,7 +16,7 @@ const PORT = Number(process.env.PORT) || 3000;
 // Firebase ID-token verification for WebSocket identity and authorization.
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'shatmasr-c7e60';
 const PRIMARY_OWNER_EMAIL_SERVER = 'samielsayed555@gmail.com';
-type VerifiedSocketIdentity = { uid: string; email: string; claims: Record<string, any> };
+type VerifiedSocketIdentity = { uid: string; email: string; claims: Record<string, any>; guest?: boolean };
 let firebaseSigningCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
 
 async function getFirebaseSigningCerts(): Promise<Record<string, string>> {
@@ -692,11 +692,31 @@ wss.on('connection', (ws: WebSocket) => {
 
       // Authenticate registration and refresh before processing any state-changing event.
       if (type === 'USER_REGISTER') {
-        const pending = verifyFirebaseIdToken(payload?.token).then((identity) => {
-          if (!identity || identity.uid !== String(payload?.user?.id || '')) return null;
-          verifiedSocketUsers.set(ws, identity);
-          return identity;
-        });
+        const pending = (async (): Promise<VerifiedSocketIdentity | null> => {
+          const submittedUser = payload?.user;
+          const submittedId = String(submittedUser?.id || '');
+          const identity = await verifyFirebaseIdToken(payload?.token);
+          if (identity && identity.uid === submittedId) {
+            verifiedSocketUsers.set(ws, identity);
+            return identity;
+          }
+          // Guests have no Firebase account. Keep them in a non-privileged namespace.
+          if (
+            !payload?.token &&
+            submittedUser?.isGuest === true &&
+            (submittedId === 'usr_me' || /^(usr|guest)_[A-Za-z0-9_-]{4,}$/.test(submittedId))
+          ) {
+            const guestIdentity: VerifiedSocketIdentity = {
+              uid: submittedId,
+              email: '',
+              claims: {},
+              guest: true
+            };
+            verifiedSocketUsers.set(ws, guestIdentity);
+            return guestIdentity;
+          }
+          return null;
+        })();
         pendingSocketAuth.set(ws, pending);
         const identity = await pending;
         pendingSocketAuth.delete(ws);
@@ -768,7 +788,7 @@ wss.on('connection', (ws: WebSocket) => {
           const identity = verifiedSocketUsers.get(ws);
           if (user && identity && user.id === identity.uid) {
             const existing = usersStore.get(identity.uid);
-            const trustedRole = isSocketOwner(ws) ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : 'member';
+            const trustedRole = isSocketOwner(ws) ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : identity.guest ? 'guest' : 'member';
             const merged = {
               ...existing,
               ...user,
