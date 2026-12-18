@@ -26,14 +26,14 @@ service cloud.firestore {
 
     function isVerifiedOwner() {
       return isSignedIn()
-        && request.auth.token.email == 'samielsayed555@gmail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.get('email', '') == 'samielsayed555@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     function isAdmin() {
       return isVerifiedOwner()
-        || (isSignedIn() && request.auth.token.admin == true)
-        || (isSignedIn() && request.auth.token.role == 'admin');
+        || (isSignedIn() && request.auth.token.get('admin', false) == true)
+        || (isSignedIn() && request.auth.token.get('role', '') == 'admin');
     }
 
     function isOwnerDocId(userId) {
