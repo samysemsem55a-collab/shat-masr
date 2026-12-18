@@ -16622,6 +16622,44 @@ const CLOUD_FUNCTIONS_BASE_URL =
   ((typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUD_FUNCTIONS_BASE_URL) as string | undefined) ||
   `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net`;
 
+export async function fetchReportedConversationForOwner(reportId: string): Promise<{
+  conversationId: string;
+  messages: Message[];
+}> {
+  const caller = auth.currentUser;
+  if (!caller || caller.email?.toLowerCase().trim() !== PRIMARY_OWNER_EMAIL.toLowerCase() || !caller.emailVerified) {
+    throw new Error('عرض المحادثة المرتبطة بالبلاغ متاح للمالك الموثق فقط.');
+  }
+  if (!reportId) throw new Error('رقم البلاغ غير صالح.');
+
+  const idToken = await caller.getIdToken(true);
+  const response = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/ownerReviewReportedConversation`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ reportId }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success || !data?.conversationId) {
+    throw new Error(data?.error || 'تعذر فتح المحادثة المرتبطة بالبلاغ.');
+  }
+
+  const rawMessages = Array.isArray(data.messages)
+    ? data.messages.map((item: any) => ({
+        ...item,
+        id: String(item.id || ''),
+        content: item.content || item.text || '',
+        text: item.text || item.content || '',
+        timestamp: Number(item.timestamp || item.createdAt) || Date.now(),
+        createdAt: Number(item.createdAt || item.timestamp) || Date.now(),
+      } as Message)).filter((item: Message) => Boolean(item.id))
+    : [];
+  const decrypted = await decryptMessageList(rawMessages, `dm:${data.conversationId}`);
+  return { conversationId: data.conversationId, messages: decrypted.messages };
+}
+
 export type OwnerModerationActionType =
   | 'set_role'
   | 'set_ban'
