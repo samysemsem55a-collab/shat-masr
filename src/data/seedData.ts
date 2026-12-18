@@ -242,7 +242,7 @@ export function getOrCreateUser(): User {
     return {
       ...CURRENT_USER,
       id: savedId,
-      name: queryName || '',
+      name: '',
       username: `guest_${savedId.slice(-4)}`,
       role: 'guest',
       authProvider: 'guest',
