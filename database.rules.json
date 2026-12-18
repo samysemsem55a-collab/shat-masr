@@ -313,6 +313,16 @@
           "createdAtMs"
         ]
       }
+    },
+    "private_fcm_tokens": {
+      ".read": false,
+      "$uid": {
+        ".read": false,
+        ".write": "auth != null && auth.uid === $uid",
+        "$deviceId": {
+          ".validate": "newData.hasChildren(['token', 'deviceId', 'platform', 'updatedAt']) && newData.child('token').isString() && newData.child('token').val().length > 20 && newData.child('token').val().length <= 4096 && newData.child('deviceId').isString() && newData.child('deviceId').val() === $deviceId && newData.child('platform').val() === 'web' && newData.child('updatedAt').isNumber()"
+        }
+      }
     }
   }
 }
