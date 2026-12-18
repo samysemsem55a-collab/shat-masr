@@ -43,7 +43,7 @@ export const RANK_LIMITS: Record<string, RankLimitProfile> = {
     hasLudoPriority: false,
     canEnterAnyRoom: false,
     bonusCoins: 0,
-    perksSummary: ['بحد أقصى 20 رسالة في الغرف العامة يومياً', 'مشاهدة الغرف والمنتدى والقصص'],
+    perksSummary: ['بحد أقصى 20 رسالة في الغرف العامة يومياً', 'مشاهدة الغرف العامة'],
   },
   member: {
     role: 'member',
