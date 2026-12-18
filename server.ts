@@ -2069,7 +2069,6 @@ try {
   }
 } catch {}
 
-} catch {}
 
 try {
   if (fs.existsSync(ADMIN_TICKER_FILE)) {
