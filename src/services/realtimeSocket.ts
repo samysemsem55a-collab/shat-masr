@@ -305,7 +305,13 @@ class RealtimeSocketManager {
           prevUser.isGuest !== user.isGuest ||
           prevUser.sessionId !== user.sessionId)
       ) {
-        this.send('USER_REGISTER', { user });
+        this.getValidToken(false).then((token) => {
+          if (token && this.socket && this.socket.readyState === WebSocket.OPEN) {
+            this.send('USER_REGISTER', { user, token });
+          } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+            this.socket.close(4001, 'Firebase authentication required');
+          }
+        });
       }
       return;
     }
@@ -1068,7 +1074,13 @@ class RealtimeSocketManager {
   // API Methods
   registerUser(user: User) {
     this.currentUser = user;
-    this.send('USER_REGISTER', { user });
+    this.getValidToken(false).then((token) => {
+      if (token && this.socket && this.socket.readyState === WebSocket.OPEN) {
+        this.send('USER_REGISTER', { user, token });
+      } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+        this.socket.close(4001, 'Firebase authentication required');
+      }
+    });
   }
 
   joinRoom(roomId: string, user: User, isPrivate: boolean = false) {
