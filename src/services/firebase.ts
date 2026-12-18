@@ -4363,6 +4363,18 @@ if (typeof window !== 'undefined') {
 
 const activePendingReqIdsByPair = new Map<string, Set<string>>();
 
+function clearSeenFriendRequestAlert(userId: string, requestId: string) {
+  if (!userId || !requestId) return;
+  try {
+    const key = `shat_masr_seen_friend_requests_${userId}`;
+    const raw = localStorage.getItem(key);
+    const ids = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(ids)) {
+      localStorage.setItem(key, JSON.stringify(ids.filter((id) => id !== requestId)));
+    }
+  } catch {}
+}
+
 function trackPendingRequestId(senderId: string, receiverId: string, reqId: string) {
   if (!senderId || !receiverId || !reqId) return;
   const pairKey = `${senderId}_${receiverId}`;
@@ -5991,6 +6003,7 @@ export async function acceptFriendRequestInDB(
     } catch {}
   }
 
+  clearSeenFriendRequestAlert(currentUserId, effectiveReqId);
   activePendingReqIdsByPair.delete(`${friendId}_${currentUserId}`);
 
   fetch('/api/friend-requests/respond', {
@@ -6254,23 +6267,12 @@ export async function declineFriendRequestInDB(
       currentUserId,
       resolvedSenderId
     );
-    sendUserRealtimeNotification({
-      targetUserId: resolvedSenderId,
-      actorId: currentUserId,
-      actorName: (() => {
-        try {
-          const raw = localStorage.getItem('arab_chat_user');
-          return raw ? String(JSON.parse(raw)?.name || 'عضو شات مصر') : 'عضو شات مصر';
-        } catch {
-          return 'عضو شات مصر';
-        }
-      })(),
-      kind: 'friend_reject',
-      message: 'تم رفض طلب الصداقة الذي أرسلته.',
-      refId: requestId || `freq_${resolvedSenderId}_${currentUserId}`,
-      dedupeKey: `friend_reject_${requestId || `freq_${resolvedSenderId}_${currentUserId}`}`,
-    }).catch(() => {});
   }
+
+  clearSeenFriendRequestAlert(
+    currentUserId,
+    requestId || (resolvedSenderId ? `freq_${resolvedSenderId}_${currentUserId}` : '')
+  );
 
   if (requestId || resolvedSenderId) {
     const resolvedPayload = {
@@ -15949,7 +15951,6 @@ export interface RealtimeUserNotification {
     | 'room_reply'
     | 'friend_request'
     | 'friend_accept'
-    | 'friend_reject'
     | 'ludo_invite'
     | 'promotion'
     | 'broadcast'
