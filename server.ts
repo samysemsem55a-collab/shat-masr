@@ -918,7 +918,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'SEND_MESSAGE': {
           const { roomId, message } = payload;
           const registeredSocketUser = socketToUser.get(ws)?.userId;
-          if (!roomId || !message || !registeredSocketUser || message.senderId !== registeredSocketUser) {
+          if (!roomId || !message || !registeredSocketUser || message.senderId !== registeredSocketUser || socketToUser.get(ws)?.roomId !== roomId) {
             ws.send(JSON.stringify({ type: 'MESSAGE_REJECTED', reason: 'UNAUTHORIZED_SENDER' }));
             return;
           }
@@ -1767,26 +1767,30 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'LUDO_SYNC': {
           const { matchId, hostId, event, patch, targetUserIds } = payload || {};
-          if (matchId && event) {
+          const registeredUserId = socketToUser.get(ws)?.userId || '';
+          if (
+            registeredUserId &&
+            matchId &&
+            event &&
+            Array.isArray(targetUserIds) &&
+            targetUserIds.length > 0 &&
+            targetUserIds.length <= 8 &&
+            targetUserIds.every((id: unknown) => typeof id === 'string' && id.length > 0)
+          ) {
             const packet = {
               type: 'LUDO_SYNC',
               matchId,
-              hostId,
+              hostId: String(hostId || ''),
               event,
               patch: patch || null,
               timestamp: Date.now()
             };
-            let deliveredCount = 0;
-            if (Array.isArray(targetUserIds) && targetUserIds.length > 0) {
-              for (const uid of targetUserIds) {
-                if (uid && sendToUser(String(uid), packet)) {
-                  deliveredCount++;
-                }
-              }
+            // Never leak game state globally when a recipient list is missing or offline.
+            for (const uid of new Set(targetUserIds.map((id: string) => String(id)))) {
+              if (uid !== registeredUserId) sendToUser(uid, packet);
             }
-            if (deliveredCount === 0) {
-              broadcastToAll(packet, ws);
-            }
+            // The sender receives its own state only if explicitly listed.
+            if (targetUserIds.includes(registeredUserId)) sendToUser(registeredUserId, packet);
           }
           break;
         }
