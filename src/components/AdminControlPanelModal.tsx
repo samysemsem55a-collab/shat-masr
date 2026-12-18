@@ -728,6 +728,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Upgrade User VIP / Admin Tier
   const handleSetRole = async (targetUser: User, newRole: UserRole, badgeName: string) => {
+    // Role changes are owner-only at the handler boundary; UI disabling is not authorization.
+    if (!isPrimaryOwner || targetUser?.role === 'owner' || (newRole === 'owner' && targetUser?.id !== currentUser.id)) {
+      toast.error('تغيير الرتب متاح للمالك الأساسي فقط، ولا يمكن نقل ملكية الحساب من هنا');
+      return;
+    }
     const cleanTargetId = String(targetUser?.id || '').trim();
     if (!cleanTargetId || cleanTargetId.includes('/')) {
       const msg = 'معرف العضو غير صالح — تعذر تعديل الرتبة';
@@ -798,6 +803,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Permanent Ban / Unban
   const handleToggleBan = async (targetUser: User, reason?: string) => {
+    if (targetUser?.role === 'owner' || targetUser?.email?.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+      toast.error('حساب المالك الأساسي محمي من الحظر');
+      return;
+    }
     const cleanTargetId = String(targetUser?.id || '').trim();
     if (!cleanTargetId || cleanTargetId.includes('/')) {
       toast.error('معرف العضو غير صالح');
@@ -834,6 +843,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Temporary Ban (1h / 24h / 7d)
   const handleTempBan = async (targetUser: User, durationMs: number, label: string, reason?: string) => {
+    if (targetUser?.role === 'owner' || targetUser?.email?.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+      toast.error('حساب المالك الأساسي محمي من الحظر');
+      return;
+    }
     const cleanTargetId = String(targetUser?.id || '').trim();
     if (!cleanTargetId || cleanTargetId.includes('/')) {
       toast.error('معرف العضو غير صالح');
@@ -925,6 +938,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Mute / Unmute
   const handleToggleMute = async (targetUser: User) => {
+    if (targetUser?.role === 'owner' || targetUser?.email?.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+      toast.error('حساب المالك الأساسي محمي من الكتم');
+      return;
+    }
     const cleanTargetId = String(targetUser?.id || '').trim();
     if (!cleanTargetId || cleanTargetId.includes('/')) {
       toast.error('معرف العضو غير صالح');
