@@ -422,9 +422,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       return;
     }
     if (initialTab) {
-      setActiveTab(initialTab);
-      if (initialTab !== 'users') {
-        setSectionModalTab(initialTab);
+      const safeInitialTab = initialTab === 'secret_pms' ? 'user_reports' : initialTab;
+      setActiveTab(safeInitialTab);
+      if (safeInitialTab !== 'users') {
+        setSectionModalTab(safeInitialTab);
       }
     }
   }, [isOpen, initialTab]);
@@ -1318,13 +1319,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         badgeText: `${unifiedOnlineCount} متصل`,
         icon: <TrendingUp className="w-5 h-5 text-cyan-600" />,
       },
-      secret_pms: {
-        title: 'الفاحص السري للمحادثات الخاصة',
-        subtitle: 'عرض المحادثات الخاصة بصمت للمالك الأساسي دون إرسال إشعار قراءة',
-        headerGradient: 'from-slate-900 via-slate-800 to-slate-900 border-slate-700 text-amber-300',
-        badgeText: `${secretThreads.length} محادثة`,
-        icon: <EyeOff className="w-5 h-5 text-amber-400" />,
-      },
       backups: {
         title: 'النسخ الاحتياطي واستعادة البيانات',
         subtitle: 'إنشاء لقطات أمان فورية واستعادة بيانات الأعضاء والغرف والمنشورات',
@@ -1347,7 +1341,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     pendingPaymentsCount,
     pendingPayments.length,
     unifiedOnlineCount,
-    secretThreads.length,
     backupsList.length,
   ]);
 
