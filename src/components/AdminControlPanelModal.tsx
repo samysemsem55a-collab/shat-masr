@@ -1041,25 +1041,29 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     mode: 'add' | 'deduct' | 'set',
     note: string = ''
   ) => {
-    if (!Number.isFinite(amount) || amount < 0) return;
-    const res = await adminAdjustUserCoins(targetUser.id, amount, mode, currentUser.name, note, currentUser.id);
-    const nextCoins = res.success
-      ? res.newCoins
-      : mode === 'add'
-      ? (targetUser.coins || 0) + amount
-      : mode === 'deduct'
-      ? Math.max(0, (targetUser.coins || 0) - amount)
-      : Math.max(0, amount);
-    const updates = { coins: nextCoins };
-    setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
-    if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
-    showNotification(
-      mode === 'add'
-        ? `تمت إضافة +${amount.toLocaleString()} كوينز إلى حساب ${targetUser.name} 🪙`
-        : mode === 'deduct'
-        ? `تم خصم -${amount.toLocaleString()} كوينز من حساب ${targetUser.name} 🪙`
-        : `تم تعديل رصيد ${targetUser.name} إلى ${nextCoins.toLocaleString()} كوينز 🪙`
-    );
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast.error('قيمة الكوينز غير صحيحة');
+      return;
+    }
+    try {
+      const res = await adminAdjustUserCoins(targetUser.id, amount, mode, currentUser.name, note, currentUser.id);
+      if (!res.success) throw new Error('لم يتم حفظ رصيد الكوينز في قاعدة البيانات');
+      const nextCoins = res.newCoins;
+      const updates = { coins: nextCoins };
+      setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...updates } : u)));
+      if (onUserModified) onUserModified({ id: targetUser.id, ...updates });
+      showNotification(
+        mode === 'add'
+          ? `تمت إضافة +${amount.toLocaleString()} كوينز إلى حساب ${targetUser.name} 🪙`
+          : mode === 'deduct'
+          ? `تم خصم -${amount.toLocaleString()} كوينز من حساب ${targetUser.name} 🪙`
+          : `تم تعديل رصيد ${targetUser.name} إلى ${nextCoins.toLocaleString()} كوينز 🪙`
+      );
+    } catch (err: any) {
+      const message = err?.message || 'تعذر حفظ الكوينز. لم يتم تغيير الرصيد.';
+      toast.error(message);
+      showNotification(message);
+    }
   };
 
   const handleAddCoins = async (targetUser: User, amount: number) => {
