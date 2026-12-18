@@ -1649,7 +1649,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           }
         });
       });
-    } else if (isNewTailMessage && (isNearBottomRef.current || latestMsg?.senderId === currentUser.id)) {
+    } else if (isNewTailMessage && isNearBottomRef.current) {
       setUnreadBelowCount(0);
       requestAnimationFrame(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
