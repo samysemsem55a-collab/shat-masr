@@ -710,6 +710,7 @@ export default function App() {
   const seenTickerIdRef = useRef<string | null>(null);
   const seenPromotionIdsRef = useRef<Set<string>>(new Set());
   const liveFriendsSetRef = useRef<Set<string>>(new Set());
+  const seenGlobalPresenceUserIdsRef = useRef<Set<string> | null>(null);
   const processedGlobalGiftKeysRef = useRef<Set<string>>(new Set());
   const [privateChatDraft, setPrivateChatDraft] = useState<string | null>(null);
   const [openSupportRequested, setOpenSupportRequested] = useState(false);
@@ -1665,6 +1666,34 @@ export default function App() {
     });
     const unsubWsGlobalPresence = realtimeSocket.subscribeToGlobalPresence((wsUsers) => {
       wsGlobalUsers = Array.isArray(wsUsers) ? wsUsers : [];
+      const nextOnlineIds = new Set(
+        wsGlobalUsers.map((u: any) => String(u?.id || '')).filter(Boolean)
+      );
+      const previousOnlineIds = seenGlobalPresenceUserIdsRef.current;
+      if (previousOnlineIds) {
+        nextOnlineIds.forEach((uid) => {
+          if (uid === activeUser.id || previousOnlineIds.has(uid) || !liveFriendsSetRef.current.has(uid)) return;
+          const onlineFriend = wsGlobalUsers.find((u: any) => String(u?.id || '') === uid);
+          const friendName = String(onlineFriend?.name || 'صديقك');
+          if (typeof document !== 'undefined' && document.hidden) {
+            triggerExternalBrowserNotification(
+              `صديقك ${friendName} أصبح متصلاً الآن 🟢`,
+              'صديقك متصل الآن على شات مصر',
+              { senderId: uid },
+              () => {}
+            );
+          } else {
+            pushLiveAlertBanner({
+              id: `friend-online-${uid}-${Date.now()}`,
+              senderId: uid,
+              senderName: friendName,
+              senderAvatar: onlineFriend?.avatar || '',
+              message: 'أصبح متصلاً الآن 🟢',
+            });
+          }
+        });
+      }
+      seenGlobalPresenceUserIdsRef.current = nextOnlineIds;
       syncMergedGlobalPresence();
     });
 
@@ -1685,8 +1714,26 @@ export default function App() {
       applyUserPatchGlobally(targetUserId, updates);
     });
 
-    // Do NOT trigger join notifications upon app login — only inside active rooms
-    const unsubGlobalJoin = realtimeSocket.subscribeToGlobalUserJoined(() => {});
+    // Announce new user logins to connected members in real time.
+    const unsubGlobalJoin = realtimeSocket.subscribeToGlobalUserJoined((joinedUser) => {
+      if (!joinedUser?.id || joinedUser.id === currentUser.id) return;
+      const joinedName = String(joinedUser.name || 'عضو شات مصر');
+      pushLiveAlertBanner({
+        id: `global-login-${joinedUser.id}-${Date.now()}`,
+        senderId: joinedUser.id,
+        senderName: joinedName,
+        senderAvatar: joinedUser.avatar || '',
+        message: 'دخل شات مصر الآن 👋',
+      });
+      if (typeof document !== 'undefined' && document.hidden) {
+        triggerExternalBrowserNotification(
+          `${joinedName} دخل شات مصر الآن 👋`,
+          'عضو جديد متصل الآن',
+          {},
+          () => {}
+        );
+      }
+    });
 
     // Real-time App Update Notice Banner (once per version)
     const unsubAppUpdate = subscribeToAppUpdateNotices((notice) => {
