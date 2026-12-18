@@ -94,8 +94,7 @@ import {
   sendRoomInvitation,
   subscribeToRoomPublicMessageCount,
   notifyRoomMessageReply,
-  kickUserFromRoom,
-  OFFICIAL_PUBLIC_ROOM_IDS
+  kickUserFromRoom
 } from '../services/firebase';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { formatArabicTime, formatCompactArabicDateTime } from '../utils/dateFormat';
@@ -2408,10 +2407,9 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
   // Strictly text-only room unless created explicitly as voice room with active voice
   const isTextOnly = room.type === 'text' || room.roomType === 'text_only' || !room.isVoiceActive;
-  // Official public/global rooms always use the owner-enforced desert wallpaper.
-  const effectiveRoomBackground = OFFICIAL_PUBLIC_ROOM_IDS.has(room.id)
-    ? 'desert_owner_global'
-    : liveRoomBackgroundTheme !== 'default'
+  // Public rooms use the shared owner-selected theme from the realtime room setting.
+  const effectiveRoomBackground =
+    liveRoomBackgroundTheme !== 'default'
       ? liveRoomBackgroundTheme
       : (room.backgroundTheme || 'default');
   const activeRoomBgThemeObj = getRoomBackgroundThemeById(effectiveRoomBackground);
