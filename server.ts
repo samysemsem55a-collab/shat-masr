@@ -77,6 +77,42 @@ function rejectUnauthorized(ws: WebSocket, reason = 'UNAUTHORIZED'): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ACTION_REJECTED', reason }));
 }
 
+function requireHttpIdentity(req: Request, res: Response, next: () => void): void {
+  const authorization = String(req.headers.authorization || '');
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+  verifyFirebaseIdToken(token).then((identity) => {
+    if (!identity) {
+      res.status(401).json({ ok: false, error: 'AUTHENTICATION_REQUIRED' });
+      return;
+    }
+    (req as any).verifiedFirebaseIdentity = identity;
+    next();
+  }).catch(() => {
+    res.status(401).json({ ok: false, error: 'INVALID_FIREBASE_TOKEN' });
+  });
+}
+function requireHttpAdmin(req: Request, res: Response, next: () => void): void {
+  requireHttpIdentity(req, res, () => {
+    const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+    if (
+      identity.email === PRIMARY_OWNER_EMAIL_SERVER ||
+      identity.claims.admin === true ||
+      identity.claims.role === 'admin'
+    ) {
+      next();
+    } else {
+      res.status(403).json({ ok: false, error: 'ADMIN_ONLY' });
+    }
+  });
+}
+function requireHttpOwner(req: Request, res: Response, next: () => void): void {
+  requireHttpIdentity(req, res, () => {
+    const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+    if (identity.email === PRIMARY_OWNER_EMAIL_SERVER) next();
+    else res.status(403).json({ ok: false, error: 'OWNER_ONLY' });
+  });
+}
+
 
 function computeServerBuildVersion(): string {
   try {
@@ -2178,11 +2214,11 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/reports', (_req: Request, res: Response) => {
+app.get('/api/admin/reports', requireHttpAdmin, (_req: Request, res: Response) => {
   res.json({ reports: userReportsStore });
 });
 
-app.get('/api/admin/direct-chats', (_req: Request, res: Response) => {
+app.get('/api/admin/direct-chats', requireHttpOwner, (_req: Request, res: Response) => {
   const threads: any[] = [];
   directMessagesByConv.forEach((msgs, convId) => {
     const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
@@ -2209,7 +2245,7 @@ app.get('/api/admin/direct-chats', (_req: Request, res: Response) => {
   res.json({ threads });
 });
 
-app.get('/api/admin/direct-chats/:convId', (req: Request, res: Response) => {
+app.get('/api/admin/direct-chats/:convId', requireHttpOwner, (req: Request, res: Response) => {
   const convId = req.params.convId;
   const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
   res.json({ convId, messages: msgs });
@@ -2733,12 +2769,8 @@ setInterval(() => {
 }, 15000);
 
 // Owner Moderation & Ludo Coins Endpoints (prevents external Cloud Function Failed-to-fetch)
-app.post('/api/owner/moderation', (req: Request, res: Response) => {
+app.post('/api/owner/moderation', requireHttpOwner, (req: Request, res: Response) => {
   const { targetUserId, action, payload } = req.body || {};
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ') || authHeader.length < 16) {
-    return res.status(401).json({ success: false, error: 'يتطلب توثيق الجلسة بحساب المالك' });
-  }
   if (!targetUserId || !action) {
     return res.status(400).json({ success: false, error: 'بيانات الإجراء غير مكتملة' });
   }
@@ -2821,7 +2853,7 @@ app.post('/api/ludo/award-coins', (req: Request, res: Response) => {
 });
 
 // Admin News Ticker Endpoints
-app.get('/api/admin/ticker', (_req: Request, res: Response) => {
+app.get('/api/admin/ticker', requireHttpAdmin, (_req: Request, res: Response) => {
   const now = Date.now();
   if (currentAdminTicker && !isAdminTickerActive(currentAdminTicker, now)) {
     currentAdminTicker = null;
@@ -2830,7 +2862,7 @@ app.get('/api/admin/ticker', (_req: Request, res: Response) => {
   res.json({ ok: true, ticker: currentAdminTicker });
 });
 
-app.post('/api/admin/ticker', (req: Request, res: Response) => {
+app.post('/api/admin/ticker', requireHttpAdmin, (req: Request, res: Response) => {
   const body = req.body || {};
   const src = body.ticker && typeof body.ticker === 'object' ? body.ticker : body;
   const cleanText = String(src.text || '').trim().slice(0, 300);
@@ -2875,7 +2907,7 @@ app.post('/api/admin/ticker', (req: Request, res: Response) => {
   res.json({ ok: true, ticker });
 });
 
-app.delete('/api/admin/ticker', (_req: Request, res: Response) => {
+app.delete('/api/admin/ticker', requireHttpAdmin, (_req: Request, res: Response) => {
   currentAdminTicker = null;
   persistAdminTicker();
   broadcastToAll({ type: 'ADMIN_TICKER_UPDATED', ticker: null });
@@ -2883,11 +2915,11 @@ app.delete('/api/admin/ticker', (_req: Request, res: Response) => {
 });
 
 // Owner Broadcast Endpoints
-app.get('/api/admin/broadcast', (_req: Request, res: Response) => {
+app.get('/api/admin/broadcast', requireHttpOwner, (_req: Request, res: Response) => {
   res.json({ ok: true, broadcast: currentOwnerBroadcast });
 });
 
-app.post('/api/admin/broadcast', (req: Request, res: Response) => {
+app.post('/api/admin/broadcast', requireHttpOwner, (req: Request, res: Response) => {
   const src = req.body?.broadcast && typeof req.body.broadcast === 'object' ? req.body.broadcast : req.body;
   const cleanMessage = String(src?.message || '').trim().slice(0, 1000);
   if (!cleanMessage) {
@@ -2908,7 +2940,7 @@ app.post('/api/admin/broadcast', (req: Request, res: Response) => {
   res.json({ ok: true, broadcast });
 });
 
-app.delete('/api/admin/broadcast', (_req: Request, res: Response) => {
+app.delete('/api/admin/broadcast', requireHttpOwner, (_req: Request, res: Response) => {
   currentOwnerBroadcast = null;
   persistOwnerBroadcast();
   broadcastToAll({ type: 'OWNER_BROADCAST_UPDATED', broadcast: null });
@@ -3683,11 +3715,11 @@ function writeBackupsFile(list: any[]) {
   } catch {}
 }
 
-app.get('/api/backups', (_req: Request, res: Response) => {
+app.get('/api/backups', requireHttpOwner, (_req: Request, res: Response) => {
   res.json({ backups: readBackupsFile() });
 });
 
-app.post('/api/backups', (req: Request, res: Response) => {
+app.post('/api/backups', requireHttpOwner, (req: Request, res: Response) => {
   const dateKey = String(req.body?.dateKey || new Date().toISOString().split('T')[0]);
   const createdBy = String(req.body?.createdBy || 'النظام التلقائي');
   const existing = readBackupsFile();
