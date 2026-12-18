@@ -74,7 +74,7 @@ import {
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
-import { isUserAdminOrOwner, PRIMARY_OWNER_EMAIL, VIP_TIERS } from '../data/seedData';
+import { isUserAdminOrOwner, isUserAdmin, PRIMARY_OWNER_EMAIL, VIP_TIERS } from '../data/seedData';
 import { getRankDisplayMeta, isPaidMembershipRole } from '../utils/userRanks';
 import { compressImageFile } from '../utils/imageCompression';
 import { isUserTrulyOnline, getServerNowMs } from '../utils/presenceStatus';
@@ -322,7 +322,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   onlineUsersCount,
   onlineUsersList,
 }) => {
-  const isAdminOrOwner = isUserAdminOrOwner(currentUser);
+  const isAdminOrOwner = isUserAdminOrOwner(currentUser) || isUserAdmin(currentUser);
   const isPrimaryOwner =
     currentUser.role === 'owner' ||
     currentUser.email?.toLowerCase() === PRIMARY_OWNER_EMAIL.toLowerCase();
