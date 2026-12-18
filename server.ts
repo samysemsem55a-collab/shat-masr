@@ -1326,18 +1326,19 @@ wss.on('connection', (ws: WebSocket) => {
                 request: normalized
               });
             }
-            broadcastToAll({
-              type: 'NEW_FRIEND_REQUEST',
-              request: normalized
-            });
+            sendToUser(fromId, { type: 'FRIEND_REQUEST_SENT', request: normalized });
           }
           break;
         }
 
         case 'ACCEPT_FRIEND': {
           const { requestId, userId, friendId, friendData, currentUserData } = payload || {};
-          if (userId && friendId) {
-            applyMutualFriendAccept(String(requestId || ''), String(userId), String(friendId), friendData, currentUserData);
+          const registeredUserId = socketToUser.get(ws)?.userId || '';
+          const pendingRequest = friendRequestsStoreMap.get(String(requestId || ''));
+          const expectedRecipient = String(pendingRequest?.toUid || pendingRequest?.toId || pendingRequest?.receiverId || '');
+          const expectedSender = String(pendingRequest?.fromUid || pendingRequest?.fromId || pendingRequest?.senderId || '');
+          if (registeredUserId && String(userId || '') === registeredUserId && String(friendId || '') === expectedSender && expectedRecipient === registeredUserId) {
+            applyMutualFriendAccept(String(requestId || ''), registeredUserId, expectedSender, friendData, currentUserData);
           }
           break;
         }
@@ -1363,7 +1364,8 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'DIRECT_MESSAGE': {
           const { convId, message, recipientId, recipientSessionId } = payload;
-          if (message) {
+          const registeredSenderId = socketToUser.get(ws)?.userId || '';
+          if (message && registeredSenderId && String(message.senderId || '') === registeredSenderId) {
             const targetId = recipientId || message.recipientId;
             console.log(`[Direct Message] From ${message.senderName} (${message.senderId}) to ${targetId} in conv ${convId}`);
 
@@ -1411,19 +1413,9 @@ wss.on('connection', (ws: WebSocket) => {
               });
             }
 
-            // 2. Guaranteed broadcast to all clients so any open conversation listener receives it immediately
-            broadcastToAll({
-              type: 'NEW_DIRECT_MESSAGE',
-              convId,
-              message: enrichedDm
-            });
-
-            // 3. Also broadcast on recent chats update
-            broadcastToAll({
-              type: 'DIRECT_CHATS_UPDATED',
-              convId,
-              message: enrichedDm
-            });
+            // Private messages must never be broadcast to unrelated connected users.
+            if (targetId) sendToUser(String(targetId), { type: 'DIRECT_CHATS_UPDATED', convId, message: enrichedDm });
+            if (enrichedDm.senderId) sendToUser(String(enrichedDm.senderId), { type: 'DIRECT_CHATS_UPDATED', convId, message: enrichedDm });
           }
           break;
         }
@@ -2912,8 +2904,9 @@ app.post('/api/direct-chats/send', (req: Request, res: Response) => {
   if (enriched.senderId || message.senderId) {
     sendToUser(enriched.senderId || message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
   }
-  broadcastToAll({ type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  broadcastToAll({ type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
+  // Keep private chat payloads scoped to the sender and recipient only.
+  if (targetId) sendToUser(String(targetId), { type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
+  if (enriched.senderId || message.senderId) sendToUser(String(enriched.senderId || message.senderId), { type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
   res.json({ ok: true, message: enriched });
 });
 
@@ -2961,7 +2954,7 @@ app.post('/api/friend-requests/send', (req: Request, res: Response) => {
   if (toId) {
     sendToUser(toId, { type: 'NEW_FRIEND_REQUEST', request: reqData });
   }
-  broadcastToAll({ type: 'NEW_FRIEND_REQUEST', request: reqData });
+  sendToUser(fromId, { type: 'FRIEND_REQUEST_SENT', request: reqData });
   res.json({ ok: true, request: reqData });
 });
 
