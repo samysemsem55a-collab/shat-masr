@@ -10534,16 +10534,15 @@ export function syncCumulativeVisitorsRealtime(
     const cleanCandidate = Math.floor(candidate);
     let next = currentMax;
     if (isAuthoritativeServer) {
-      if (!hasAuthoritativeServerValue) {
-        hasAuthoritativeServerValue = true;
-        next = Math.max(BASE, cleanCandidate);
-      } else {
-        next = Math.max(currentMax, cleanCandidate, BASE);
-      }
-    } else if (!hasAuthoritativeServerValue) {
-      next = Math.max(currentMax, cleanCandidate, BASE);
+      // The Firestore snapshot is the single shared source of truth. Replace any
+      // stale per-device cached value so every client converges on the same total.
+      hasAuthoritativeServerValue = true;
+      next = Math.max(BASE, cleanCandidate);
     } else {
-      next = Math.max(currentMax, cleanCandidate, BASE);
+      // Cache, REST, RTDB and socket values are hydration hints only.
+      next = hasAuthoritativeServerValue
+        ? currentMax
+        : Math.max(currentMax, cleanCandidate, BASE);
     }
     currentMax = next;
     if (currentMax === lastEmittedVal) return;
@@ -11207,6 +11206,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
                 set(ref(rtdb!, `app_config/stories_feed/${id}`), null).catch(() => {});
                 return;
               }
+              allowedStoryIds.add(id);
               rtdbFeedMap.set(id, {
                 id,
                 ...raw,
@@ -11250,6 +11250,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
             const data = d.data() as any;
             const createdAt = resolveTimestampMs(data.createdAt) ?? getServerNowMs();
             const expiresAt = resolveTimestampMs(data.expiresAt) ?? (createdAt + STORY_TTL_MS);
+            allowedStoryIds.add(d.id);
             fsStoriesMap.set(d.id, {
               id: d.id,
               ...data,
@@ -12643,6 +12644,7 @@ export function subscribeToForumPosts(
                 set(ref(rtdb!, `app_config/forum_feed/${id}`), null).catch(() => {});
                 return;
               }
+              allowedForumIds.add(id);
               rtdbFeedMap.set(id, {
                 id,
                 authorId: raw.authorId || '',
@@ -12749,6 +12751,7 @@ export function subscribeToForumPosts(
             if (isForumPostExpired(post, nowFallback)) {
               return;
             }
+            allowedForumIds.add(post.id);
             fsForumMap.set(post.id, post);
           });
           emitMerged();
