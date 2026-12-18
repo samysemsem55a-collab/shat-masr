@@ -164,7 +164,7 @@
       }
     },
     "users": {
-      ".read": true,
+      ".read": false,
       "$userId": {
         ".write": "auth != null && auth.uid === $userId",
         "friends": {
@@ -204,6 +204,10 @@
             "status",
             "createdAtMs"
           ]
+        },
+        ".read": "auth != null && auth.uid === $userId",
+        "live_profile": {
+          ".read": true
         }
       }
     },
