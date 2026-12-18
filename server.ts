@@ -2231,6 +2231,18 @@ wss.on('connection', (ws: WebSocket) => {
 
       if (userId && remainingSockets.length === 0) {
         lastAnnouncedJoinAt.delete(userId);
+        const departedUser = usersStore.get(userId);
+        broadcastToAll({
+          type: 'GLOBAL_USER_LEFT',
+          eventId: `leave_${Date.now()}_${userId}`,
+          user: {
+            id: userId,
+            name: String(departedUser?.name || 'عضو شات مصر'),
+            avatar: departedUser?.avatar || '',
+            role: departedUser?.role || 'member',
+            vipBadge: departedUser?.vipBadge || ''
+          }
+        });
         broadcastToAll({
           type: 'PRIVATE_TYPING_UPDATE',
           senderId: userId,
