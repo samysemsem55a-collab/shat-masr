@@ -1079,12 +1079,11 @@ export const runAiRoomCompanions = onSchedule(
       if (!latest || Date.now() - Number(latest.timestamp || 0) > 90_000) continue;
 
       const processedRef = rtdbAdmin.ref(`app_config/ai_bots/processed/${roomId}_${latest.id}`);
-      const processed = await processedRef.transaction((current) => current || { at: Date.now() });
-      if (!processed.committed || processed.snapshot.val()?.at !== Date.now()) {
-        // Transaction ownership is checked below using the initial value instead.
-      }
-      const existing = await processedRef.once("value");
-      if (!existing.exists() || Number(existing.val()?.at || 0) < Date.now() - 5000) continue;
+      const claimToken = crypto.randomBytes(12).toString("hex");
+      const processed = await processedRef.transaction((current) =>
+        current || { token: claimToken, at: Date.now() }
+      );
+      if (!processed.committed || processed.snapshot.val()?.token !== claimToken) continue;
       const context = messages
         .filter((m) => Number(m.timestamp || 0) >= Number(latest.timestamp || 0) - 8 * 60_000)
         .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
