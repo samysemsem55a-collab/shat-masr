@@ -349,6 +349,30 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     ['ahmed','أحمد'],['omar','عمر'],['youssef','يوسف'],['karim','كريم'],['ziad','زياد'],
     ['sara','سارة'],['nour','نور'],['malak','ملك'],['jana','جنى'],['farah','فرح'],
   ] as const;
+  useEffect(() => {
+    if (sectionModalTab !== 'ai_bots' || !auth?.currentUser || !isPrimaryOwner) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await auth.currentUser!.getIdToken();
+        const response = await fetch('https://us-central1-shatmasr-c7e60.cloudfunctions.net/aiBotsAdmin', {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success || cancelled) return;
+        const config = result.config || {};
+        setAiBotsEnabled(config.enabled === true);
+        setAiBotsThreshold(Math.max(1, Number(config.autoStopAtRealOnlineMembers) || 50));
+        if (Array.isArray(config.bots)) {
+          setAiBotsSelected(config.bots.filter((item: any) => item?.enabled === true).map((item: any) => String(item.id)));
+        }
+      } catch (error) {
+        console.warn('Could not load AI companion settings:', error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [sectionModalTab, isPrimaryOwner]);
+
   const saveAiBotsConfig = async () => {
     if (!auth?.currentUser) { toast.error('سجل دخول المالك أولاً'); return; }
     setAiBotsSaving(true);
