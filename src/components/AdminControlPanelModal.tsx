@@ -1349,6 +1349,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     () => Math.max(usersList.length, cumulativeVisitorsCount ?? 0),
     [usersList.length, cumulativeVisitorsCount]
   );
+  const unifiedVisitorCount = Math.max(0, Number(cumulativeVisitorsCount) || 0);
   const unifiedUpgradedMembersCount = useMemo(() => {
     if (usersList.length > 0 && usersList.length >= (cumulativeVisitorsCount ?? 0)) {
       return privilegedMembersCount;
@@ -2349,7 +2350,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center justify-between gap-3">
               <span className="font-bold text-amber-900 whitespace-nowrap">إجمالي الزوار</span>
               <span className="font-black text-base tabular-nums text-amber-700">
-                {unifiedTotalUsersCount.toLocaleString()}
+                {unifiedVisitorCount.toLocaleString()}
               </span>
             </div>
           </div>
