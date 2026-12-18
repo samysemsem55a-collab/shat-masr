@@ -37,8 +37,8 @@
           "timestamp"
         ],
         "messages": {
-          ".read": true,
-          ".write": true,
+          ".read": false,
+          ".write": false,
           ".indexOn": [
             "timestamp",
             "createdAt"
@@ -168,16 +168,16 @@
       "$userId": {
         ".write": "auth != null && auth.uid === $userId",
         "friends": {
-          ".read": true,
-          ".write": true,
+          ".read": "auth != null && auth.uid === $userId",
+          ".write": "auth != null && auth.uid === $userId",
           ".indexOn": [
             "addedAt",
             "name"
           ]
         },
         "rtdb_notifications": {
-          ".read": true,
-          ".write": true,
+          ".read": "auth != null && auth.uid === $userId",
+          ".write": "auth != null && auth.uid === $userId",
           "$notifCol": {
             ".indexOn": [
               "createdAtMs",
@@ -198,8 +198,8 @@
           ]
         },
         "outgoing_friend_requests": {
-          ".read": true,
-          ".write": true,
+          ".read": "auth != null && auth.uid === $userId",
+          ".write": "auth != null && auth.uid === $userId",
           ".indexOn": [
             "status",
             "createdAtMs"
@@ -209,8 +209,8 @@
     },
     "friendRequests": {
       "$toUid": {
-        ".read": true,
-        ".write": true,
+        ".read": "auth != null && auth.uid === $toUid",
+        ".write": "auth != null && auth.uid === $toUid",
         ".indexOn": [
           "timestamp",
           "createdAt",
@@ -224,8 +224,8 @@
     },
     "friend_requests": {
       "$userId": {
-        ".read": true,
-        ".write": true,
+        ".read": "auth != null && auth.uid === $userId",
+        ".write": "auth != null && auth.uid === $userId",
         ".indexOn": [
           "timestamp",
           "createdAt",
@@ -236,8 +236,8 @@
     },
     "friends": {
       "$userId": {
-        ".read": true,
-        ".write": true,
+        ".read": "auth != null && auth.uid === $userId",
+        ".write": "auth != null && auth.uid === $userId",
         ".indexOn": [
           "addedAt",
           "name"
