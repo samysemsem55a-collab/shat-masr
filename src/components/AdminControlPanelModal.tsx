@@ -350,11 +350,12 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     ['sara','سارة'],['nour','نور'],['malak','ملك'],['jana','جنى'],['farah','فرح'],
   ] as const;
   useEffect(() => {
-    if (sectionModalTab !== 'ai_bots' || !auth?.currentUser || !isPrimaryOwner) return;
+    const signedInUser = auth?.currentUser;
+    if (sectionModalTab !== 'ai_bots' || !signedInUser || !isPrimaryOwner) return;
     let cancelled = false;
     (async () => {
       try {
-        const token = await auth.currentUser!.getIdToken();
+        const token = await signedInUser.getIdToken();
         const response = await fetch('https://us-central1-shatmasr-c7e60.cloudfunctions.net/aiBotsAdmin', {
           headers: { authorization: `Bearer ${token}` },
         });
