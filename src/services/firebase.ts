@@ -11075,6 +11075,8 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
   let rtdbStoryStats: Record<string, any> = {};
   const localStoriesMap = new Map<string, StoryItem>();
   const apiStoriesMap = new Map<string, StoryItem>();
+  const allowedStoryIds = new Set<string>();
+  const currentStoryViewerId = String(auth?.currentUser?.uid || '');
   const wsStoriesMap = new Map<string, StoryItem>();
   const rtdbFeedMap = new Map<string, StoryItem>();
   const fsStoriesMap = new Map<string, StoryItem>();
@@ -11114,7 +11116,8 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     const merged = new Map<string, StoryItem>();
     [localStoriesMap, apiStoriesMap, wsStoriesMap, rtdbFeedMap, fsStoriesMap].forEach((src) => {
       src.forEach((s, id) => {
-        if (!s || !id || deleted.has(id)) return;
+        const ownerId = String(s?.userId || s?.ownerId || s?.authorId || '');
+        if (!s || !id || deleted.has(id) || (ownerId !== currentStoryViewerId && !allowedStoryIds.has(id))) return;
         const expiresAt = typeof s.expiresAt === 'number' ? s.expiresAt : ((s.createdAt || now) + STORY_TTL_MS);
         if (expiresAt <= now) return;
         const prev = merged.get(id);
@@ -11142,7 +11145,10 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     const raw = localStorage.getItem(LOCAL_STORIES_KEY);
     const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
     parsed.forEach((s) => {
-      if (s?.id) localStoriesMap.set(s.id, s);
+      if (s?.id && String(s.userId || s.ownerId || s.authorId || '') === currentStoryViewerId) {
+        allowedStoryIds.add(s.id);
+        localStoriesMap.set(s.id, s);
+      }
     });
   } catch {}
   emitMerged();
@@ -11153,8 +11159,14 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
       if (res?.ok && Array.isArray(res.stories)) {
         apiStoriesMap.clear();
         res.stories.forEach((s: StoryItem) => {
-          if (s?.id) apiStoriesMap.set(s.id, s);
+          if (s?.id) {
+            allowedStoryIds.add(s.id);
+            apiStoriesMap.set(s.id, s);
+          }
         });
+        for (const [id, story] of localStoriesMap) {
+          if (String(story.userId || story.ownerId || story.authorId || '') !== currentStoryViewerId && !allowedStoryIds.has(id)) localStoriesMap.delete(id);
+        }
         emitMerged();
       }
     })
@@ -11162,6 +11174,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
 
   const unsubSocket = realtimeSocket.subscribeToStoriesUpdates((story) => {
     if (story?.id) {
+      allowedStoryIds.add(story.id);
       wsStoriesMap.set(story.id, story);
       emitMerged();
     }
@@ -11253,7 +11266,10 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
         const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
         localStoriesMap.clear();
         parsed.forEach((s) => {
-          if (s?.id) localStoriesMap.set(s.id, s);
+          if (s?.id && String(s.userId || s.ownerId || s.authorId || '') === currentStoryViewerId) {
+            allowedStoryIds.add(s.id);
+            localStoriesMap.set(s.id, s);
+          }
         });
       } catch {}
       emitMerged();
@@ -12472,6 +12488,8 @@ export function subscribeToForumPosts(
   let rtdbForumStats: Record<string, any> = {};
   const localForumMap = new Map<string, ForumPost>();
   const apiForumMap = new Map<string, ForumPost>();
+  const allowedForumIds = new Set<string>();
+  const currentForumViewerId = String(auth?.currentUser?.uid || '');
   const wsForumMap = new Map<string, ForumPost>();
   const rtdbFeedMap = new Map<string, ForumPost>();
   const fsForumMap = new Map<string, ForumPost>();
@@ -12534,7 +12552,8 @@ export function subscribeToForumPosts(
     const combined = new Map<string, ForumPost>();
     [localForumMap, apiForumMap, wsForumMap, rtdbFeedMap, fsForumMap].forEach((src) => {
       src.forEach((p, id) => {
-        if (!p || !id || deleted.has(id) || isForumPostExpired(p, nowTs)) return;
+        if (!p || !id || deleted.has(id) || isForumPostExpired(p, nowTs) ||
+            (String(p.authorId || '') !== currentForumViewerId && !allowedForumIds.has(id))) return;
         const prev = combined.get(id);
         combined.set(id, {
           ...(prev || {}),
@@ -12559,7 +12578,10 @@ export function subscribeToForumPosts(
     const raw = localStorage.getItem(LOCAL_FORUM_KEY);
     const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
     parsed.forEach((p) => {
-      if (p?.id) localForumMap.set(p.id, p);
+      if (p?.id && String(p.authorId || '') === currentForumViewerId) {
+        allowedForumIds.add(p.id);
+        localForumMap.set(p.id, p);
+      }
     });
   } catch {}
   emitMerged();
@@ -12570,8 +12592,14 @@ export function subscribeToForumPosts(
       if (res?.ok && Array.isArray(res.posts)) {
         apiForumMap.clear();
         res.posts.forEach((p: ForumPost) => {
-          if (p?.id) apiForumMap.set(p.id, p);
+          if (p?.id) {
+            allowedForumIds.add(p.id);
+            apiForumMap.set(p.id, p);
+          }
         });
+        for (const [id, post] of localForumMap) {
+          if (String(post.authorId || '') !== currentForumViewerId && !allowedForumIds.has(id)) localForumMap.delete(id);
+        }
         emitMerged();
       }
     })
@@ -12579,6 +12607,7 @@ export function subscribeToForumPosts(
 
   const unsubSocket = realtimeSocket.subscribeToForumUpdates((post) => {
     if (post?.id) {
+      allowedForumIds.add(post.id);
       wsForumMap.set(post.id, post);
       emitMerged();
     }
@@ -12730,7 +12759,10 @@ export function subscribeToForumPosts(
         const parsed: ForumPost[] = raw ? JSON.parse(raw) : [];
         localForumMap.clear();
         parsed.forEach((p) => {
-          if (p?.id) localForumMap.set(p.id, p);
+          if (p?.id && String(p.authorId || '') === currentForumViewerId) {
+            allowedForumIds.add(p.id);
+            localForumMap.set(p.id, p);
+          }
         });
       } catch {}
       emitMerged();
