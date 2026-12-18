@@ -15966,7 +15966,7 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'friend_request',
   'friend_accept',
   'friend_reject',
-  'ludo_invite'
+  'ludo_invite',
   'promotion',
   'broadcast',
   'admin_notice',
