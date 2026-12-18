@@ -1313,10 +1313,9 @@ wss.on('connection', (ws: WebSocket) => {
                 request: normalized
               });
             }
-            broadcastToAll({
-              type: 'NEW_FRIEND_REQUEST',
-              request: normalized
-            });
+            // The recipient is delivered directly above. Offline recipients receive
+            // the persisted request on USER_REGISTER; do not broadcast private requests
+            // to every connected user (which also caused duplicate notifications).
           }
           break;
         }
@@ -1726,9 +1725,8 @@ wss.on('connection', (ws: WebSocket) => {
               type: 'LUDO_INVITE',
               invite
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_INVITE', invite }, ws);
-            }
+            // Invitations are private. Offline delivery is handled by the persisted
+            // invite record and must never fall back to a broadcast to every user.
           }
           break;
         }
@@ -1740,9 +1738,8 @@ wss.on('connection', (ws: WebSocket) => {
               type: 'LUDO_ACCEPT',
               accept
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_ACCEPT', accept }, ws);
-            }
+            // Acceptance is sent only to the host; the match subscription reconciles
+            // state if the host reconnects.
           }
           break;
         }
