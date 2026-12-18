@@ -1399,6 +1399,10 @@ wss.on('connection', (ws: WebSocket) => {
         case 'ADMIN_ACTION': {
           if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { targetUserId, updates } = payload;
+          if (!isSocketOwner(ws) && updates && ['owner', 'super_admin'].includes(String(updates.role || ''))) {
+            rejectUnauthorized(ws, 'OWNER_ROLE_CHANGE_ONLY');
+            break;
+          }
           if (targetUserId && updates) {
             const current = usersStore.get(targetUserId) || {
               id: targetUserId,
@@ -1779,6 +1783,10 @@ wss.on('connection', (ws: WebSocket) => {
         case 'PROMOTION_ANNOUNCED': {
           if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const promotion = payload?.promotion || payload;
+          if (!isSocketOwner(ws) && ['owner', 'super_admin'].includes(String(promotion?.newRole || ''))) {
+            rejectUnauthorized(ws, 'OWNER_ROLE_CHANGE_ONLY');
+            break;
+          }
           if (promotion && promotion.userId) {
             const target = usersStore.get(promotion.userId);
             if (target) {
