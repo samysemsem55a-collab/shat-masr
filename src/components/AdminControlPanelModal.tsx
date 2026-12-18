@@ -16,7 +16,6 @@ import {
   ShieldAlert,
   Flag,
   Trash2,
-  EyeOff,
   Activity,
   Server,
   Database,
@@ -32,7 +31,6 @@ import {
   Minus,
   Upload,
   Users,
-  Maximize2,
   Radio,
   Image as ImageIcon,
   Gift,
@@ -70,7 +68,6 @@ import {
   broadcastOwnerAnnouncement,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
-import { realtimeSocket } from '../services/realtimeSocket';
 import { isUserAdminOrOwner, PRIMARY_OWNER_EMAIL, VIP_TIERS } from '../data/seedData';
 import { getRankDisplayMeta, isPaidMembershipRole } from '../utils/userRanks';
 import { compressImageFile } from '../utils/imageCompression';
@@ -541,13 +538,13 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Section-scoped user reports listener
   useEffect(() => {
-    if (!isOpen || !isAdminOrOwner || activeSection !== 'user_reports') return;
+    if (!isOpen || !isPrimaryOwner || activeSection !== 'user_reports') return;
     const unsubReports = subscribeToUserReports((reports) => {
       setUserReports(reports);
       setHasLoadedReportsTab(true);
     });
     return () => unsubReports();
-  }, [isOpen, isAdminOrOwner, activeSection]);
+  }, [isOpen, isPrimaryOwner, activeSection]);
 
   // Live Backups count & list listener while panel is open (Primary Owner Only)
   useEffect(() => {
