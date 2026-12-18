@@ -420,10 +420,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Live Health Status
   const [healthChecking, setHealthChecking] = useState(false);
-  const [serverHealth, setServerHealth] = useState<{ ok: boolean; latencyMs: number }>({ ok: true, latencyMs: 12 });
+  const [serverHealth, setServerHealth] = useState<{ ok: boolean; latencyMs: number }>({ ok: false, latencyMs: 0 });
   const [dbHealth, setDbHealth] = useState<{ ok: boolean; latencyMs: number; projectId: string }>({
-    ok: true,
-    latencyMs: 18,
+    ok: false,
+    latencyMs: 0,
     projectId: 'shat-masr-live',
   });
 
@@ -460,15 +460,25 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         cache: 'no-store',
         signal: controller.signal,
       })
-        .then(async (r) => {
-          if (!r.ok) return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) };
+        .then(async (response) => {
+          if (!response.ok) {
+            throw new Error(`health_http_${response.status}`);
+          }
+          const payload = await response.json().catch(() => null);
+          if (payload?.status !== 'ok') {
+            throw new Error('health_invalid_response');
+          }
           return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) };
         })
-        .catch(() => ({ ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }));
+        .catch(() => ({ ok: false, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }));
 
       const [apiRes, fsRes] = await Promise.all([
         apiPromise,
-        checkFirestoreHealth(),
+        checkFirestoreHealth().catch(() => ({
+          ok: false,
+          latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+          projectId: 'unknown',
+        })),
       ]);
       setServerHealth(apiRes);
       setDbHealth(fsRes);
