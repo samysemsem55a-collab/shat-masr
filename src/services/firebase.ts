@@ -8552,14 +8552,16 @@ export async function sendDirectMessage(
       status: 'sent',
     };
     try {
-      await set(ref(rtdb, `privateMessages/${convId}/${newMsg.id}`), rtdbMsgPayload);
-      rtdbSucceeded = true;
+      const messageRef = ref(rtdb, `privateMessages/${convId}/${newMsg.id}`);
+      const writeResult = await rtdbRunTransaction(messageRef, (current) => current === null ? rtdbMsgPayload : undefined);
+      rtdbSucceeded = writeResult.committed || writeResult.snapshot.exists();
+      // Count unread only when this message ID is first created; retries/duplicate transports are idempotent.
+      if (writeResult.committed) {
+        await rtdbRunTransaction(ref(rtdb, `user_direct_chats/${userId2}/${convId}/unreadCount`), (cur) => (Number(cur) || 0) + 1).catch(() => {});
+      }
     } catch (e) {
       rtdbErr = e;
     }
-
-    rtdbRunTransaction(ref(rtdb, `user_direct_chats/${userId2}/${convId}/unreadCount`), (cur) => (Number(cur) || 0) + 1)
-      .catch(() => {});
     update(ref(rtdb, `user_direct_chats/${userId2}/${convId}`), {
       chatId: convId,
       peerId: userId1,
@@ -8594,26 +8596,17 @@ export async function sendDirectMessage(
   if (db) {
     try {
       const parentDocRef = doc(db, 'privateChats', convId);
-      const batch = writeBatch(db);
-      batch.set(
-        parentDocRef,
-        {
+      const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
+      await runTransaction(db, async (tx) => {
+        const existingMessage = await tx.get(msgDocRef);
+        if (existingMessage.exists()) return;
+        tx.set(parentDocRef, {
           chatId: convId,
           participants: [userId1, userId2].sort(),
           participantDetails: {
-            [userId1]: {
-              id: userId1,
-              name: safeSenderName,
-              avatar: safeSenderAvatar
-            },
+            [userId1]: { id: userId1, name: safeSenderName, avatar: safeSenderAvatar },
             ...(message.recipientName || message.recipientAvatar
-              ? {
-                  [userId2]: {
-                    id: userId2,
-                    name: safeRecipientName,
-                    avatar: safeRecipientAvatar
-                  }
-                }
+              ? { [userId2]: { id: userId2, name: safeRecipientName, avatar: safeRecipientAvatar } }
               : {})
           },
           lastMessage: encPreview.slice(0, 2000),
@@ -8625,26 +8618,21 @@ export async function sendDirectMessage(
           [`unread_${userId1}`]: 0,
           [`unread_${userId2}`]: increment(1),
           updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      );
-
-      const msgDocRef = doc(db, 'privateChats', convId, 'messages', newMsg.id);
-      batch.set(msgDocRef, {
-        ...cleanEncryptedDbPayload,
-        senderId: newMsg.senderId,
-        recipientId: userId2,
-        receiverId: userId2,
-        senderName: safeSenderName,
-        text: encContent.slice(0, 2500),
-        content: encContent.slice(0, 2500),
-        read: false,
-        chatId: convId,
-        createdAtMs: now,
-        createdAt: serverTimestamp()
+        }, { merge: true });
+        tx.set(msgDocRef, {
+          ...cleanEncryptedDbPayload,
+          senderId: newMsg.senderId,
+          recipientId: userId2,
+          receiverId: userId2,
+          senderName: safeSenderName,
+          text: encContent.slice(0, 2500),
+          content: encContent.slice(0, 2500),
+          read: false,
+          chatId: convId,
+          createdAtMs: now,
+          createdAt: serverTimestamp()
+        });
       });
-
-      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `privateChats/${convId}/messages/${newMsg.id}`);
       if (!rtdbSucceeded) {
