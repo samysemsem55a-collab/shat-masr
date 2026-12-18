@@ -463,7 +463,7 @@ export default function App() {
         const parsed: Room[] = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const defaultMap = new Map(INITIAL_ROOMS.map((r) => [r.id, r]));
-          const nonPrivate = parsed.filter((r) => r && r.id && !r.isPrivate && !r.isClosed);
+          const nonPrivate = parsed.filter((r) => r && r.id && r.id !== 'room_egypt2' && !r.isPrivate && !r.isClosed);
           for (const def of INITIAL_ROOMS) {
             if (!nonPrivate.some((r) => r.id === def.id)) {
               nonPrivate.unshift(def);
@@ -2009,11 +2009,11 @@ export default function App() {
         const defaultMap = new Map(INITIAL_ROOMS.map((r) => [r.id, r]));
         const mergedMap = new Map<string, Room>();
         for (const r of prev) {
-          if (!r?.id || closedIds.has(r.id)) continue;
+          if (!r?.id || r.id === 'room_egypt2' || closedIds.has(r.id)) continue;
           mergedMap.set(r.id, r);
         }
         for (const cr of createdRooms) {
-          if (!cr?.id || closedIds.has(cr.id) || cr.isClosed) continue;
+          if (!cr?.id || cr.id === 'room_egypt2' || closedIds.has(cr.id) || cr.isClosed) continue;
           const existing = mergedMap.get(cr.id);
           mergedMap.set(cr.id, {
             ...cr,
@@ -4744,9 +4744,7 @@ export default function App() {
   // Custom rooms continue to keep their own independent background.
   const handleUpdateRoomBackground = (roomId: string, backgroundTheme: string) => {
     const normalized = backgroundTheme && backgroundTheme !== 'default' ? backgroundTheme : undefined;
-    const targetRoomIds = OFFICIAL_PUBLIC_ROOM_IDS.has(roomId)
-      ? ['room_egypt', 'room_egypt2']
-      : [roomId];
+    const targetRoomIds = [roomId];
     const targetIds = new Set(targetRoomIds);
     setRooms((prev) =>
       prev.map((r) => (targetIds.has(r.id) ? { ...r, backgroundTheme: normalized } : r))
@@ -6148,6 +6146,25 @@ export default function App() {
               totalActiveUsersCount={trulyOnlineUsers.length}
               registeredUsersCount={authoritativeRegisteredCount}
               cumulativeVisitorsCount={cumulativeVisitorsCount}
+              ludoPanel={!isLudoFullWindowOpen ? (
+                <LudoGamePanel
+                  currentUser={currentUser}
+                  allOnlineUsers={trulyOnlineUsers}
+                  onUpdateCoins={(coins) => handleUpdateUserBalance(coins, currentUser.earningsEgp)}
+                  onOpenWallet={openWallet}
+                  externalLudoMatchRef={acceptedLudoMatchRef}
+                  onConsumeExternalLudoMatchRef={() => setAcceptedLudoMatchRef(null)}
+                  externalQuickInviteUser={quickLudoInviteUser}
+                  onConsumeExternalQuickInviteUser={() => setQuickLudoInviteUser(null)}
+                  externalStartRequest={pendingLudoStartRequest}
+                  onConsumeExternalStartRequest={() => setPendingLudoStartRequest(null)}
+                  onOpenPrivateMessages={openMessagesDrawer}
+                  unreadPrivateCount={totalUnreadMessagesCount}
+                  onOpenUserProfile={(u) => setSelectedProfileUser(u)}
+                  onInviteCreatedRoom={(ref) => registerWatchedLudoRoom(ref.hostId, ref.matchId)}
+                  reconcileEpoch={reconcileEpoch}
+                />
+              ) : null}
               onOpenOnlineUsers={openOnlineUsers}
               onOpenAllMembers={() => {
                 closeAllModals();
