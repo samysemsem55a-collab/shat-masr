@@ -966,7 +966,7 @@ export const LudoGamePanel: React.FC<LudoGamePanelProps> = ({
             window.dispatchEvent(new CustomEvent('shatmasr:ludo_requeue'));
           }
         } else {
-          toast.info('غادر اللاعب قبل بدء اللعب');
+          toast.info('غادر صديقك لعبة اللودو 🎲');
         }
       }
       return;
