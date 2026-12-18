@@ -3281,7 +3281,6 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
                     { id: 'room_egypt', label: 'غرفة مصر 1' },
-                    { id: 'room_egypt2', label: 'غرفة مصر 2' },
                   ].map((r) => (
                     <button
                       key={r.id}
