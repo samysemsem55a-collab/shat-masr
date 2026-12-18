@@ -11181,7 +11181,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     const raw = localStorage.getItem(LOCAL_STORIES_KEY);
     const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
     parsed.forEach((s) => {
-      if (s?.id && String(s.userId || s.ownerId || s.authorId || '') === currentStoryViewerId) {
+      if (s?.id && String(s.userId || (s as any).ownerId || (s as any).authorId || '') === currentStoryViewerId) {
         allowedStoryIds.add(s.id);
         localStoriesMap.set(s.id, s);
       }
@@ -11304,7 +11304,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
         const parsed: StoryItem[] = raw ? JSON.parse(raw) : [];
         localStoriesMap.clear();
         parsed.forEach((s) => {
-          if (s?.id && String(s.userId || s.ownerId || s.authorId || '') === currentStoryViewerId) {
+          if (s?.id && String(s.userId || (s as any).ownerId || (s as any).authorId || '') === currentStoryViewerId) {
             allowedStoryIds.add(s.id);
             localStoriesMap.set(s.id, s);
           }
