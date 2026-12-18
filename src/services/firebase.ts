@@ -1659,25 +1659,7 @@ export function subscribeToRoomPublicMessageCount(
   const unsubDelete = realtimeSocket.subscribeToRoomMessageDeleted(roomId, () => {
     scheduleRefresh(150);
   });
-  const unsubRealtimeMsg = realtimeSocket.subscribeToRoom(roomId, (msg) => {
-    if (!msg || msg.isPrivate || msg.type === 'private') return;
-    const socketMessageId = String(msg.id || msg.tempId || msg.clientId || '');
-    if (!socketMessageId) return;
-    const normalizedMessage = {
-      ...msg,
-      id: socketMessageId,
-      roomId,
-      timestamp: Number(msg.timestamp || msg.createdAt) || getServerNowMs(),
-      createdAt: Number(msg.createdAt || msg.timestamp) || getServerNowMs(),
-    } as Message;
-    // Deliver the WebSocket event directly to the active room stream; do not wait
-    // for a Firestore/RTDB refresh before connected users see the public message.
-    rtdbMsgsMap.set(socketMessageId, normalizedMessage);
-    const clientKey = normalizedMessage.tempId || normalizedMessage.clientId;
-    if (clientKey) localMsgsMap.delete(clientKey);
-    emitMerged();
-    if (msg.type !== 'join' && msg.type !== 'system_welcome') scheduleRefresh(450);
-  });
+
 
   return () => {
     disposed = true;
@@ -1685,7 +1667,6 @@ export function subscribeToRoomPublicMessageCount(
     if (unsubLatest) unsubLatest();
     unsubPurge();
     unsubDelete();
-    unsubRealtimeMsg();
   };
 }
 
@@ -11171,7 +11152,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
     const merged = new Map<string, StoryItem>();
     [localStoriesMap, apiStoriesMap, wsStoriesMap, rtdbFeedMap, fsStoriesMap].forEach((src) => {
       src.forEach((s, id) => {
-        const ownerId = String(s?.userId || s?.ownerId || s?.authorId || '');
+        const ownerId = String(s?.userId || (s as any)?.ownerId || (s as any)?.authorId || '');
         if (!s || !id || deleted.has(id) || (ownerId !== currentStoryViewerId && !allowedStoryIds.has(id))) return;
         const expiresAt = typeof s.expiresAt === 'number' ? s.expiresAt : ((s.createdAt || now) + STORY_TTL_MS);
         if (expiresAt <= now) return;
@@ -11220,7 +11201,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
           }
         });
         for (const [id, story] of localStoriesMap) {
-          if (String(story.userId || story.ownerId || story.authorId || '') !== currentStoryViewerId && !allowedStoryIds.has(id)) localStoriesMap.delete(id);
+          if (String(story.userId || (story as any).ownerId || (story as any).authorId || '') !== currentStoryViewerId && !allowedStoryIds.has(id)) localStoriesMap.delete(id);
         }
         emitMerged();
       }
