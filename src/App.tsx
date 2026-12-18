@@ -64,7 +64,7 @@ import {
 } from './services/consentService';
 
 import { User, Room, Message, GiftItem, VipTier, SpeakerSeat, FriendRequest, DailyMission, UnreadSenderSummary, ForumPost, StoryItem, Friend } from './types/chat';
-import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, isGuestUser, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL, saveCompactUserToStorage } from './data/seedData';
+import { INITIAL_ROOMS, getOrCreateUser, isUserAdminOrOwner, isUserAdmin, isGuestUser, hasCompletedMandatoryProfile, PRIMARY_OWNER_EMAIL, saveCompactUserToStorage } from './data/seedData';
 import {
   readSavedNotificationBgPresetId,
   saveNotificationBgPresetId,
@@ -2135,7 +2135,7 @@ export default function App() {
   // Visitors counter is bound live to total registered/guest users directory (allUsers.length).
 
   // Lightweight Owner/Admin real-time pending decision listener (Payments/VIP upgrades + User Reports)
-  const isCurrentAdminOrOwner = isUserAdminOrOwner(currentUser);
+  const isCurrentAdminOrOwner = isUserAdminOrOwner(currentUser) || isUserAdmin(currentUser);
   useEffect(() => {
     if (!isProfileReady || !isCurrentAdminOrOwner) {
       setOwnerPendingSummary({
