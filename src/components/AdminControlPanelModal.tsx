@@ -104,7 +104,8 @@ export type AdminPanelTab =
   | 'reports'
   | 'secret_pms'
   | 'backups'
-  | 'trials_referrals';
+  | 'trials_referrals'
+  | 'ai_bots';
 
 interface AdminUserRowProps {
   user: User;
@@ -1341,24 +1342,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     [usersList]
   );
 
-  const unifiedOnlineCount = useMemo(
-    () => (typeof onlineUsersCount === 'number' ? onlineUsersCount : onlineMembersCount),
-    [onlineUsersCount, onlineMembersCount]
-  );
-  const unifiedTotalUsersCount = useMemo(
-    () => Math.max(usersList.length, cumulativeVisitorsCount ?? 0),
-    [usersList.length, cumulativeVisitorsCount]
-  );
+  const unifiedOnlineCount = Math.max(0, Number(onlineUsersCount) || 0);
+  // These are the same App-level live counters used by the main screen.
+  const unifiedTotalUsersCount = Math.max(0, Number(registeredUsersCount) || 0);
   const unifiedVisitorCount = Math.max(0, Number(cumulativeVisitorsCount) || 0);
-  const unifiedUpgradedMembersCount = useMemo(() => {
-    if (usersList.length > 0 && usersList.length >= (cumulativeVisitorsCount ?? 0)) {
-      return privilegedMembersCount;
-    }
-    return Math.max(
-      0,
-      typeof registeredUsersCount === 'number' ? registeredUsersCount : privilegedMembersCount
-    );
-  }, [usersList.length, cumulativeVisitorsCount, privilegedMembersCount, registeredUsersCount]);
+  const unifiedUpgradedMembersCount = unifiedTotalUsersCount;
 
   const openSectionModal = useCallback((tab: AdminPanelTab) => {
     setActiveTab(tab);
@@ -1460,6 +1448,13 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         headerGradient: 'from-purple-50 via-white to-fuchsia-50 border-purple-200 text-purple-950',
         icon: <Gift className="w-5 h-5 text-purple-600" />,
       },
+      ai_bots: {
+        title: 'البوتات الذكية',
+        subtitle: 'إدارة تشغيل المساعدين وحد الإيقاف التلقائي عند زيادة الأعضاء الحقيقيين',
+        headerGradient: 'from-violet-50 via-white to-fuchsia-50 border-violet-200 text-violet-950',
+        badgeText: `${aiBotsSelected.length} بوت مفعّل`,
+        icon: <Radio className="w-5 h-5 text-violet-600" />,
+      },
     };
     return map;
   }, [
@@ -1471,6 +1466,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     unifiedOnlineCount,
     secretThreads.length,
     backupsList.length,
+    aiBotsSelected.length,
   ]);
 
   const renderUsersDirectorySection = () => (
@@ -2233,7 +2229,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4"
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4"
           dir="rtl"
         >
           <motion.div
@@ -2242,7 +2238,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[96dvh] max-h-[96dvh] sm:h-auto sm:max-h-[96dvh] text-slate-900"
+            className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] max-h-[92dvh] min-h-0 text-slate-900"
           >
         {/* Header + Live Health Strip */}
         <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
@@ -2522,7 +2518,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         </div>
 
         {/* Main Content Layout: Quick Admin Tools + Unified Users Directory */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4 bg-slate-50/50">
           {/* Quick Broadcast & Room Purge God Mode Controls */}
           <div className="bg-white border border-slate-200 p-3.5 rounded-2xl space-y-3 shadow-xs">
             <form onSubmit={handleSendBroadcast} className="space-y-2">
@@ -2756,7 +2752,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               e.stopPropagation();
               setSectionModalTab(null);
             }}
-            className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4"
+            className="fixed inset-0 z-[1010] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4"
             dir="rtl"
           >
             <motion.div
@@ -2846,7 +2842,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               )}
 
               {/* Scrollable Section Body */}
-              <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4 bg-slate-50/50">
                 {renderSectionContent(sectionModalTab)}
               </div>
 
