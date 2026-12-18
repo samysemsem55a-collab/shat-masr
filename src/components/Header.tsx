@@ -109,7 +109,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, []);
 
   const isEffectiveOnline = isBrowserOnline && currentUser.status !== 'offline';
-  const isOwner = isUserAdminOrOwner(currentUser);
+  const isOwner = isUserAdminOrOwner(currentUser) || currentUser.role === 'owner';
   const rankMeta = getRankDisplayMeta(currentUser.role, currentUser.vipBadge);
   const isPrivileged = hasPrivilegedRank(currentUser.role);
 
