@@ -11355,42 +11355,6 @@ export async function createStory(
     expiresAt: now + STORY_TTL_MS,
   }).catch(() => {});
 
-  // Single-source friend notification for newly published story with deterministic dedupeKey
-  if (rtdb) {
-    (async () => {
-      try {
-        const [canonSnap, legacySnap] = await Promise.all([
-          get(ref(rtdb!, `friends/${user.id}`)).catch(() => null),
-          get(ref(rtdb!, `users/${user.id}/friends`)).catch(() => null),
-        ]);
-        const friendIds = new Set<string>();
-        [canonSnap?.val(), legacySnap?.val()].forEach((val) => {
-          if (val && typeof val === 'object') {
-            Object.entries(val).forEach(([k, v]: [string, any]) => {
-              const fid = String(v?.friendId || v?.id || k || '').trim();
-              if (fid && fid !== user.id) friendIds.add(fid);
-            });
-          }
-        });
-        const storyMsg =
-          payload.mediaType === 'image'
-            ? `نشر ${story.userName} قصة مصورة جديدة 📸`
-            : `نشر ${story.userName} قصة جديدة ✨`;
-        friendIds.forEach((fid) => {
-          sendUserRealtimeNotification({
-            targetUserId: fid,
-            actorId: user.id,
-            actorName: story.userName,
-            actorAvatar: story.userAvatar,
-            kind: 'story',
-            message: storyMsg,
-            refId: id,
-            dedupeKey: `story_${id}`,
-          }).catch(() => {});
-        });
-      } catch {}
-    })();
-  }
   return story;
 }
 
