@@ -2866,7 +2866,6 @@ function applyMutualFriendAccept(
   const resolvedPacket = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status: 'accepted', userId, friendId };
   if (userId) sendToUser(userId, resolvedPacket);
   if (friendId) sendToUser(friendId, resolvedPacket);
-  broadcastToAll(resolvedPacket);
 }
 
 function applyMutualFriendRemove(userId: string, friendId: string) {
@@ -2896,10 +2895,6 @@ function applyMutualFriendRemove(userId: string, friendId: string) {
   sendToUser(userId, updA);
   sendToUser(friendId, remB);
   sendToUser(friendId, updB);
-  broadcastToAll(remA);
-  broadcastToAll(remB);
-  broadcastToAll(updA);
-  broadcastToAll(updB);
 }
 
 function notifyGroupMembers(memberIds: string[], packet: any) {
