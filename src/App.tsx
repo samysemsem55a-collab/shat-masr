@@ -5921,7 +5921,8 @@ export default function App() {
       </div>
 
       {/* 0. Global Admin Animated News Ticker Bar (scrolls left-to-right above header) */}
-      {activeAdminTicker &&
+      {!isAdminOpen &&
+        activeAdminTicker &&
         activeAdminTicker.active &&
         activeAdminTicker.text &&
         activeAdminTicker.id !== dismissedTickerId &&
