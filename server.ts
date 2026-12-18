@@ -1763,7 +1763,7 @@ wss.on('connection', (ws: WebSocket) => {
                 }
               }
             }
-            if (deliveredCount === 0) {
+            if (deliveredCount === 0 && (!Array.isArray(targetUserIds) || targetUserIds.length === 0)) {
               broadcastToAll(packet, ws);
             }
           }
@@ -2462,15 +2462,11 @@ function applyMutualFriendAccept(
     sendToUser(friendId, peerPacket);
     sendToUser(userId, acceptForUser);
     sendToUser(friendId, acceptForPeer);
-    broadcastToAll(userPacket);
-    broadcastToAll(peerPacket);
-    broadcastToAll(acceptForPeer);
   }
 
   const resolvedPacket = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status: 'accepted', userId, friendId };
   if (userId) sendToUser(userId, resolvedPacket);
   if (friendId) sendToUser(friendId, resolvedPacket);
-  broadcastToAll(resolvedPacket);
 }
 
 function applyMutualFriendRemove(userId: string, friendId: string) {
@@ -2500,10 +2496,6 @@ function applyMutualFriendRemove(userId: string, friendId: string) {
   sendToUser(userId, updA);
   sendToUser(friendId, remB);
   sendToUser(friendId, updB);
-  broadcastToAll(remA);
-  broadcastToAll(remB);
-  broadcastToAll(updA);
-  broadcastToAll(updB);
 }
 
 function notifyGroupMembers(memberIds: string[], packet: any) {
