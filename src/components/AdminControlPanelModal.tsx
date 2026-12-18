@@ -76,7 +76,7 @@ import {
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
 import { isUserAdminOrOwner, isUserAdmin, PRIMARY_OWNER_EMAIL, VIP_TIERS } from '../data/seedData';
-import { getRankDisplayMeta, isPaidMembershipRole } from '../utils/userRanks';
+import { getRankDisplayMeta, isPaidMembershipRole, isStrictPaidVipRole } from '../utils/userRanks';
 import { compressImageFile } from '../utils/imageCompression';
 import { isUserTrulyOnline, getServerNowMs } from '../utils/presenceStatus';
 import { AvatarWithFrame } from './AvatarWithFrame';
@@ -2207,7 +2207,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     return renderUsersDirectorySection();
   };
 
-  // Strict Security Gate (placed after all hooks to preserve React hook call order)
+  // Rebuilt single-screen administration workspace. Existing section actions and data handlers remain intact.
   return (
     <AnimatePresence>
       {isOpen && isAdminOrOwner && (
@@ -2217,644 +2217,110 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4"
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-2 sm:p-4"
           dir="rtl"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 30 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] max-h-[92dvh] min-h-0 text-slate-900"
+            className="w-full max-w-7xl h-[94dvh] max-h-[94dvh] min-h-0 rounded-3xl overflow-hidden border border-slate-200 bg-slate-50 text-slate-900 shadow-2xl flex flex-col"
           >
-        {/* Header + Live Health Strip */}
-        <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
-          <div className="p-3.5 sm:p-4 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-b border-purple-200/80 dark:border-amber-400/25 text-[#2A1747] dark:text-amber-50 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-white/75 dark:bg-white/10 border border-purple-200/80 dark:border-amber-300/30 flex items-center justify-center text-purple-700 dark:text-amber-300 shadow-xs shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-sm sm:text-base font-black text-[#2A1747] dark:text-amber-100 truncate">
-                    لوحة تحكم الإدارة والمالك
-                  </h3>
-                  {isPrimaryOwner && (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 border border-amber-200 text-[10px] font-black shadow-2xs">
-                      👑 المالك الحصري (God Mode)
-                    </span>
-                  )}
+            <header className="shrink-0 bg-gradient-to-l from-[#21143D] via-[#35205B] to-[#5A3A75] text-white px-4 py-3 sm:px-5 sm:py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-6 h-6 text-amber-300" />
                 </div>
-                <p className="text-[11px] text-purple-800/80 dark:text-amber-200/85 truncate font-semibold">
-                  إدارة الأعضاء، مراجعة البلاغات الواردة، شحنات InstaPay، ومراقبة صحة النظام
-                </p>
-              </div>
-            </div>
-
-            <button
-              onClick={onClose}
-              className="p-2 rounded-full text-[#2A1747] dark:text-amber-50 bg-white/75 dark:bg-white/15 hover:bg-white dark:hover:bg-white/25 border border-purple-200/70 dark:border-white/15 transition-colors shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="px-3.5 sm:px-4 py-2">
-
-          {/* Live Health Status Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-black text-slate-700 flex items-center gap-1">
-                <Activity className="w-3.5 h-3.5 text-indigo-600" />
-                حالة النظام الحية (Real-time):
-              </span>
-
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold border ${
-                  serverHealth.ok
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : healthChecking
-                    ? 'bg-amber-50 border-amber-200 text-amber-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-700'
-                }`}
-              >
-                <Server className="w-3 h-3" />
-                <span>
-                  API:{' '}
-                  {serverHealth.ok
-                    ? `متصل (${serverHealth.latencyMs}ms)`
-                    : healthChecking
-                    ? 'جاري الفحص...'
-                    : 'تعذر الاتصال • اضغط فحص'}
-                </span>
-              </span>
-
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold border ${
-                  dbHealth.ok
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-amber-50 border-amber-200 text-amber-800'
-                }`}
-              >
-                <Database className="w-3 h-3" />
-                <span>
-                  Firestore:{' '}
-                  {dbHealth.ok
-                    ? `متصل مباشر • ${dbHealth.projectId} (${dbHealth.latencyMs}ms)`
-                    : `مزامنة نشطة (${dbHealth.projectId})`}
-                </span>
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={runHealthChecks}
-              disabled={healthChecking}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-[10px] active:scale-95 transition"
-            >
-              <RefreshCw className={`w-3 h-3 ${healthChecking ? 'animate-spin' : ''}`} />
-              <span>فحص الآن</span>
-            </button>
-          </div>
-
-          {/* Unified Platform Stats Strip (Exact Unified Counters From Single Authoritative Source) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-            <div className="px-3.5 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 flex items-center justify-between gap-3">
-              <span className="font-bold text-emerald-800 whitespace-nowrap">المتصلون الآن</span>
-              <span className="font-black text-base tabular-nums text-emerald-700">
-                {unifiedOnlineCount.toLocaleString()}
-              </span>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 flex items-center justify-between gap-3">
-              <span className="font-bold text-indigo-800 whitespace-nowrap">إجمالي الأعضاء</span>
-              <span className="font-black text-base tabular-nums text-indigo-700">
-                {unifiedUpgradedMembersCount.toLocaleString()}
-              </span>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center justify-between gap-3">
-              <span className="font-bold text-amber-900 whitespace-nowrap">إجمالي الزوار</span>
-              <span className="font-black text-base tabular-nums text-amber-700">
-                {unifiedVisitorCount.toLocaleString()}
-              </span>
-            </div>
-          </div>
-          </div>
-        </div>
-
-        {/* Action Notice Banner */}
-        {actionNotice && (
-          <div className="bg-emerald-50 border-b border-emerald-200 text-emerald-800 px-4 py-2 text-xs font-black flex items-center justify-center gap-2 shrink-0">
-            <Check className="w-4 h-4 text-emerald-600 stroke-[3]" />
-            <span>{actionNotice}</span>
-          </div>
-        )}
-
-        {/* Large Touch-Friendly Section Switcher Grid (grid-cols-2 on mobile, opens dedicated section modal) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 bg-slate-100 border-b border-slate-200 text-xs font-bold shrink-0">
-          <button
-            type="button"
-            onClick={() => openSectionModal('users')}
-            className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-              sectionModalTab === 'users'
-                ? 'bg-indigo-600 text-white border-indigo-600 font-black'
-                : 'bg-white hover:bg-indigo-50/70 text-slate-800 border-slate-200 font-black'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <Users className={`w-4 h-4 shrink-0 ${sectionModalTab === 'users' ? 'text-white' : 'text-indigo-600'}`} />
-              <span className="leading-tight">كل الأعضاء</span>
-            </span>
-            <span className={`px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums shrink-0 ${
-              sectionModalTab === 'users' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-            }`}>
-              {unifiedTotalUsersCount.toLocaleString()}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSectionModal('user_reports')}
-            className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-              sectionModalTab === 'user_reports'
-                ? 'bg-rose-600 text-white border-rose-600 font-black'
-                : 'bg-white hover:bg-rose-50/70 text-slate-800 border-slate-200 font-black'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <Flag className={`w-4 h-4 shrink-0 ${sectionModalTab === 'user_reports' ? 'text-white' : 'text-rose-600'}`} />
-              <span className="leading-tight">البلاغات الواردة</span>
-            </span>
-            {pendingReportsCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black animate-pulse tabular-nums shrink-0">
-                {pendingReportsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSectionModal('payments')}
-            className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-              sectionModalTab === 'payments'
-                ? 'bg-amber-600 text-white border-amber-600 font-black'
-                : 'bg-white hover:bg-amber-50/70 text-slate-800 border-slate-200 font-black'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <Coins className={`w-4 h-4 shrink-0 ${sectionModalTab === 'payments' ? 'text-white' : 'text-amber-600'}`} />
-              <span className="leading-tight">شحنات InstaPay</span>
-            </span>
-            {pendingPaymentsCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black animate-pulse tabular-nums shrink-0">
-                {pendingPaymentsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSectionModal('bad_words')}
-            className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-              sectionModalTab === 'bad_words'
-                ? 'bg-rose-700 text-white border-rose-700 font-black'
-                : 'bg-white hover:bg-rose-50/70 text-slate-800 border-slate-200 font-black'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <ShieldAlert className={`w-4 h-4 shrink-0 ${sectionModalTab === 'bad_words' ? 'text-white' : 'text-rose-500'}`} />
-              <span className="leading-tight">فلترة الكلمات</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSectionModal('reports')}
-            className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-              sectionModalTab === 'reports'
-                ? 'bg-cyan-700 text-white border-cyan-700 font-black'
-                : 'bg-white hover:bg-cyan-50/70 text-slate-800 border-slate-200 font-black'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <TrendingUp className={`w-4 h-4 shrink-0 ${sectionModalTab === 'reports' ? 'text-white' : 'text-cyan-600'}`} />
-              <span className="leading-tight">تقرير النشاط</span>
-            </span>
-          </button>
-
-          {isPrimaryOwner && (
-            <>
-              <button
-                type="button"
-                onClick={() => openSectionModal('secret_pms')}
-                className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-                  sectionModalTab === 'secret_pms'
-                    ? 'bg-slate-900 text-amber-300 border-slate-900 font-black'
-                    : 'bg-slate-900/95 hover:bg-slate-800 text-amber-300 border-slate-800 font-black'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="leading-tight">الفاحص السري للخاص</span>
-                </span>
-              </button>
-
-              {isPrimaryOwner && (
-                <button
-                  type="button"
-                  onClick={() => openSectionModal('ai_bots')}
-                  className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${sectionModalTab === 'ai_bots' ? 'bg-violet-700 text-white border-violet-700 font-black' : 'bg-white hover:bg-violet-50 text-slate-800 border-slate-200 font-black'}`}
-                >
-                  <span className="flex items-center gap-2"><Radio className="w-4 h-4 text-violet-600" /><span>البوتات الذكية</span></span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => openSectionModal('backups')}
-                className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-                  sectionModalTab === 'backups'
-                    ? 'bg-emerald-700 text-white border-emerald-700 font-black'
-                    : 'bg-white hover:bg-emerald-50/70 text-slate-800 border-slate-200 font-black'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <HardDrive className={`w-4 h-4 shrink-0 ${sectionModalTab === 'backups' ? 'text-white' : 'text-emerald-600'}`} />
-                  <span className="leading-tight">النسخ الاحتياطي</span>
-                </span>
-                <span className={`px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums shrink-0 ${
-                  sectionModalTab === 'backups' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                }`}>
-                  {backupsList.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openSectionModal('trials_referrals')}
-                className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-                  sectionModalTab === 'trials_referrals'
-                    ? 'bg-purple-700 text-white border-purple-700 font-black'
-                    : 'bg-white hover:bg-purple-50/70 text-slate-800 border-slate-200 font-black'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <Gift className={`w-4 h-4 shrink-0 ${sectionModalTab === 'trials_referrals' ? 'text-white' : 'text-purple-600'}`} />
-                  <span className="leading-tight">التجارب والإحالات</span>
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-
-        {/* Main Content Layout: Quick Admin Tools + Unified Users Directory */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4 bg-slate-50/50">
-          {/* Quick Broadcast & Room Purge God Mode Controls */}
-          <div className="bg-white border border-slate-200 p-3.5 rounded-2xl space-y-3 shadow-xs">
-            <form onSubmit={handleSendBroadcast} className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-black text-amber-700">
-                <Megaphone className="w-4 h-4 text-amber-600" />
-                <span>إرسال تعميم إداري فوري لغرفتي مصر 1 ومصر 2:</span>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={broadcastText}
-                  onChange={(e) => setBroadcastText(e.target.value)}
-                  placeholder="اكتب رسالة الإعلان الإداري لتظهر لجميع الأعضاء لحظياً..."
-                  className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-xs rounded-xl shadow active:scale-95 transition-all shrink-0 cursor-pointer"
-                >
-                  بث الآن 📢
-                </button>
-              </div>
-            </form>
-
-            {isPrimaryOwner && (
-              <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-black text-rose-700">
-                    أدوات التنظيف الفوري للمالك (God Mode Purge):
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handlePurgeRoom('room_egypt', 'غرفة مصر 1')}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-black flex items-center gap-1 active:scale-95 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>تفريغ غرفة مصر 1 🧹</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePurgeRoom('room_egypt2', 'غرفة مصر 2')}
-                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-black flex items-center gap-1 active:scale-95 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>تفريغ غرفة مصر 2 🧹</span>
-                    </button>
-                  </div>
+                <div className="min-w-0">
+                  <h3 className="font-black text-base sm:text-lg truncate">مركز إدارة شات مصر</h3>
+                  <p className="text-[11px] sm:text-xs text-white/70 truncate">لوحة موحدة • إدارة مباشرة • تحديث لحظي</p>
                 </div>
-
-                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2">
-                  <input
-                    type="text"
-                    value={appUpdateMsg}
-                    onChange={(e) => setAppUpdateMsg(e.target.value)}
-                    placeholder="رسالة تحديث اختيارية (مثال: يتوفر تحديث جديد الآن مع ميزات رائعة)..."
-                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await pushAppUpdateNotice(currentUser.name, appUpdateMsg);
-                      setAppUpdateMsg('');
-                      showNotification('تم إرسال إشعار تحديث التطبيق لجميع المتواجدين الآن! 🚀');
-                    }}
-                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-[11px] font-black flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>إرسال إشعار تحديث للتطبيق 🚀</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const next = !remoteNotifsEnabled;
-                      setRemoteNotifsEnabled(next);
-                      await setRemoteUpdateNotificationsEnabled(next);
-                      showNotification(
-                        next
-                          ? 'تم تفعيل شريط إشعارات التحديث للأعضاء 🔔'
-                          : 'تم إيقاف شريط إشعارات التحديث للأعضاء 🔕'
-                      );
-                    }}
-                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center justify-center gap-1 shrink-0 cursor-pointer transition ${
-                      remoteNotifsEnabled
-                        ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                    }`}
-                  >
-                    <span>{remoteNotifsEnabled ? 'إيقاف إشعار التحديث 🔕' : 'تفعيل إشعار التحديث 🔔'}</span>
-                  </button>
-                </div>
+                {isPrimaryOwner && <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-amber-300 text-slate-950 text-[10px] font-black">المالك 👑</span>}
               </div>
-            )}
+              <button type="button" onClick={onClose} aria-label="إغلاق لوحة الإدارة" className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center shrink-0">
+                <X className="w-5 h-5" />
+              </button>
+            </header>
 
-            {/* Global Animated Admin News Ticker Control (All Admins & Owner) */}
-            <div className="pt-2.5 border-t border-slate-100 space-y-2">
+            <div className="shrink-0 p-3 sm:p-4 bg-white border-b border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-black text-indigo-800">
-                  <Radio className="w-4 h-4 text-indigo-600" />
-                  <span>شريط الأخبار المتحرك (أعلى الشاشة للجميع):</span>
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+                  <Activity className="w-4 h-4 text-indigo-600" />
+                  <span>حالة الخدمات</span>
+                  <span className={`px-2 py-1 rounded-full border ${serverHealth.ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>API: {serverHealth.ok ? `متصل ${serverHealth.latencyMs}ms` : 'غير متصل'}</span>
+                  <span className={`px-2 py-1 rounded-full border ${dbHealth.ok ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>Firestore: {dbHealth.ok ? 'متصل' : 'مزامنة / فحص مطلوب'}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTickerCategory('promotion');
-                      setTickerText('🎉 تهانينا! تم ترقية [اسم العضو] إلى رتبة [الرتبة] في شات مصر 👑✨');
-                    }}
-                    className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-black cursor-pointer"
-                  >
-                    قالب ترقية 👑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTickerCategory('announcement');
-                      setTickerText('📢 إعلان إداري: نرحب بجميع أعضاء وزوار شات مصر، نتمنى لكم وقتاً ممتعاً!');
-                    }}
-                    className="px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-black cursor-pointer"
-                  >
-                    قالب إعلان 📢
-                  </button>
-                  {activeAdminTicker && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await stopAdminTicker();
-                        setActiveAdminTicker(null);
-                        showNotification('تم إيقاف شريط الأخبار المتحرك ⏹️');
-                      }}
-                      className="px-2.5 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-black cursor-pointer"
-                    >
-                      إيقاف الشريط ⏹️
-                    </button>
-                  )}
+                <button type="button" onClick={runHealthChecks} disabled={healthChecking} className="min-h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-black flex items-center gap-2 disabled:opacity-50">
+                  <RefreshCw className={`w-3.5 h-3.5 ${healthChecking ? 'animate-spin' : ''}`} /> فحص الاتصال
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-2.5 py-3">
+                  <div className="text-[10px] sm:text-xs font-bold text-emerald-800">متصلون الآن</div>
+                  <div className="text-lg sm:text-xl font-black text-emerald-700 tabular-nums">{unifiedOnlineCount.toLocaleString()}</div>
+                </div>
+                <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-2.5 py-3">
+                  <div className="text-[10px] sm:text-xs font-bold text-indigo-800">أعضاء الرتب المدفوعة</div>
+                  <div className="text-lg sm:text-xl font-black text-indigo-700 tabular-nums">{unifiedUpgradedMembersCount.toLocaleString()}</div>
+                </div>
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-2.5 py-3">
+                  <div className="text-[10px] sm:text-xs font-bold text-amber-800">زوار لأول مرة</div>
+                  <div className="text-lg sm:text-xl font-black text-amber-700 tabular-nums">{unifiedVisitorCount.toLocaleString()}</div>
                 </div>
               </div>
-
-              {activeAdminTicker && (
-                <div className="px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-[11px] font-bold text-indigo-900 flex items-center justify-between gap-2">
-                  <span className="truncate">الشريط النشط حالياً: {activeAdminTicker.text}</span>
-                  <span className="text-[10px] text-indigo-600 shrink-0">بواسطة {activeAdminTicker.senderName || 'الإدارة'}</span>
-                </div>
-              )}
-
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!tickerText.trim() || isPublishingTicker) return;
-                  setIsPublishingTicker(true);
-                  try {
-                    const created = await publishAdminTicker({
-                      text: tickerText.trim(),
-                      category: tickerCategory,
-                      senderName: currentUser.name,
-                      durationMinutes: tickerDurationMin,
-                    });
-                    setActiveAdminTicker(created);
-                    setTickerText('');
-                    showNotification('تم نشر شريط الأخبار المتحرك لجميع المتواجدين ✨');
-                  } finally {
-                    setIsPublishingTicker(false);
-                  }
-                }}
-                className="flex flex-col sm:flex-row gap-2"
-              >
-                <input
-                  type="text"
-                  value={tickerText}
-                  onChange={(e) => setTickerText(e.target.value)}
-                  placeholder="اكتب نص الخبر أو الترقية ليتحرك من اليسار لليمين أعلى التطبيق..."
-                  className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
-                />
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <select
-                    value={tickerCategory}
-                    onChange={(e) => setTickerCategory(e.target.value as 'promotion' | 'announcement' | 'alert')}
-                    aria-label="تصنيف الشريط"
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-800"
-                  >
-                    <option value="promotion">ترقية 👑</option>
-                    <option value="announcement">إعلان 📢</option>
-                    <option value="alert">تنبيه ⚠️</option>
-                  </select>
-                  <select
-                    value={tickerDurationMin}
-                    onChange={(e) => setTickerDurationMin(Number(e.target.value))}
-                    aria-label="مدة الشريط"
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 text-[11px] font-bold text-slate-800"
-                  >
-                    <option value={15}>15 دقيقة</option>
-                    <option value={60}>ساعة واحدة</option>
-                    <option value={360}>6 ساعات</option>
-                    <option value={1440}>24 ساعة</option>
-                    <option value={0}>دائم</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={!tickerText.trim() || isPublishingTicker}
-                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 disabled:opacity-50 text-white text-[11px] font-black shadow-xs active:scale-95 transition cursor-pointer shrink-0"
-                  >
-                    نشر الشريط ✨
-                  </button>
-                </div>
-              </form>
             </div>
-          </div>
 
-          {renderUsersDirectorySection()}
-        </div>
+            {actionNotice && (
+              <div className="shrink-0 px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-emerald-800 text-xs font-black flex items-center gap-2">
+                <Check className="w-4 h-4" /> {actionNotice}
+              </div>
+            )}
 
-        {/* Footer */}
-        <div className="p-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-600 shrink-0">
-          <span className="flex items-center gap-1.5 font-bold">
-            <ShieldCheck className="w-4 h-4 text-amber-500" />
-            <span>نظام الإدارة الفوري لـ شات مصر — تحكم كامل ولحظي</span>
-          </span>
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors cursor-pointer"
-          >
-            إغلاق
-          </button>
-        </div>
-          </motion.div>
+            <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+              <nav aria-label="أقسام الإدارة" className="shrink-0 md:w-64 bg-white md:border-l border-slate-200 p-2 md:p-3 overflow-x-auto md:overflow-y-auto">
+                <div className="flex md:flex-col gap-2 min-w-max md:min-w-0">
+                  {Object.entries(sectionMeta).map(([tab, meta]) => {
+                    const key = tab as AdminPanelTab;
+                    if (!isPrimaryOwner && (key === 'secret_pms' || key === 'backups' || key === 'trials_referrals' || key === 'ai_bots')) return null;
+                    const selected = activeSection === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => { setActiveTab(key); setSectionModalTab(key); setSelectedThread(null); }}
+                        aria-current={selected ? 'page' : undefined}
+                        className={`min-h-11 md:min-h-[50px] px-3 py-2 rounded-xl border flex items-center gap-2 text-right text-xs font-black transition-colors ${selected ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}`}
+                      >
+                        <span className="shrink-0">{meta.icon}</span>
+                        <span className="whitespace-nowrap md:whitespace-normal md:flex-1">{meta.title}</span>
+                        {selected && <span className="hidden md:inline-block w-1.5 h-1.5 rounded-full bg-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
 
-        {/* Independent Section Modal (Opens directly when clicking any of the 8 admin section buttons) */}
-        {sectionModalTab && (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              setSectionModalTab(null);
-            }}
-            className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4"
-            dir="rtl"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 14 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 10 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] max-h-[92dvh] min-h-0 text-slate-900"
-            >
-              {/* Section Modal Header */}
-              <div
-                className={`px-3.5 sm:px-4 py-3 bg-gradient-to-l border-b flex items-center justify-between gap-2 shrink-0 ${sectionMeta[sectionModalTab].headerGradient}`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${
-                      sectionModalTab === 'secret_pms'
-                        ? 'bg-slate-800 border-slate-700'
-                        : 'bg-white border-slate-200 shadow-2xs'
-                    }`}
-                  >
-                    {sectionMeta[sectionModalTab].icon}
-                  </div>
+              <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50">
+                <div className="shrink-0 px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm sm:text-base font-black truncate">
-                        {sectionMeta[sectionModalTab].title}
-                      </h4>
-                      {sectionMeta[sectionModalTab].badgeText && (
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-black tabular-nums ${
-                            sectionModalTab === 'secret_pms'
-                              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
-                              : 'bg-white/90 text-slate-800 border border-slate-200'
-                          }`}
-                        >
-                          {sectionMeta[sectionModalTab].badgeText}
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className={`text-[11px] truncate font-semibold ${
-                        sectionModalTab === 'secret_pms' ? 'text-slate-300' : 'text-slate-600'
-                      }`}
-                    >
-                      {sectionMeta[sectionModalTab].subtitle}
-                    </p>
+                    <h4 className="font-black text-sm text-slate-900 truncate">{sectionMeta[activeSection].title}</h4>
+                    <p className="text-[11px] text-slate-500 truncate">{sectionMeta[activeSection].subtitle}</p>
                   </div>
+                  {sectionMeta[activeSection].badgeText && <span className="shrink-0 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[10px] font-black">{sectionMeta[activeSection].badgeText}</span>}
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSectionModalTab(null)}
-                    className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                      sectionModalTab === 'secret_pms'
-                        ? 'bg-white/10 hover:bg-white/20 text-white border-white/20'
-                        : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
-                    }`}
-                  >
-                    <ArrowRight className="w-4 h-4" />
-                    <span className="hidden sm:inline">العودة للوحة الإدارة</span>
-                    <span className="sm:hidden">رجوع</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSectionModalTab(null)}
-                    aria-label="إغلاق القسم"
-                    className={`p-2.5 rounded-full border transition cursor-pointer ${
-                      sectionModalTab === 'secret_pms'
-                        ? 'bg-white/10 hover:bg-white/20 text-white border-white/20'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                <div key={activeSection} className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 pb-[calc(5rem+env(safe-area-inset-bottom))]">
+                  {renderSectionContent(activeSection)}
                 </div>
-              </div>
+              </main>
+            </div>
 
-              {/* Action Notice Banner inside Section Modal */}
-              {actionNotice && (
-                <div className="bg-emerald-50 border-b border-emerald-200 text-emerald-800 px-4 py-2 text-xs font-black flex items-center justify-center gap-2 shrink-0">
-                  <Check className="w-4 h-4 text-emerald-600 stroke-[3]" />
-                  <span>{actionNotice}</span>
-                </div>
-              )}
-
-              {/* Scrollable Section Body */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4 bg-slate-50/50">
-                {renderSectionContent(sectionModalTab)}
-              </div>
-
-              {/* Section Modal Footer */}
-              <div className="p-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2 text-xs shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSectionModalTab(null)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-black text-xs flex items-center gap-1.5 transition cursor-pointer active:scale-95"
-                >
-                  <ArrowRight className="w-4 h-4" />
-                  <span>العودة للوحة الإدارة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSectionModalTab(null)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition cursor-pointer"
-                >
-                  إغلاق
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
+            <footer className="shrink-0 px-4 py-2.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2 text-[10px] sm:text-xs text-slate-500">
+              <span className="font-bold">شات مصر • مركز التحكم الإداري</span>
+              <button type="button" onClick={onClose} className="min-h-9 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black">إغلاق اللوحة</button>
+            </footer>
+          </motion.div>
 
         {/* Full Member Control Modal (Sibling outside transformed motion card — zero overlap) */}
         {selectedMember && (
