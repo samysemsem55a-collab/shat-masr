@@ -3047,17 +3047,29 @@ app.post('/api/owner/moderation', requireHttpOwner, (req: Request, res: Response
   });
 });
 
-app.post('/api/ludo/award-coins', (req: Request, res: Response) => {
-  const { matchId, awardedCoins } = req.body || {};
-  if (!matchId) {
-    return res.status(400).json({ success: false, error: 'معرف المباراة مطلوب' });
+app.post('/api/ludo/award-coins', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+  const { matchId } = req.body || {};
+  if (!matchId) return res.status(400).json({ success: false, error: 'معرف المباراة مطلوب' });
+  const matchEntry = Array.from(ludoMatchesMap.entries()).find(([, value]) => String(value?.id || '') === String(matchId));
+  if (!matchEntry) return res.status(404).json({ success: false, error: 'المباراة غير موجودة' });
+  const [matchKey, match] = matchEntry;
+  const winnerSeat = Array.isArray(match.seats) ? match.seats.find((seat: any) => seat?.color === match.winnerColor && seat?.playerType === 'human') : null;
+  const winnerId = String(winnerSeat?.userId || '');
+  if (match.status !== 'finished' || !winnerId || winnerId !== identity.uid) {
+    return res.status(403).json({ success: false, error: 'المكافأة متاحة للفائز الموثق فقط' });
   }
-  const amount = Math.max(50, Math.min(2000, Number(awardedCoins) || 150));
-  return res.json({
-    success: true,
-    alreadyAwarded: false,
-    awardedCoins: amount,
-  });
+  if (match.coinsAwarded === true) {
+    return res.json({ success: true, alreadyAwarded: true, awardedCoins: Number(match.coinsAwardedAmount) || 150 });
+  }
+  const amount = 150;
+  const user = usersStore.get(identity.uid) || { id: identity.uid, name: 'عضو', role: 'member', coins: 0 };
+  const nextCoins = Math.max(0, Number(user.coins) || 0) + amount;
+  usersStore.set(identity.uid, { ...user, coins: nextCoins });
+  const updatedMatch = { ...match, coinsAwarded: true, coinsAwardedAmount: amount, updatedAt: Date.now() };
+  ludoMatchesMap.set(matchKey, updatedMatch);
+  sendToUser(identity.uid, { type: 'ADMIN_EVENT', targetUserId: identity.uid, updates: { coins: nextCoins } });
+  return res.json({ success: true, alreadyAwarded: false, awardedCoins: amount, nextCoins });
 });
 
 // Admin News Ticker Endpoints
@@ -3938,14 +3950,18 @@ app.post('/api/stories/:storyId/comments', requireHttpIdentity, (req: Request, r
 });
 
 // 6. Notifications APIs
-app.get('/api/notifications/:userId', (req: Request, res: Response) => {
+app.get('/api/notifications/:userId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = req.params.userId;
+  if (identity.uid !== userId) return res.status(403).json({ ok: false, error: 'FORBIDDEN' });
   res.json({ ok: true, notifications: notificationsStoreMap.get(userId) || [] });
 });
 
-app.post('/api/notifications/send', (req: Request, res: Response) => {
+app.post('/api/notifications/send', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const notif = req.body?.notification || req.body;
   if (!notif?.targetUserId) return res.status(400).json({ ok: false });
+  if (String(notif.actorId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'NOTIFICATION_ACTOR_MISMATCH' });
   const uid = notif.targetUserId;
   const list = notificationsStoreMap.get(uid) || [];
   list.unshift(notif);
