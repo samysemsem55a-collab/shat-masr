@@ -230,7 +230,6 @@
     "friendRequests": {
       "$toUid": {
         ".read": "auth != null && auth.uid === $toUid",
-        ".write": "auth != null && auth.uid === $toUid",
         ".indexOn": [
           "timestamp",
           "createdAt",
@@ -238,6 +237,7 @@
           "status"
         ],
         "$requestId": {
+          ".write": "auth != null && (auth.uid === $toUid || (newData.child('fromUid').val() === auth.uid && !data.exists()))",
           ".validate": "newData.val() === null || ((newData.hasChild('fromUid') || newData.hasChild('senderId') || newData.hasChild('fromId')) && (!newData.hasChild('fromName') || (newData.child('fromName').isString() && newData.child('fromName').val().length <= 160)) && (!newData.hasChild('status') || (newData.child('status').isString() && newData.child('status').val().length <= 32)))"
         }
       }
