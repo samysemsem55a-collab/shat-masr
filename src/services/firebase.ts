@@ -11603,7 +11603,7 @@ export function subscribeToStoryComments(
 
   if (commentsMap.size > 0) emitComments(false);
 
-  fetch(`/api/stories/${encodeURIComponent(storyId)}/comments`)
+  fetchWithFirebaseAuth(`/api/stories/${encodeURIComponent(storyId)}/comments`)
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok && Array.isArray(res.comments) && res.comments.length > 0) {
@@ -11728,7 +11728,7 @@ export async function addStoryComment(
     }
   } catch {}
 
-  fetch(`/api/stories/${encodeURIComponent(storyId)}/comments`, {
+  fetchWithFirebaseAuth(`/api/stories/${encodeURIComponent(storyId)}/comments`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ comment })
@@ -11810,7 +11810,7 @@ export async function deleteStory(storyId: string): Promise<void> {
     set(ref(rtdb, `app_config/stories_feed/${storyId}`), null).catch(() => {});
     set(ref(rtdb, `app_config/story_stats/${storyId}`), null).catch(() => {});
   }
-  fetch(`/api/stories/${encodeURIComponent(storyId)}`, { method: 'DELETE' }).catch(() => {});
+  fetchWithFirebaseAuth(`/api/stories/${encodeURIComponent(storyId)}`, { method: 'DELETE' }).catch(() => {});
   if (db) {
     try {
       const viewersSnap = await getDocs(collection(db, 'stories', storyId, 'viewers')).catch(() => null);
