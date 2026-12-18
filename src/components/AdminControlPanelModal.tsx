@@ -1325,18 +1325,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     [nowServerMs]
   );
 
-  const onlineMembersCount = useMemo(() => {
-    if (Array.isArray(onlineUsersList)) {
-      const onlineIds = new Set(onlineUsersList.filter((u) => u?.id).map((u) => u.id));
-      return usersList.filter((u) => onlineIds.has(u.id)).length;
-    }
-    return usersList.filter((u) => isUserTrulyOnline(u, nowServerMs)).length;
-  }, [usersList, onlineUsersList, nowServerMs]);
-
-  const privilegedMembersCount = useMemo(
-    () => usersList.filter((u) => isPrivilegedAccount(u)).length,
-    [usersList, isPrivilegedAccount]
-  );
   const restrictedMembersCount = useMemo(
     () => usersList.filter((u) => isMemberBannedNow(u) || Boolean(u.isMuted)).length,
     [usersList]
