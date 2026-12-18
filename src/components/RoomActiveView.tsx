@@ -517,7 +517,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               className="inline-flex items-center align-middle ml-1.5 text-[13px] cursor-pointer hover:underline max-w-[68%] shrink-0"
             >
               {nameOrnaments.prefix && <span className="ml-0.5 shrink-0">{nameOrnaments.prefix}</span>}
-              <span className={`${senderNameClass} truncate py-[1px]`}>{msg.senderName || 'عضو شات مصر'}</span>
+              <span className={`${senderNameClass} truncate py-[1px] ${(msg.senderName || '').trim() === 'المارد' ? 'al-mared-cairo-shimmer' : ''}`}>{msg.senderName || 'عضو شات مصر'}</span>
               {nameOrnaments.suffix && <span className="mr-0.5 shrink-0">{nameOrnaments.suffix}</span>}
             </button>
 
