@@ -501,6 +501,46 @@ class RealtimeSocketManager {
 
       case 'NEW_MESSAGE': {
         const { roomId, message } = action;
+        // Derive the room-card preview from the primary message event itself.
+        // This avoids waiting for a separate summary broadcast and keeps every
+        // connected lobby in sync as soon as the message arrives.
+        if (
+          roomId &&
+          message &&
+          !message.isPrivate &&
+          message.type !== 'private' &&
+          message.type !== 'system_welcome' &&
+          message.type !== 'join'
+        ) {
+          const previewContent =
+            message.type === 'gift' && message.gift?.name
+              ? `🎁 أرسل ${message.gift.name}`
+              : message.type === 'voice'
+              ? '🎤 رسالة صوتية'
+              : message.type === 'image'
+              ? '📷 صورة'
+              : message.type === 'video'
+              ? '🎬 فيديو'
+              : message.type === 'sticker'
+              ? `${message.stickerEmoji || ''} ${message.stickerLabel || 'ملصق'}`.trim()
+              : String(message.content || message.text || '');
+          if (previewContent) {
+            const nextSummary = {
+              senderName: message.senderName || 'عضو',
+              content: previewContent.slice(0, 120),
+              type: message.type,
+              timestamp: Number(message.timestamp) || Date.now()
+            };
+            const previous = this.latestRoomLastMessages[roomId];
+            if (!previous || nextSummary.timestamp >= previous.timestamp) {
+              this.latestRoomLastMessages = {
+                ...this.latestRoomLastMessages,
+                [roomId]: nextSummary
+              };
+              this.allRoomLastMessageListeners.forEach(cb => cb({ ...this.latestRoomLastMessages }));
+            }
+          }
+        }
         const listeners = this.messageListeners.get(roomId);
         if (listeners) {
           listeners.forEach(cb => cb(message));
