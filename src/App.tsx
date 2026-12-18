@@ -2803,7 +2803,6 @@ export default function App() {
         .filter(r => r.status === 'pending')
         .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
       setPendingFriendRequests(pending);
-      const pendingIds = new Set(pending.map((r) => r.id));
       // Keep request IDs marked as handled across overlapping RTDB/Firestore/socket snapshots.
       // Removing them merely because one source briefly omits a request caused repeated alerts.
       if (pending.length > 0) {
