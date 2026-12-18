@@ -2123,7 +2123,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4"
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-1 sm:p-4"
           dir="rtl"
         >
           <motion.div
@@ -2132,7 +2132,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-slate-900"
+            className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col min-h-0 max-h-[calc(100dvh-8px)] sm:max-h-[92vh] text-slate-900"
           >
         {/* Header + Live Health Strip */}
         <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
@@ -2403,7 +2403,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         </div>
 
         {/* Main Content Layout: Quick Admin Tools + Unified Users Directory */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [webkit-overflow-scrolling:touch] p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
           {/* Quick Broadcast & Room Purge God Mode Controls */}
           <div className="bg-white border border-slate-200 p-3.5 rounded-2xl space-y-3 shadow-xs">
             <form onSubmit={handleSendBroadcast} className="space-y-2">
