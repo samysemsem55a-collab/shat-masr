@@ -5518,7 +5518,7 @@ export default function App() {
       {/* Live Floating Top Notification Banners (Global Join, DM Notice, Friend Request, App Update) */}
       <div
         dir="rtl"
-        className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[calc(100%-1.5rem)] max-w-md flex flex-col gap-2 pointer-events-none"
+        className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[calc(100%-1.5rem)] max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain flex flex-col gap-2 pointer-events-none [scrollbar-width:none]"
       >
         <AnimatePresence initial={false}>
           {/* Silent Firestore App Version Update Banner (non-blocking unless forceUpdate; once per version) */}
