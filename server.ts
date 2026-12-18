@@ -1470,7 +1470,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'CALL_SIGNAL': {
           const { targetUserId, signal } = payload || {};
           if (targetUserId && signal) {
-            sendToUser(targetUserId, {
+            const delivered = sendToUser(targetUserId, {
               type: 'CALL_SIGNAL',
               signal
             });
@@ -1484,7 +1484,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'CONSENT_SIGNAL': {
           const { targetUserId, kind, payload: consentPayload } = payload || {};
           if (targetUserId && kind && consentPayload) {
-            sendToUser(targetUserId, {
+            const delivered = sendToUser(targetUserId, {
               type: 'CONSENT_SIGNAL',
               kind,
               payload: consentPayload
@@ -1721,7 +1721,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'LUDO_INVITE': {
           const { targetUserId, invite } = payload || {};
           if (targetUserId && invite) {
-            const delivered = sendToUser(targetUserId, {
+            sendToUser(targetUserId, {
               type: 'LUDO_INVITE',
               invite
             });
