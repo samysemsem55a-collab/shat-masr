@@ -1250,6 +1250,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'SET_PINNED_MESSAGE': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId, pinnedMessage } = payload;
           if (!roomId) return;
           if (pinnedMessage && pinnedMessage.content) {
@@ -1279,6 +1280,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'UPDATE_ROOM_BACKGROUND': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId, backgroundTheme } = payload || {};
           if (!roomId) return;
           const normalized = typeof backgroundTheme === 'string' && backgroundTheme.trim() && backgroundTheme !== 'default'
@@ -1897,6 +1899,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'APP_UPDATE_NOTICE': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { version, message, pushedBy } = payload || {};
           latestAppUpdateNotice = {
             version: String(version || `v${Date.now()}`),
@@ -2064,6 +2067,7 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'ROOM_CLOSED': {
+          if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
           const { roomId, closedBy, reason } = payload || {};
           if (roomId) {
             roomOccupants.delete(roomId);
