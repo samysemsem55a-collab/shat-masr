@@ -316,14 +316,6 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Owner-enforced desert wallpaper for both official public/global chat rooms.
-  // Persisting through RTDB makes the same background appear for every member/device.
-  useEffect(() => {
-    if (!isUserAdminOrOwner(currentUser)) return;
-    setRoomBackgroundTheme('room_egypt', 'desert_owner_global').catch(() => {});
-    setRoomBackgroundTheme('room_egypt2', 'desert_owner_global').catch(() => {});
-  }, [currentUser.id, currentUser.role]);
-
   const toggleDarkMode = useCallback(() => {
     setIsDarkMode((prev) => {
       const next = !prev;
@@ -4757,16 +4749,23 @@ export default function App() {
     setRooms(rooms.map((r) => (r.id === activeRoom.id ? updated : r)));
   };
 
-  // Update Custom Room Background Theme (Room Managers)
+  // Apply the owner's selected wallpaper to both official public rooms.
+  // Custom rooms continue to keep their own independent background.
   const handleUpdateRoomBackground = (roomId: string, backgroundTheme: string) => {
     const normalized = backgroundTheme && backgroundTheme !== 'default' ? backgroundTheme : undefined;
+    const targetRoomIds = OFFICIAL_PUBLIC_ROOM_IDS.has(roomId)
+      ? ['room_egypt', 'room_egypt2']
+      : [roomId];
+    const targetIds = new Set(targetRoomIds);
     setRooms((prev) =>
-      prev.map((r) => (r.id === roomId ? { ...r, backgroundTheme: normalized } : r))
+      prev.map((r) => (targetIds.has(r.id) ? { ...r, backgroundTheme: normalized } : r))
     );
     setActiveRoom((prev) =>
-      prev && prev.id === roomId ? { ...prev, backgroundTheme: normalized } : prev
+      prev && targetIds.has(prev.id) ? { ...prev, backgroundTheme: normalized } : prev
     );
-    setRoomBackgroundTheme(roomId, normalized || 'default');
+    targetRoomIds.forEach((targetId) => {
+      setRoomBackgroundTheme(targetId, normalized || 'default').catch(() => {});
+    });
   };
 
   // Toggle Room Lock State (Room Managers)
