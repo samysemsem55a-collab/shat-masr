@@ -590,10 +590,19 @@ export const ownerReviewReportedConversation = onRequest({ cors: true }, async (
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    const messages = messagesSnap.docs.reverse().map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
+    const messages = messagesSnap.docs.reverse().map((messageDoc) => {
+      const data = messageDoc.data();
+      const createdAtMs = data.createdAt && typeof data.createdAt.toMillis === "function"
+        ? data.createdAt.toMillis()
+        : Number(data.createdAtMs || data.timestamp) || 0;
+      return {
+        ...data,
+        id: messageDoc.id,
+        createdAt: createdAtMs,
+        createdAtMs,
+        timestamp: Number(data.timestamp) || createdAtMs,
+      };
+    });
 
     res.status(200).json({
       success: true,
