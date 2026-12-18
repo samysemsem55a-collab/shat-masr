@@ -2864,7 +2864,7 @@ export default function App() {
     ) => {
       if (!friendId || friendId === currentUser.id) return;
       const bucket = Math.floor((dedupBaseTs || Date.now()) / 8000);
-      const dedupKey = `${friendId}_${bucket}`;
+      const dedupKey = `friend_accept_${friendId}`;
       if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
       seenFriendAcceptKeysRef.current.add(dedupKey);
       sounds.playFriendAccept();
