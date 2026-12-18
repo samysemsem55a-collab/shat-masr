@@ -7998,10 +7998,6 @@ export function subscribeToDirectMessages(
   const unsubGlobalDmSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, cId) => {
     ingestSocketDm(msg, cId);
   });
-  const unsubReconnectDm = realtimeSocket.subscribeToReconnectSuccess(() => {
-    seedDmFromRest();
-  });
-
   // 3. WebSocket instant DM read receipt sync
   const unsubReadSocket = realtimeSocket.subscribeToDirectMessagesRead(convId, (messageIds) => {
     let changed = false;
@@ -8080,7 +8076,6 @@ export function subscribeToDirectMessages(
     disposed = true;
     unsubConvSocket();
     unsubGlobalDmSocket();
-    unsubReconnectDm();
     unsubReadSocket();
     if (rtdbUnsub) rtdbUnsub();
     if (firestoreUnsub) firestoreUnsub();
@@ -13776,7 +13771,6 @@ export function subscribeToOwnerPendingItems(
     if (unsubFsPay) unsubFsPay();
     if (unsubRtdbPay) unsubRtdbPay();
     if (unsubFsReports) unsubFsReports();
-    unsubWsReports();
     liveChatBus?.removeEventListener('message', handleBus);
   };
 }
@@ -16399,7 +16393,7 @@ export async function callOwnerModerationApi(params: {
   };
 
   try {
-    const idToken = await auth.currentUser.getIdToken(true);
+    const idToken = await currentUser.getIdToken(true);
     let endpointRes: { res: Response; data: any } | null = null;
     try {
       endpointRes = await postJsonEndpoint('/api/owner/moderation', idToken, params);
@@ -16465,7 +16459,8 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
   nextCoins?: number;
   error?: string;
 }> {
-  if (!auth?.currentUser) {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
     return { success: false, error: 'يتطلب توثيق حساب Google لاستلام كوينز الفوز من السيرفر' };
   }
   const postLudoJson = async (url: string, idToken: string) => {
@@ -16475,7 +16470,7 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ ...params, userId: auth!.currentUser!.uid }),
+      body: JSON.stringify({ ...params, userId: currentUser.uid }),
     });
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (!ct.includes('application/json')) {
