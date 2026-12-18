@@ -519,10 +519,10 @@ class RealtimeSocketManager {
         identity = action.eventId || '';
         break;
       case 'FORUM_UPDATED':
-        identity = post?.id ? `${post.id}:${post.updatedAt || post.updatedAtMs || post.createdAtMs || post.createdAt || ''}` : '';
+        identity = post?.id ? `${post.id}:${post.updatedAt || post.updatedAtMs || JSON.stringify(post)}` : '';
         break;
       case 'STORIES_UPDATED':
-        identity = story?.id ? `${story.id}:${story.updatedAt || story.updatedAtMs || story.createdAtMs || story.createdAt || ''}` : '';
+        identity = story?.id ? `${story.id}:${story.updatedAt || story.updatedAtMs || JSON.stringify(story)}` : '';
         break;
       case 'ADMIN_EVENT':
         identity = action.targetUserId && action.updates
