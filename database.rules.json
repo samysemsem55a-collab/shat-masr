@@ -87,8 +87,24 @@
       }
     },
     "typing": {
-      ".read": true,
-      ".write": "auth != null"
+      ".read": false,
+      ".write": false,
+      "rooms": {
+        ".read": true,
+        "$roomId": {
+          "$userId": {
+            ".write": "auth != null && auth.uid === $userId"
+          }
+        }
+      },
+      "private": {
+        "$convId": {
+          ".read": "auth != null && ($convId.beginsWith(auth.uid + '_') || $convId.endsWith('_' + auth.uid))",
+          "$userId": {
+            ".write": "auth != null && auth.uid === $userId"
+          }
+        }
+      }
     },
     "private_typing": {
       "$convId": {
@@ -334,26 +350,26 @@
       }
     },
     "moderation": {
-      ".read": true,
+      ".read": false,
       ".write": false,
       "broadcasts": {
         ".read": true,
-        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')"
+        ".write": "auth != null && auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true"
       },
       "banned_words": {
         ".read": true,
-        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')"
+        ".write": "auth != null && auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true"
       },
       "promotions": {
         ".read": true,
-        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')",
+        ".write": "auth != null && auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true",
         ".indexOn": [
           "createdAt"
         ]
       },
       "admin_logs": {
-        ".read": true,
-        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')",
+        ".read": "auth != null && auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true",
         ".indexOn": [
           "timestamp",
           "createdAtMs"
