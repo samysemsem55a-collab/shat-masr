@@ -11147,7 +11147,7 @@ export function subscribeToActiveStories(onUpdate: (stories: StoryItem[]) => voi
   } catch {}
   emitMerged();
 
-  fetch('/api/stories')
+  fetchWithFirebaseAuth('/api/stories')
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok && Array.isArray(res.stories)) {
@@ -11339,7 +11339,7 @@ export async function createStory(
     } catch {}
   }
 
-  fetch('/api/stories', {
+  fetchWithFirebaseAuth('/api/stories', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ story })
@@ -12564,7 +12564,7 @@ export function subscribeToForumPosts(
   } catch {}
   emitMerged();
 
-  fetch('/api/forum/posts')
+  fetchWithFirebaseAuth('/api/forum/posts')
     .then(r => (r.ok ? r.json() : null))
     .then(res => {
       if (res?.ok && Array.isArray(res.posts)) {
@@ -12902,7 +12902,7 @@ export async function createForumPost(user: User, text: string, imageUrl?: strin
   }
 
   try {
-    await fetch('/api/forum/posts', {
+    await fetchWithFirebaseAuth('/api/forum/posts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ post })
