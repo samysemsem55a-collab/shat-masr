@@ -447,8 +447,7 @@ class RealtimeSocketManager {
         try { this.socket.close(); } catch {}
       }
     }
-    {
-      const queueableTypes = new Set([
+    const queueableTypes = new Set([
         'JOIN_ROOM',
         'LEAVE_ROOM',
         'SEND_MESSAGE',
@@ -478,9 +477,8 @@ class RealtimeSocketManager {
         }
         this.pendingQueue.push({ type, payload });
       }
-      // Auto connect if not connected
-      this.connect();
-    }
+    // Auto connect if not connected
+    this.connect();
   }
 
   private handleIncoming(action: { type: string; [key: string]: any }) {
