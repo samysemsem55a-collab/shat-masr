@@ -524,14 +524,8 @@ export default function App() {
     const id = setInterval(() => setPresenceClock(getServerNowMs()), 20000);
     return () => clearInterval(id);
   }, []);
-  const [registeredUsersCount, setRegisteredUsersCount] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('shat_masr_upgraded_members_count_v2') || '0');
-      return Number.isFinite(saved) && saved > 0 ? saved : 0;
-    } catch {
-      return 0;
-    }
-  });
+  // Populate the shared registered-member count only from the live Firebase directory.
+  const [registeredUsersCount, setRegisteredUsersCount] = useState<number>(0);
   const [paidRegisteredUsers, setPaidRegisteredUsers] = useState<User[]>([]);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<User[]>([]);
   const [hasLoadedUsersDirectory, setHasLoadedUsersDirectory] = useState<boolean>(false);
