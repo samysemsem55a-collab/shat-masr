@@ -1099,10 +1099,11 @@ wss.on('connection', (ws: WebSocket) => {
 
           // Check if user is banned or muted in server state
           const existingUser = usersStore.get(message.senderId);
-          if (existingUser?.isBanned || existingUser?.isMuted) {
+          const isTempBanned = typeof existingUser?.bannedUntil === 'number' && existingUser.bannedUntil > Date.now();
+          if (existingUser?.isBanned || isTempBanned || existingUser?.isMuted || (typeof existingUser?.mutedUntil === 'number' && existingUser.mutedUntil > Date.now())) {
             ws.send(JSON.stringify({
               type: 'MESSAGE_REJECTED',
-              reason: existingUser.isBanned ? 'حسابك محظور' : 'أنت مكتوم بواسطة الإدارة'
+              reason: existingUser.isBanned || isTempBanned ? 'حسابك محظور' : 'أنت مكتوم بواسطة الإدارة'
             }));
             return;
           }
@@ -1408,7 +1409,12 @@ wss.on('connection', (ws: WebSocket) => {
 
           const actorIsOwner = isSocketOwner(ws);
           const target = usersStore.get(String(targetUserId));
-          const targetIsOwner = target?.role === 'owner';
+          const targetIsOwner = target?.role === 'owner' || String(target?.email || '').toLowerCase() === PRIMARY_OWNER_EMAIL_SERVER;
+          const attemptsOwnerModeration = targetIsOwner && ['isBanned', 'bannedUntil', 'isMuted', 'mutedUntil', 'kickedAt'].some((key) => Object.prototype.hasOwnProperty.call(updates, key));
+          if (attemptsOwnerModeration) {
+            rejectUnauthorized(ws, 'PRIMARY_OWNER_PROTECTED');
+            break;
+          }
           const requestedRole = updates.role === undefined ? undefined : String(updates.role);
           const ownerOnlyFields = ['role', 'verified', 'coins', 'earningsEgp', 'badges'];
           const adminModerationFields = [
@@ -1466,6 +1472,23 @@ wss.on('connection', (ws: WebSocket) => {
           }
           const updated = { ...current, ...safeUpdates };
           usersStore.set(String(targetUserId), updated);
+
+          // Enforce moderation immediately for an already-connected target.
+          if (safeUpdates.isBanned === true || (typeof safeUpdates.bannedUntil === 'number' && safeUpdates.bannedUntil > Date.now()) || safeUpdates.kickedAt) {
+            const targetConnection = connectedUsers.get(String(targetUserId));
+            if (targetConnection?.ws && targetConnection.ws.readyState === WebSocket.OPEN) {
+              try {
+                targetConnection.ws.send(JSON.stringify({ type: 'ACCOUNT_RESTRICTED', reason: safeUpdates.kickReason || safeUpdates.banReason || 'تم إنهاء جلستك بواسطة الإدارة' }));
+                targetConnection.ws.close(4003, 'Account restricted');
+              } catch {}
+            }
+            connectedUsers.delete(String(targetUserId));
+            roomOccupants.forEach((occupants, roomId) => {
+              if (occupants.delete(String(targetUserId))) {
+                broadcastToRoom(roomId, { type: 'PRESENCE_UPDATE', roomId, count: occupants.size, users: Array.from(occupants.values()) });
+              }
+            });
+          }
 
           roomOccupants.forEach((occupants, roomId) => {
             if (occupants.has(String(targetUserId))) {
