@@ -10848,7 +10848,7 @@ export function subscribeToRegisteredUsersCount(
     hasFirestoreDirectory?: boolean
   ) => void
 ): () => void {
-  const cacheKey = 'shat_masr_upgraded_members_count_v2';
+  const cacheKey = 'shat_masr_registered_members_count_v1';
   // Never present a device-local cached value as the shared member total.
   let lastCount = 0;
 
@@ -10899,12 +10899,21 @@ export function subscribeToRegisteredUsersCount(
       return isPaidMembershipRole(effectiveRole);
     });
 
+    const registeredUsers = allUsers.filter((u) => {
+      if (!u || !u.id) return false;
+      return !(
+        u.role === 'guest' ||
+        Boolean(u.isGuest) ||
+        u.authProvider === 'guest' ||
+        String(u.id).startsWith('guest_')
+      );
+    });
     const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    if (!hasFirestoreDirectory && lastCount > 0 && upgradedUsers.length < lastCount) {
+    if (!hasFirestoreDirectory && lastCount > 0 && registeredUsers.length < lastCount) {
       return;
     }
     const nextCount = hasFirestoreDirectory
-      ? (isBrowserOnline ? upgradedUsers.length : lastCount)
+      ? (isBrowserOnline ? registeredUsers.length : lastCount)
       : lastCount;
     lastCount = nextCount;
     try {
@@ -15039,7 +15048,7 @@ export function subscribeToPublicRoomsUnreadCounts(
         if (m.isPrivate || m.type === 'private') return;
         if (m.senderId === userId) return;
         if (m.expiresAt && m.expiresAt <= now) return;
-        const ts = Number(m.createdAt || m.timestamp || 0);
+        const ts = resolveTimestampMs(m.createdAt) ?? resolveTimestampMs(m.timestamp) ?? 0;
         if (ts > cursorMs) {
           unread += 1;
         }
