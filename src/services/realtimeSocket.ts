@@ -331,71 +331,73 @@ class RealtimeSocketManager {
     console.log('[RealtimeSocket] Connecting to', wsUrl);
 
     try {
-      this.socket = new WebSocket(wsUrl);
+      const socket = new WebSocket(wsUrl);
+      this.socket = socket;
 
-      this.socket.onopen = async () => {
-        const openedSocket = this.socket;
+      socket.onopen = async () => {
         const authToken = await this.getValidToken(false);
-        if (this.socket !== openedSocket || openedSocket?.readyState !== WebSocket.OPEN) return;
+        if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
         if (!authToken && !this.currentUser?.isGuest) {
           console.warn('[RealtimeSocket] Firebase authentication is required; closing unauthenticated socket.');
-          openedSocket?.close(4001, 'Firebase authentication required');
+          socket.close(4001, 'Firebase authentication required');
           return;
         }
+
         console.log('[RealtimeSocket] Connected to real-time server 🚀');
         clearTimeout(this.disconnectGraceTimer);
+        clearTimeout(this.reconnectTimer);
         const reconnected = this.wasDisconnected;
         this.isConnecting = false;
         this.isConnectedState = true;
         this.lastPongAt = Date.now();
         this.reconnectAttempts = 0;
-        const hadPrevFailures = this.consecutiveFailures > 0;
         this.consecutiveFailures = 0;
         this.wasDisconnected = false;
         this.notifyStatusListeners(true);
         this.startHeartbeat();
 
-        // Register user immediately
         if (this.currentUser) {
-          this.send('USER_REGISTER', { user: this.currentUser, token: authToken });
+          socket.send(JSON.stringify({ type: 'USER_REGISTER', payload: { user: this.currentUser, token: authToken } }));
         }
 
-        // Rejoin active room once (avoid duplicate JOIN_ROOM from pendingQueue)
         if (this.currentRoomId && this.currentUser) {
           this.pendingQueue = this.pendingQueue.filter((item) => item.type !== 'JOIN_ROOM');
-          this.send('JOIN_ROOM', { roomId: this.currentRoomId, user: this.currentUser });
+          socket.send(JSON.stringify({ type: 'JOIN_ROOM', payload: { roomId: this.currentRoomId, user: this.currentUser } }));
         }
 
-        // Flush critical queued events sent while connecting/reconnecting
-        if (this.pendingQueue.length > 0 && this.socket && this.socket.readyState === WebSocket.OPEN) {
-          const queued = this.pendingQueue.splice(0, this.pendingQueue.length);
-          for (const item of queued) {
-            try {
-              this.socket.send(JSON.stringify(item));
-            } catch {}
+        // Keep unsent events queued if the transport closes while flushing.
+        while (this.pendingQueue.length > 0 && this.socket === socket && socket.readyState === WebSocket.OPEN) {
+          const next = this.pendingQueue[0];
+          try {
+            socket.send(JSON.stringify(next));
+            this.pendingQueue.shift();
+          } catch (error) {
+            console.warn('[RealtimeSocket] Queued event flush paused; will retry after reconnect.', error);
+            socket.close();
+            break;
           }
         }
 
         if (reconnected) {
           this.reconnectSuccessListeners.forEach((cb) => {
-            try {
-              cb();
-            } catch {}
+            try { cb(); } catch {}
           });
         }
       };
 
-      this.socket.onmessage = (event) => {
+      socket.onmessage = (event) => {
+        if (this.socket !== socket) return;
         this.lastPongAt = Date.now();
         try {
-          const action = JSON.parse(event.data);
-          this.handleIncoming(action);
+          this.handleIncoming(JSON.parse(event.data));
         } catch (e) {
           console.warn('[RealtimeSocket] Parse error:', e);
         }
       };
 
-      this.socket.onclose = () => {
+      socket.onclose = () => {
+        // Ignore events from an obsolete socket; they must not tear down a newer connection.
+        if (this.socket !== socket) return;
         this.socket = null;
         this.isConnecting = false;
         this.isConnectedState = false;
@@ -409,15 +411,14 @@ class RealtimeSocketManager {
           this.networkRecoveryHandler().catch(() => {});
         }
 
-        const baseDelay = this.consecutiveFailures <= 1 ? 550 : Math.min(4000, 900 * Math.min(4, this.consecutiveFailures));
-        const retryMs = baseDelay + Math.floor(Math.random() * 350);
+        const exponentialDelay = Math.min(15000, 750 * Math.pow(2, Math.min(this.consecutiveFailures - 1, 4)));
+        const retryMs = exponentialDelay + Math.floor(Math.random() * 400);
         clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = setTimeout(() => {
-          this.connect();
-        }, retryMs);
+        this.reconnectTimer = setTimeout(() => this.connect(), retryMs);
       };
 
-      this.socket.onerror = (err) => {
+      socket.onerror = (err) => {
+        if (this.socket !== socket) return;
         console.warn('[RealtimeSocket] Socket notice:', err);
         this.isConnectedState = false;
         this.scheduleDisconnectedStatus();
@@ -438,8 +439,15 @@ class RealtimeSocketManager {
 
   private send(type: string, payload: any) {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({ type, payload }));
-    } else {
+      try {
+        this.socket.send(JSON.stringify({ type, payload }));
+        return;
+      } catch (error) {
+        console.warn('[RealtimeSocket] Send failed; preserving event for reconnect.', error);
+        try { this.socket.close(); } catch {}
+      }
+    }
+    {
       const queueableTypes = new Set([
         'JOIN_ROOM',
         'LEAVE_ROOM',
