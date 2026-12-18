@@ -20,6 +20,25 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp}'],
           globIgnores: ['**/firebase-messaging-sw.js'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, // 8 MB to allow bundled assets
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\//,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'google-fonts-stylesheets',
+                expiration: { maxEntries: 10, maxAgeSeconds: 31536000 },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\//,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-webfonts',
+                cacheableResponse: { statuses: [0, 200] },
+                expiration: { maxEntries: 30, maxAgeSeconds: 31536000 },
+              },
+            },
+          ],
           navigateFallbackDenylist: [/^\/api/, /^\/ws/],
         },
         devOptions: {
