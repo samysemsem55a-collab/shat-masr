@@ -710,7 +710,6 @@ export default function App() {
   const seenTickerIdRef = useRef<string | null>(null);
   const seenPromotionIdsRef = useRef<Set<string>>(new Set());
   const liveFriendsSetRef = useRef<Set<string>>(new Set());
-  const seenGlobalPresenceUserIdsRef = useRef<Set<string> | null>(null);
   const processedGlobalGiftKeysRef = useRef<Set<string>>(new Set());
   const [privateChatDraft, setPrivateChatDraft] = useState<string | null>(null);
   const [openSupportRequested, setOpenSupportRequested] = useState(false);
@@ -1666,34 +1665,6 @@ export default function App() {
     });
     const unsubWsGlobalPresence = realtimeSocket.subscribeToGlobalPresence((wsUsers) => {
       wsGlobalUsers = Array.isArray(wsUsers) ? wsUsers : [];
-      const nextOnlineIds = new Set(
-        wsGlobalUsers.map((u: any) => String(u?.id || '')).filter(Boolean)
-      );
-      const previousOnlineIds = seenGlobalPresenceUserIdsRef.current;
-      if (previousOnlineIds) {
-        nextOnlineIds.forEach((uid) => {
-          if (uid === activeUser.id || previousOnlineIds.has(uid) || !liveFriendsSetRef.current.has(uid)) return;
-          const onlineFriend = wsGlobalUsers.find((u: any) => String(u?.id || '') === uid);
-          const friendName = String(onlineFriend?.name || 'صديقك');
-          if (typeof document !== 'undefined' && document.hidden) {
-            triggerExternalBrowserNotification(
-              `صديقك ${friendName} أصبح متصلاً الآن 🟢`,
-              'صديقك متصل الآن على شات مصر',
-              { senderId: uid },
-              () => {}
-            );
-          } else {
-            pushLiveAlertBanner({
-              id: `friend-online-${uid}-${Date.now()}`,
-              senderId: uid,
-              senderName: friendName,
-              senderAvatar: onlineFriend?.avatar || '',
-              message: 'أصبح متصلاً الآن 🟢',
-            });
-          }
-        });
-      }
-      seenGlobalPresenceUserIdsRef.current = nextOnlineIds;
       syncMergedGlobalPresence();
     });
 
@@ -1723,7 +1694,10 @@ export default function App() {
         senderId: joinedUser.id,
         senderName: joinedName,
         senderAvatar: joinedUser.avatar || '',
-        message: 'دخل شات مصر الآن 👋',
+        preview: 'دخل شات مصر الآن 👋',
+        typeBadge: 'الآن • عضو جديد متصل',
+        primaryLabel: 'حسناً',
+        onPrimary: () => {},
       });
       if (typeof document !== 'undefined' && document.hidden) {
         triggerExternalBrowserNotification(
