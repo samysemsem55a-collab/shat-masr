@@ -287,8 +287,8 @@ service cloud.firestore {
           && request.auth.uid == userId
           && isValidId(userId)
           && isValidUserPayload(incoming())
-          && (!('role' in incoming()) || incoming().role == 'member')
-          && (!('coins' in incoming()) || incoming().coins == 0)
+          && (!('role' in incoming()) || incoming().role in ['member', 'guest'])
+          && (!('coins' in incoming()) || incoming().coins == 0 || (incoming().role == 'guest' && incoming().coins == 100))
           && (!('earningsEgp' in incoming()) || incoming().earningsEgp == 0)
           && (!('isBanned' in incoming()) || incoming().isBanned == false)
           && (!('isMuted' in incoming()) || incoming().isMuted == false)
