@@ -28,7 +28,7 @@ async function fetchWithLudoIdentity(input: RequestInfo | URL, init: RequestInit
   const token = await user.getIdToken();
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${token}`);
-  return fetchWithLudoIdentity(input, { ...init, headers });
+  return fetch(input, { ...init, headers });
 }
 import { User } from '../../types/chat';
 import { getServerNowMs, resolveTimestampMs } from '../../utils/presenceStatus';
