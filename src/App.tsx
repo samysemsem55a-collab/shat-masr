@@ -122,6 +122,7 @@ import {
   markUserPresenceOffline,
   subscribeToAllRoomsOnlineCounts,
   subscribeToRegisteredUsersCount,
+  syncCumulativeVisitorsRealtime,
   createDailyBackupSnapshot,
   grantUserXp,
   sendFirestoreCallSignal,
@@ -560,8 +561,8 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => (allRegisteredUsers.length > 0 ? allRegisteredUsers.length : registeredUsersCount),
-    [allRegisteredUsers.length, registeredUsersCount]
+    () => Math.max(0, registeredUsersCount),
+    [registeredUsersCount]
   );
 
   // Friend Requests State
@@ -1668,21 +1669,23 @@ export default function App() {
       syncMergedGlobalPresence();
     });
 
-    // One authoritative visitor counter for every connected client; paid-rank member
-    // totals remain separate and are calculated by subscribeToRegisteredUsersCount.
-    const persistVisitorsCount = (count: number) => {
-      const safeCount = Math.max(0, Math.floor(Number(count) || 0));
-      setCumulativeVisitorsCount(safeCount);
-      try { localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount)); } catch {}
-    };
-    const unsubVisitorsCount = realtimeSocket.subscribeToCumulativeVisitors(persistVisitorsCount);
-    realtimeSocket.registerVisit(deviceId);
+    // Durable unique-visitor counting: Firestore transaction creates one device record
+    // and increments the shared total exactly once, across tabs, reconnects and server restarts.
+    const unsubVisitorsCount = syncCumulativeVisitorsRealtime(
+      deviceId,
+      true,
+      cumulativeVisitorsCount,
+      (count) => {
+        const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+        setCumulativeVisitorsCount(safeCount);
+        try { localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount)); } catch {}
+      }
+    );
 
     // Automatically re-register user, room, and Firestore/RTDB presence on socket reconnect
     const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
       const me = currentUserRef.current;
       realtimeSocket.registerUser(me);
-      realtimeSocket.registerVisit(deviceId);
       syncSelfPresenceProfile(me);
       const currentRoom = activeRoomRef.current;
       updatePresenceCurrentRoom(me.id, currentRoom?.id || null);
