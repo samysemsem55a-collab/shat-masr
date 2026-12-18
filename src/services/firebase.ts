@@ -10574,7 +10574,7 @@ export function syncCumulativeVisitorsRealtime(
           }
           const statsSnap = await tx.get(visitorsDocRef);
           const currentRemote = statsSnap.exists() ? Number(statsSnap.data()?.totalVisitors || 0) : 0;
-          const seedVal = Math.max(currentRemote, currentMax, BASE);
+          const seedVal = Math.max(currentRemote, BASE);
           tx.set(deviceRef, {
             deviceId: visitToken,
             firstVisitAt: Date.now()
