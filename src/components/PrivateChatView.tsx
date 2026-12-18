@@ -2313,7 +2313,7 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
           <div
             ref={messagesScrollRef}
             onScroll={handleMessagesScroll}
-            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3"
+            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 [&>*]:[content-visibility:auto] [&>*]:[contain-intrinsic-size:auto_72px]"
           >
             {hasMoreOlderDm && (
               <div className="flex justify-center py-1">
