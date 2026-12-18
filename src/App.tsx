@@ -316,6 +316,14 @@ export default function App() {
     }
   }, [isDarkMode]);
 
+  // Owner-enforced desert wallpaper for both official public/global chat rooms.
+  // Persisting through RTDB makes the same background appear for every member/device.
+  useEffect(() => {
+    if (!isUserAdminOrOwner(currentUser)) return;
+    setRoomBackgroundTheme('room_egypt', 'desert_owner_global').catch(() => {});
+    setRoomBackgroundTheme('room_egypt2', 'desert_owner_global').catch(() => {});
+  }, [currentUser.id, currentUser.role]);
+
   const toggleDarkMode = useCallback(() => {
     setIsDarkMode((prev) => {
       const next = !prev;
