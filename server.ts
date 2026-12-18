@@ -3226,8 +3226,10 @@ app.post('/api/messages/:roomId', (req: Request, res: Response) => {
 });
 
 // 2. Direct Messages APIs
-app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
+app.get('/api/direct-chats/user/:userId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const userId = req.params.userId;
+  if (identity.uid !== userId) return res.status(403).json({ ok: false, error: 'FORBIDDEN' });
   const recentMap: Record<string, any> = {};
   const chats: any[] = [];
   directMessagesByConv.forEach((msgs, convId) => {
@@ -3269,16 +3271,25 @@ app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
   res.json({ ok: true, recentChats: recentMap, chats });
 });
 
-app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {
+app.get('/api/direct-chats/messages/:convId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const convId = req.params.convId;
-  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
+  if (!convId.split('_').includes(identity.uid)) return res.status(403).json({ ok: false, error: 'FORBIDDEN' });
+  const msgs = (directMessagesByConv.get(convId) || []).filter(m =>
+    !isMessageExpired(m, DM_MESSAGE_TTL_MS) &&
+    (m.senderId === identity.uid || m.recipientId === identity.uid || m.receiverId === identity.uid)
+  );
   res.json({ ok: true, convId, messages: msgs });
 });
 
-app.post('/api/direct-chats/send', (req: Request, res: Response) => {
+app.post('/api/direct-chats/send', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const { convId, message, plainMessage } = req.body || {};
-  if (!convId || !message) {
-    return res.status(400).json({ ok: false, error: 'Invalid convId or message' });
+  const senderId = String(message?.senderId || '');
+  const targetId = String(message?.recipientId || message?.receiverId || '');
+  if (!convId || !message || !senderId || !targetId || senderId !== identity.uid ||
+      !convId.split('_').includes(senderId) || !convId.split('_').includes(targetId) || senderId === targetId) {
+    return res.status(403).json({ ok: false, error: 'DIRECT_MESSAGE_IDENTITY_MISMATCH' });
   }
   const enriched = upsertDirectMessageInStore(convId, message, plainMessage);
   const targetId = enriched.recipientId || message.recipientId;
