@@ -1227,6 +1227,10 @@ class RealtimeSocketManager {
     this.send('FRIEND_REQUEST', { request });
   }
 
+  sendDeclineFriend(requestId: string, userId: string, friendId: string) {
+    this.send('DECLINE_FRIEND', { requestId, userId, friendId });
+  }
+
   sendAcceptFriend(
     requestId: string,
     userId: string,
