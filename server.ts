@@ -832,14 +832,15 @@ wss.on('connection', (ws: WebSocket) => {
             usersStore.set(identity.uid, merged);
             const prevInfo = socketToUser.get(ws);
             socketToUser.set(ws, { userId: identity.uid, sessionId: user.sessionId, roomId: prevInfo?.roomId, lastHeartbeatAt: Date.now() });
+            const wasAlreadyConnected = connectedUsers.has(identity.uid);
             connectedUsers.set(identity.uid, { ws, user: merged, lastSeen: Date.now() });
 
-            // Broadcast instant Global Join notification for anyone joining with a valid display name (with cooldown)
+            // Announce a genuine new login once; socket reconnects and extra tabs do not create fake join alerts.
             const cleanName = typeof merged.name === 'string' ? merged.name.trim() : '';
             const isValidJoinUser = cleanName.length >= 2;
             const nowMs = Date.now();
             const lastJoinMs = lastAnnouncedJoinAt.get(merged.id) || 0;
-            if (isValidJoinUser && nowMs - lastJoinMs > GLOBAL_JOIN_COOLDOWN_MS) {
+            if (!wasAlreadyConnected && isValidJoinUser && nowMs - lastJoinMs > GLOBAL_JOIN_COOLDOWN_MS) {
               lastAnnouncedJoinAt.set(merged.id, nowMs);
               broadcastToAll({
                 type: 'GLOBAL_USER_JOINED',
