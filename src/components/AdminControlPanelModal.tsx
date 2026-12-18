@@ -37,7 +37,6 @@ import {
   Image as ImageIcon,
   Gift,
   Share2,
-  ArrowRight,
 } from 'lucide-react';
 import { User, UserRole, UserReport, Message, BackupSnapshot } from '../types/chat';
 import {
