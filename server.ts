@@ -2512,6 +2512,13 @@ function sendToUserAndFriends(ownerId: string, packet: any): void {
   recipients.forEach((friendId) => sendToUser(friendId, packet));
 }
 
+function sendToMatchPlayers(match: any, packet: any): void {
+  const players = Array.isArray(match?.players) ? match.players : [];
+  const recipients = new Set<string>(players.map((id: any) => String(id || '')).filter(Boolean));
+  if (match?.hostId) recipients.add(String(match.hostId));
+  recipients.forEach((uid) => sendToUser(uid, packet));
+}
+
 try {
   if (fs.existsSync(FORUM_POSTS_FILE)) {
     const raw = fs.readFileSync(FORUM_POSTS_FILE, 'utf-8');
@@ -3605,7 +3612,7 @@ app.post('/api/ludo/queue/join', requireHttpIdentity, (req: Request, res: Respon
     userName: String(entry.userName || 'لاعب شات مصر'),
     userAvatar: String(entry.userAvatar || ''),
     userRole: String(entry.userRole || 'member'),
-    playerCount: entry.playerCount === 4 ? 4 : 2,
+    playerCount: entry.playerCount === 4 ? 4 : entry.playerCount === 3 ? 3 : 2,
     betCoins: Math.max(0, Number(entry.betCoins) || 0),
     joinedAt: Number(entry.joinedAt) || now,
     updatedAt: now,
@@ -3679,6 +3686,8 @@ app.post('/api/ludo/queue/pair', requireHttpIdentity, (req: Request, res: Respon
 
   const now = Date.now();
   const hostId = String(match?.hostId || requesterId);
+  const requestedPlayers = Array.isArray(match?.players) ? match.players.map(String) : [];
+  if (hostId !== identity.uid || !requestedPlayers.includes(identity.uid) || !requestedPlayers.includes(String(opponentId))) return res.status(403).json({ ok: false, error: 'MATCH_PARTICIPANTS_MISMATCH' });
   const matchId = String(match?.id || `ludo_${now}_${Math.random().toString(36).slice(2, 6)}`);
   const fullMatch = match
     ? { ...match, id: matchId, hostId, updatedAt: now }
@@ -3732,7 +3741,7 @@ app.post('/api/ludo/queue/pair', requireHttpIdentity, (req: Request, res: Respon
   };
   sendToUser(String(requesterId), matchPacketReq);
   sendToUser(String(opponentId), matchPacketOpp);
-  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: fullMatch });
+  sendToMatchPlayers(fullMatch, { type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: fullMatch });
 
   return res.json({ ok: true, matchId, hostId, match: fullMatch });
 });
@@ -3745,7 +3754,7 @@ app.post('/api/ludo/matches', requireHttpIdentity, (req: Request, res: Response)
   const key = `${match.hostId}__${match.id}`;
   const stored = { ...match, updatedAt: Date.now() };
   ludoMatchesMap.set(key, stored);
-  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId: match.hostId, matchId: match.id, match: stored });
+  sendToMatchPlayers(stored, { type: 'LUDO_MATCH_UPDATED', hostId: match.hostId, matchId: match.id, match: stored });
   res.json({ ok: true, match: stored });
 });
 
@@ -3771,7 +3780,7 @@ app.patch('/api/ludo/matches/:hostId/:matchId', requireHttpIdentity, (req: Reque
   if (!existingPlayers.includes(identity.uid)) return res.status(403).json({ ok: false, error: 'MATCH_PARTICIPANTS_ONLY' });
   const updated = applyDotPatch(existing, { ...patch, updatedAt: Date.now() });
   ludoMatchesMap.set(key, updated);
-  broadcastToAll({ type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: updated });
+  sendToMatchPlayers(updated, { type: 'LUDO_MATCH_UPDATED', hostId, matchId, match: updated });
   res.json({ ok: true, match: updated });
 });
 
