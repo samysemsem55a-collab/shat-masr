@@ -494,9 +494,11 @@ class RealtimeSocketManager {
         identity = request?.id || '';
         break;
       case 'FRIEND_REQUEST_RESOLVED':
-      case 'FRIEND_ACCEPTED':
-        identity = action.requestId ? `${action.requestId}:${action.status || type}` : '';
+      case 'FRIEND_ACCEPTED': {
+        const outcome = action.status || (type === 'FRIEND_ACCEPTED' ? 'accepted' : 'resolved');
+        identity = action.requestId ? `${action.requestId}:${outcome}` : '';
         break;
+      }
       case 'NEW_USER_NOTIFICATION':
         identity = notification?.id || '';
         break;
@@ -536,7 +538,12 @@ class RealtimeSocketManager {
     if (!identity) return true;
 
     const now = Date.now();
-    const eventGroup = type === 'NEW_DIRECT_MESSAGE' || type === 'DIRECT_CHATS_UPDATED' ? 'DIRECT_MESSAGE' : type;
+    const eventGroup =
+      type === 'NEW_DIRECT_MESSAGE' || type === 'DIRECT_CHATS_UPDATED'
+        ? 'DIRECT_MESSAGE'
+        : type === 'FRIEND_ACCEPTED' || type === 'FRIEND_REQUEST_RESOLVED'
+          ? 'FRIEND_REQUEST_OUTCOME'
+          : type;
     const key = `${eventGroup}:${identity}`;
     const previousAt = this.processedRealtimeEvents.get(key);
     if (previousAt && now - previousAt < 60000) return false;
