@@ -13521,121 +13521,43 @@ export async function claimSharedMissionReward(missionId: string, userId: string
 // ==========================================
 // 25. USER REPORTS (`user_reports`) & ADMIN TOOLS
 // ==========================================
-const LOCAL_REPORTS_KEY = 'shat_masr_user_reports_v1';
+export async function submitUserReport(report: Omit<UserReport, 'id' | 'status'>): Promise<UserReport> {
+  if (!db || !currentAuthUid || currentAuthUid !== report.reporterId) {
+    throw new Error('يجب تسجيل الدخول قبل إرسال البلاغ.');
+  }
 
-export async function submitUserReport(report: Omit<UserReport, 'id' | 'status'>): Promise<UserReport & { autoMuted?: boolean }> {
-  const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   const full: UserReport = {
     ...report,
     id,
-    status: 'pending'
+    status: 'pending',
+    reporterId: currentAuthUid,
   };
 
-  let localCountForTarget = 0;
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    const list: UserReport[] = raw ? JSON.parse(raw) : [];
-    list.unshift(full);
-    localStorage.setItem(LOCAL_REPORTS_KEY, JSON.stringify(list.slice(0, 150)));
-    localCountForTarget = list.filter(
-      (r) => r.reportedUserId === report.reportedUserId && r.status !== 'dismissed'
-    ).length;
-  } catch {}
-
-  realtimeSocket.sendUserReport(full);
+  // Report details are persisted only in Firestore under owner-only read rules.
+  await setDoc(doc(db, 'user_reports', id), full);
   liveChatBus?.postMessage({ type: 'USER_REPORTS_CHANGED' });
-
-  let fsCountForTarget = localCountForTarget;
-  if (db) {
-    try {
-      await setDoc(doc(db, 'user_reports', id), full);
-      const q = query(
-        collection(db, 'user_reports'),
-        where('reportedUserId', '==', report.reportedUserId),
-        limit(10)
-      );
-      const snap = await getDocs(q);
-      fsCountForTarget = Math.max(
-        localCountForTarget,
-        snap.docs.filter((d) => d.data()?.status !== 'dismissed').length
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `user_reports/${id}`);
-    }
-  }
-
-  // Auto-mute on 3+ reports pending moderator review
-  let autoMuted = false;
-  if (fsCountForTarget >= 3 && report.reportedUserId) {
-    autoMuted = true;
-    await adminUpdateUser(report.reportedUserId, { isMuted: true }).catch(() => {});
-  }
-
-  return { ...full, autoMuted };
+  return full;
 }
 
 export function subscribeToUserReports(onUpdate: (reports: UserReport[]) => void): () => void {
-  const reportsMap = new Map<string, UserReport>();
-  const emit = () => {
-    const sorted = Array.from(reportsMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    onUpdate(sorted);
-  };
-
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    if (raw) {
-      (JSON.parse(raw) as UserReport[]).forEach(r => {
-        if (r && r.id) reportsMap.set(r.id, r);
-      });
-    }
-  } catch {}
-  emit();
-
-  if (typeof fetch === 'function') {
-    fetch('/api/admin/reports')
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (Array.isArray(data?.reports)) {
-          data.reports.forEach((r: UserReport) => {
-            if (r && r.id) reportsMap.set(r.id, r);
-          });
-          emit();
-        }
-      })
-      .catch(() => {});
+  if (!db || isFirestoreQuotaExceeded) {
+    onUpdate([]);
+    return () => {};
   }
 
-  const unsubWs = realtimeSocket.subscribeToAdminReports((r: UserReport) => {
-    if (r && r.id) {
-      reportsMap.set(r.id, r);
-      emit();
+  const q = query(collection(db, 'user_reports'), orderBy('timestamp', 'desc'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const reports = snap.docs.map((d) => ({ ...(d.data() as UserReport), id: d.id }));
+      onUpdate(reports);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'user_reports');
+      onUpdate([]);
     }
-  });
-
-  let unsubFs: (() => void) | null = null;
-  if (db && !isFirestoreQuotaExceeded) {
-    try {
-      const q = query(collection(db, 'user_reports'), orderBy('timestamp', 'desc'), limit(100));
-      unsubFs = onSnapshot(
-        q,
-        (snap) => {
-          snap.docs.forEach(d => {
-            const data = d.data() as UserReport;
-            reportsMap.set(d.id, { ...data, id: data.id || d.id });
-          });
-          emit();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'user_reports');
-        }
-      );
-    } catch {}
-  }
-
-  return () => {
-    unsubWs();
-    if (unsubFs) unsubFs();
-  };
+  );
 }
 
 export async function resolveUserReportStatus(
@@ -13643,33 +13565,16 @@ export async function resolveUserReportStatus(
   status: 'reviewed' | 'dismissed',
   actor?: { id?: string; name?: string }
 ): Promise<void> {
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    if (raw) {
-      const list: UserReport[] = JSON.parse(raw);
-      localStorage.setItem(
-        LOCAL_REPORTS_KEY,
-        JSON.stringify(list.map(r => (r.id === reportId ? { ...r, status } : r)))
-      );
-    }
-  } catch {}
+  if (!db || !currentAuthUid) throw new Error('يجب تسجيل الدخول بصلاحية المالك.');
+  await updateDoc(doc(db, 'user_reports', reportId), { status });
 
   liveChatBus?.postMessage({ type: 'USER_REPORT_RESOLVED', reportId, status });
-
-  if (db) {
-    try {
-      await updateDoc(doc(db, 'user_reports', reportId), { status });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `user_reports/${reportId}`);
-    }
-  }
-
-  writeAdminLog({
+  await writeAdminLog({
     action: status === 'reviewed' ? 'resolve_report' : 'dismiss_report',
-    actorId: actor?.id || currentAuthUid || 'system_admin',
+    actorId: actor?.id || currentAuthUid,
     actorName: actor?.name || 'الإدارة العليا',
     details: `معالجة البلاغ #${reportId} (${status})`,
-  }).catch(() => {});
+  });
 }
 
 export interface OwnerPendingSummary {
