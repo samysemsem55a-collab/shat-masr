@@ -64,11 +64,15 @@ const verifiedSocketUsers = new Map<WebSocket, VerifiedSocketIdentity>();
 const pendingSocketAuth = new Map<WebSocket, Promise<VerifiedSocketIdentity | null>>();
 function isSocketAdmin(ws: WebSocket): boolean {
   const identity = verifiedSocketUsers.get(ws);
-  return Boolean(identity && (
+  if (!identity) return false;
+  const storedRole = usersStore.get(identity.uid)?.role;
+  return (
     (identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true) ||
+    storedRole === 'owner' ||
+    storedRole === 'admin' ||
     identity.claims.admin === true ||
     identity.claims.role === 'admin'
-  ));
+  );
 }
 function isSocketOwner(ws: WebSocket): boolean {
   const identity = verifiedSocketUsers.get(ws);
@@ -95,8 +99,11 @@ function requireHttpIdentity(req: Request, res: Response, next: () => void): voi
 function requireHttpAdmin(req: Request, res: Response, next: () => void): void {
   requireHttpIdentity(req, res, () => {
     const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+    const storedRole = usersStore.get(identity.uid)?.role;
     if (
       (identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true) ||
+      storedRole === 'owner' ||
+      storedRole === 'admin' ||
       identity.claims.admin === true ||
       identity.claims.role === 'admin'
     ) {
@@ -800,7 +807,16 @@ wss.on('connection', (ws: WebSocket) => {
               existing.banReason = '';
               existing.isBanned = false;
             }
-            const trustedRole = existingIsOwner ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : identity.guest ? 'guest' : 'member';
+            const allowedStoredRoles = ['admin', 'vip_diamond', 'vip_gold', 'vip_silver', 'vip_bronze', 'member'];
+            const trustedRole = existingIsOwner
+              ? 'owner'
+              : identity.guest
+              ? 'guest'
+              : (identity.claims.admin === true || identity.claims.role === 'admin' || existing?.role === 'admin')
+              ? 'admin'
+              : allowedStoredRoles.includes(String(existing?.role || ''))
+              ? existing!.role
+              : 'member';
             const merged = {
               ...existing,
               ...user,
