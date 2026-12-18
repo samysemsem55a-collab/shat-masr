@@ -5,6 +5,25 @@ import { arrayUnion, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, firebaseConfig, rtdb } from './firebase';
 
 let fcmInitialized = false;
+let serviceWorkerMessageBound = false;
+const recentBrowserNotificationKeys = new Map<string, number>();
+
+function shouldShowBrowserNotification(key: string, now = Date.now()): boolean {
+  const previous = recentBrowserNotificationKeys.get(key) || 0;
+  if (now - previous < 5000) return false;
+  recentBrowserNotificationKeys.set(key, now);
+  if (recentBrowserNotificationKeys.size > 500) {
+    for (const [savedKey, savedAt] of recentBrowserNotificationKeys) {
+      if (now - savedAt > 30000) recentBrowserNotificationKeys.delete(savedKey);
+    }
+    while (recentBrowserNotificationKeys.size > 500) {
+      const oldestKey = recentBrowserNotificationKeys.keys().next().value;
+      if (!oldestKey) break;
+      recentBrowserNotificationKeys.delete(oldestKey);
+    }
+  }
+  return true;
+}
 
 export type NotificationDeepLink = {
   senderId?: string;
@@ -76,7 +95,8 @@ export async function initExternalPushNotifications(
     return { supported: false, permission: 'unsupported', token: null };
   }
 
-  if ('serviceWorker' in navigator && !fcmInitialized) {
+  if ('serviceWorker' in navigator && !serviceWorkerMessageBound) {
+    serviceWorkerMessageBound = true;
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'NOTIFICATION_CLICK' && event.data.data && onDeepLinkClick) {
         onDeepLinkClick(event.data.data);
@@ -186,6 +206,14 @@ export function triggerExternalBrowserNotification(
 ) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  // A single event may arrive through WebSocket, Firebase and the service worker.
+  // Collapse identical deliveries briefly without suppressing later messages.
+  const stableEventId = data?.requestId || data?.ludoMatchId || data?.storyId || data?.groupId;
+  const dedupKey = stableEventId
+    ? `${stableEventId}:${title}`
+    : `${data?.senderId || ''}:${title}:${body}`;
+  if (!shouldShowBrowserNotification(dedupKey)) return;
 
   const notifTag = data?.senderId
     ? `dm_${data.senderId}`
