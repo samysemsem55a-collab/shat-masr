@@ -16316,7 +16316,7 @@ export async function fetchReportedConversationForOwner(reportId: string): Promi
   conversationId: string;
   messages: Message[];
 }> {
-  const caller = auth.currentUser;
+  const caller = auth?.currentUser;
   if (!caller || caller.email?.toLowerCase().trim() !== PRIMARY_OWNER_EMAIL.toLowerCase() || !caller.emailVerified) {
     throw new Error('عرض المحادثة المرتبطة بالبلاغ متاح للمالك الموثق فقط.');
   }
@@ -16367,11 +16367,12 @@ export async function callOwnerModerationApi(params: {
   updates?: Record<string, unknown>;
   error?: string;
 }> {
-  if (!auth?.currentUser) {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
     return { success: false, error: 'يجب تسجيل الدخول بحساب المالك الموثق عبر Google أولاً' };
   }
-  const callerEmail = (auth.currentUser.email || '').toLowerCase().trim();
-  if (callerEmail !== PRIMARY_OWNER_EMAIL.toLowerCase() || auth.currentUser.emailVerified === false) {
+  const callerEmail = (currentUser.email || '').toLowerCase().trim();
+  if (callerEmail !== PRIMARY_OWNER_EMAIL.toLowerCase() || currentUser.emailVerified === false) {
     return { success: false, error: 'غير مصرح — هذه الصلاحية محصورة لحساب المالك الموثق فقط' };
   }
 
@@ -16407,7 +16408,7 @@ export async function callOwnerModerationApi(params: {
         if (params.action === 'adjust_coins') {
           const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
           const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
-          await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser.displayName || 'المالك').catch(() => {});
+          await adminAdjustUserCoins(params.targetUserId, amt, mode, currentUser.displayName || 'المالك').catch(() => {});
         } else {
           await adminUpdateUser(params.targetUserId, data.updates as Partial<User>).catch(() => {});
         }
@@ -16480,7 +16481,7 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
     return { res, data };
   };
   try {
-    const idToken = await auth.currentUser.getIdToken(true);
+    const idToken = await currentUser.getIdToken(true);
     let result: { res: Response; data: any } | null = null;
     try {
       result = await postLudoJson('/api/ludo/award-coins', idToken);
