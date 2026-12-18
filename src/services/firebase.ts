@@ -26,6 +26,7 @@ import {
   writeBatch,
   getCountFromServer,
   disableNetwork,
+  enableNetwork,
   QueryDocumentSnapshot,
   DocumentData
 } from 'firebase/firestore';
@@ -172,6 +173,31 @@ const initialQuotaPauseUntil = readSavedQuotaPauseUntil();
 export let isFirestoreQuotaExceeded = initialQuotaPauseUntil > Date.now();
 let firestoreWritePausedUntil = initialQuotaPauseUntil;
 let hasDisabledFirestoreForQuota = false;
+let quotaResumeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleFirestoreQuotaResume(): void {
+  if (typeof window === 'undefined' || !db || quotaResumeTimer) return;
+  const delay = Math.max(250, firestoreWritePausedUntil - Date.now() + 100);
+  quotaResumeTimer = setTimeout(async () => {
+    quotaResumeTimer = null;
+    if (!db) return;
+    if (Date.now() < firestoreWritePausedUntil) {
+      scheduleFirestoreQuotaResume();
+      return;
+    }
+    try {
+      await enableNetwork(db);
+      clearFirestoreQuotaCircuitBreaker();
+      hasFirestoreNetworkWarning = true;
+      scheduleFirestoreNetworkRecovery();
+      testConnection().catch(() => {});
+    } catch (error) {
+      hasFirestoreNetworkWarning = true;
+      scheduleFirestoreNetworkRecovery();
+      console.warn('[Firestore] Automatic network resume failed; retry scheduled.', error);
+    }
+  }, delay);
+}
 
 export function isQuotaExhaustedError(error: unknown): boolean {
   const errorMsg = error instanceof Error ? error.message : String(error || '');
@@ -199,12 +225,17 @@ function tripFirestoreQuotaCircuitBreaker(source: string): void {
     hasDisabledFirestoreForQuota = true;
     disableNetwork(db).catch(() => {});
     console.warn(
-      `[Firestore Quota Guard] Free daily quota reached (${source}). Firestore paused for 3m; continuing on RTDB/local fallback.`
+      `[Firestore Quota Guard] Temporary pause after quota response (${source}); automatic resume is scheduled.`
     );
   }
+  scheduleFirestoreQuotaResume();
 }
 
 function clearFirestoreQuotaCircuitBreaker(): void {
+  if (quotaResumeTimer) {
+    clearTimeout(quotaResumeTimer);
+    quotaResumeTimer = null;
+  }
   isFirestoreQuotaExceeded = false;
   firestoreWritePausedUntil = 0;
   hasDisabledFirestoreForQuota = false;
@@ -279,6 +310,7 @@ function isMsgExpired(msg: { expiresAt?: number; timestamp?: number; createdAt?:
     if (db && isFirestoreQuotaExceeded && !hasDisabledFirestoreForQuota) {
       hasDisabledFirestoreForQuota = true;
       disableNetwork(db).catch(() => {});
+      scheduleFirestoreQuotaResume();
     }
 
     if (typeof window !== 'undefined' && !(window as any).__shatMasrFsQuotaObserverInstalled) {
@@ -349,7 +381,11 @@ let lastFirestoreRecoveryAttemptAt = 0;
 let recoveryRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleFirestoreNetworkRecovery() {
-  if (typeof window === 'undefined' || !db || isFirestoreQuotaExceeded) return;
+  if (typeof window === 'undefined' || !db) return;
+  if (isFirestoreQuotaExceeded) {
+    scheduleFirestoreQuotaResume();
+    return;
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (recoveryRetryTimer) return;
   const elapsed = Date.now() - lastFirestoreRecoveryAttemptAt;
