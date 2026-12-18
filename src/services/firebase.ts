@@ -2131,8 +2131,9 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     );
 
   const isOwnerEmail =
-    (user.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com' ||
-    (auth?.currentUser?.email || '').toLowerCase().trim() === 'samielsayed555@gmail.com';
+    auth?.currentUser?.emailVerified === true &&
+    ((user.email || '').toLowerCase().trim() === PRIMARY_OWNER_EMAIL.toLowerCase() ||
+      (auth?.currentUser?.email || '').toLowerCase().trim() === PRIMARY_OWNER_EMAIL.toLowerCase());
   const isGoogleAuthed =
     isOwnerEmail ||
     user.authProvider === 'google' ||
@@ -7518,7 +7519,7 @@ export async function restoreAuthenticatedUserProfile(
 ): Promise<User> {
   const uid = firebaseUser.uid;
   const email = (firebaseUser.email || '').toLowerCase().trim();
-  const isOwner = email === PRIMARY_OWNER_EMAIL.toLowerCase().trim();
+  const isOwner = email === PRIMARY_OWNER_EMAIL.toLowerCase().trim() && firebaseUser.emailVerified === true;
   const googleDisplayName = (firebaseUser.displayName || '').trim();
   const googlePhotoURL = (firebaseUser.photoURL || '').trim();
 
