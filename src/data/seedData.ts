@@ -187,12 +187,10 @@ export function getOrCreateUser(): User {
   if (typeof window === 'undefined') return CURRENT_USER;
 
   try {
-    const urlParams = new URLSearchParams(window.location.search);
-    const queryUser = urlParams.get('user') || urlParams.get('u');
-    const queryName = urlParams.get('name');
-
-    const idKey = queryUser ? `arab_chat_userId_${queryUser}` : 'arab_chat_userId';
-    const userKey = queryUser ? `arab_chat_user_${queryUser}` : 'arab_chat_user';
+    // Identity is never derived from URL parameters: every guest has one stable
+    // browser identity, while authenticated accounts are restored by Firebase UID.
+    const idKey = 'arab_chat_userId';
+    const userKey = 'arab_chat_user';
 
     const saved = localStorage.getItem(userKey);
     if (saved) {
@@ -227,10 +225,6 @@ export function getOrCreateUser(): User {
           }
 
           localStorage.setItem(idKey, parsed.id);
-          if (queryName && parsed.name !== queryName) {
-            parsed.name = queryName;
-            saveCompactUserToStorage(parsed, userKey);
-          }
           if (!parsed.avatar || isLegacyDicebearAvatar(parsed.avatar)) {
             parsed.avatar = getDefaultAvatarForGender(parsed.gender === 'female' ? 'female' : 'male', parsed.id);
           }
