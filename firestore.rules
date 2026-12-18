@@ -43,6 +43,13 @@ service cloud.firestore {
 
     function isChatParticipant(chatId) {
       return isSignedIn()
+        && exists(/databases/$(database)/documents/privateChats/$(chatId))
+        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
+        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
+    }
+
+    function isChatParticipantAfter(chatId) {
+      return isSignedIn()
         && existsAfter(/databases/$(database)/documents/privateChats/$(chatId))
         && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
         && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
@@ -578,10 +585,10 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isValidId(chatId) && isChatParticipant(chatId);
         allow create: if isValidId(chatId) && isValidId(messageId)
-          && isChatParticipant(chatId)
+          && isChatParticipantAfter(chatId)
           && isValidChatMessage(incoming())
           && incoming().senderId == request.auth.uid
-          && incoming().recipientId in get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants;
+          && incoming().recipientId in getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants;
         allow update: if isValidId(chatId) && isValidId(messageId)
           && isChatParticipant(chatId)
           && isValidChatMessage(incoming());
