@@ -3376,22 +3376,19 @@ app.post('/api/forum/posts', (req: Request, res: Response) => {
 
 app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
   const postId = req.params.postId;
-  const { userId, liked, likedUsers } = req.body || {};
+  const userId = String(req.body?.userId || '').trim();
   const post = forumPostsStoreMap.get(postId);
-  if (post) {
-    if (likedUsers) post.likedUsers = likedUsers;
-    if (userId) {
-      const likedSet = new Set<string>(Array.isArray(post.likedBy) ? post.likedBy : []);
-      if (liked) likedSet.add(userId);
-      else likedSet.delete(userId);
-      post.likedBy = Array.from(likedSet);
-      post.likesCount = post.likedBy.length;
-    }
-    forumPostsStoreMap.set(postId, post);
-    persistForumPosts();
-    broadcastToAll({ type: 'FORUM_UPDATED', post });
-  }
-  res.json({ ok: true, post });
+  if (!userId) return res.status(400).json({ ok: false, error: 'userId required' });
+  if (!post) return res.status(404).json({ ok: false, error: 'Post not found' });
+  const likedBy = new Set<string>(Array.isArray(post.likedBy) ? post.likedBy : []);
+  if (likedBy.has(userId)) likedBy.delete(userId); else likedBy.add(userId);
+  post.likedBy = Array.from(likedBy);
+  post.likesCount = post.likedBy.length;
+  post.likedUsers = post.likedBy;
+  forumPostsStoreMap.set(postId, post);
+  persistForumPosts();
+  broadcastToAll({ type: 'FORUM_UPDATED', post });
+  res.json({ ok: true, post, liked: likedBy.has(userId) });
 });
 
 app.delete('/api/forum/posts/:postId', (req: Request, res: Response) => {
@@ -3452,17 +3449,19 @@ app.post('/api/stories', (req: Request, res: Response) => {
 
 app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
   const storyId = req.params.storyId;
-  const { likedUsers, likedBy, likesCount } = req.body || {};
+  const userId = String(req.body?.userId || '').trim();
   const story = storiesStoreMap.get(storyId);
-  if (story) {
-    if (likedUsers) story.likedUsers = likedUsers;
-    if (Array.isArray(likedBy)) story.likedBy = likedBy;
-    if (typeof likesCount === 'number') story.likesCount = likesCount;
-    storiesStoreMap.set(storyId, story);
-    persistStories();
-    broadcastToAll({ type: 'STORIES_UPDATED', story });
-  }
-  res.json({ ok: true, story });
+  if (!userId) return res.status(400).json({ ok: false, error: 'userId required' });
+  if (!story || isMessageExpired(story, STORY_TTL_MS)) return res.status(404).json({ ok: false, error: 'Story not found or expired' });
+  const likedBy = new Set<string>(Array.isArray(story.likedBy) ? story.likedBy : []);
+  if (likedBy.has(userId)) likedBy.delete(userId); else likedBy.add(userId);
+  story.likedBy = Array.from(likedBy);
+  story.likedUsers = story.likedBy;
+  story.likesCount = story.likedBy.length;
+  storiesStoreMap.set(storyId, story);
+  persistStories();
+  broadcastToAll({ type: 'STORIES_UPDATED', story });
+  res.json({ ok: true, story, liked: likedBy.has(userId) });
 });
 
 app.delete('/api/stories/:storyId', (req: Request, res: Response) => {
