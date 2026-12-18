@@ -282,7 +282,21 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isValidId(userId);
       allow list: if isActiveRequest();
-      allow create: if isValidId(userId) && isValidUserPayload(incoming());
+      allow create: if isVerifiedOwner()
+        || (isSignedIn()
+          && request.auth.uid == userId
+          && isValidId(userId)
+          && isValidUserPayload(incoming())
+          && (!('role' in incoming()) || incoming().role == 'member')
+          && (!('coins' in incoming()) || incoming().coins == 0)
+          && (!('earningsEgp' in incoming()) || incoming().earningsEgp == 0)
+          && (!('isBanned' in incoming()) || incoming().isBanned == false)
+          && (!('isMuted' in incoming()) || incoming().isMuted == false)
+          && (!('verified' in incoming()) || incoming().verified == false)
+          && (!('vipBadge' in incoming()) || incoming().vipBadge == '')
+          && (!('xp' in incoming()) || incoming().xp == 0)
+          && (!('level' in incoming()) || incoming().level == 1)
+          && (!('badges' in incoming()) || incoming().badges.size() == 0));
       allow update: if isValidId(userId)
         && isValidUserPayload(incoming())
         && !incoming().diff(existing()).affectedKeys().hasAny(['email', 'phoneNumber', 'passwordHash'])
