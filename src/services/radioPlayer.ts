@@ -41,7 +41,7 @@ class GlobalRadioPlayerService {
     activeTab: 'radio',
     activeSong: ARABIC_100_SONGS[0],
     activeStation:
-      ARABIC_RADIO_STATIONS.find((s) => s.id === 'radio_quran_cairo') || ARABIC_RADIO_STATIONS[0],
+      ARABIC_RADIO_STATIONS.find((s) => s.id === 'radio_9090_egypt') || ARABIC_RADIO_STATIONS[0],
     isPlaying: false,
     isLoading: false,
     currentTime: 0,
