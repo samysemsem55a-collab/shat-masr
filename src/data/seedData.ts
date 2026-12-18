@@ -281,27 +281,7 @@ export const INITIAL_ROOMS: Room[] = [
     speakers: [],
     cameraAllowedUserIds: []
   },
-  {
-    id: 'room_egypt2',
-    title: 'غرفة مصر 2 🇪🇬',
-    description: 'ملتقى الأصدقاء والصحبة الحلوة - دردشة حية لشباب وبنات مصر',
-    subtext: 'سوالف وضحك وفرفشة مع ولاد البلد في الغرفة الثانية',
-    category: 'egypt',
-    type: 'text',
-    roomType: 'text_only',
-    icon: '🇪🇬',
-    iconBg: 'from-sky-500 via-blue-600 to-indigo-600',
-    activeUsers: 0,
-    visitorsCount: '0',
-    isLive: false,
-    isVoiceActive: false,
-    accentGradient: 'from-sky-500 via-blue-600 to-indigo-600',
-    moderators: [],
-    ownerId: '',
-    hostId: '',
-    speakers: [],
-    cameraAllowedUserIds: []
-  }
+
 ];
 
 // ZERO FAKE MESSAGES: Start empty!
