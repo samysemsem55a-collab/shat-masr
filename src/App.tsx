@@ -437,10 +437,10 @@ export default function App() {
     }
   });
 
-  // Visitors Counter (bound live to total users/accounts count)
+  // Authoritative cumulative visitors count, synchronized from the realtime server
   const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(() => {
     try {
-      const saved = localStorage.getItem('shat_masr_visitors_total_users_v3');
+      const saved = localStorage.getItem('shat_masr_cumulative_visitors_v1');
       if (saved) {
         const val = parseInt(saved, 10);
         if (!isNaN(val) && val >= 0) return val;
@@ -1668,10 +1668,21 @@ export default function App() {
       syncMergedGlobalPresence();
     });
 
+    // One authoritative visitor counter for every connected client; paid-rank member
+    // totals remain separate and are calculated by subscribeToRegisteredUsersCount.
+    const persistVisitorsCount = (count: number) => {
+      const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+      setCumulativeVisitorsCount(safeCount);
+      try { localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount)); } catch {}
+    };
+    const unsubVisitorsCount = realtimeSocket.subscribeToCumulativeVisitors(persistVisitorsCount);
+    realtimeSocket.registerVisit(deviceId);
+
     // Automatically re-register user, room, and Firestore/RTDB presence on socket reconnect
     const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
       const me = currentUserRef.current;
       realtimeSocket.registerUser(me);
+      realtimeSocket.registerVisit(deviceId);
       syncSelfPresenceProfile(me);
       const currentRoom = activeRoomRef.current;
       updatePresenceCurrentRoom(me.id, currentRoom?.id || null);
@@ -1788,20 +1799,7 @@ export default function App() {
       } else if (hasServerDirectory && Array.isArray(allUsers) && allUsers.length === 0) {
         setAllRegisteredUsers([]);
       }
-      if (Array.isArray(allUsers) && allUsers.length > 0) {
-        const totalUsersCount = allUsers.length;
-        setCumulativeVisitorsCount((prev) => {
-          if (!hasServerDirectory && prev > totalUsersCount) return prev;
-          if (totalUsersCount <= 1 && prev > 1) return prev;
-          if (totalUsersCount === prev) return prev;
-          if (hasServerDirectory) {
-            try {
-              localStorage.setItem('shat_masr_visitors_total_users_v3', String(totalUsersCount));
-            } catch {}
-          }
-          return totalUsersCount;
-        });
-      }
+
     });
 
     // Listen to room background theme updates across all rooms (silent no-op if unchanged)
@@ -2075,6 +2073,7 @@ export default function App() {
       clearTimeout(usersDirSafetyTimer);
       unsubFirestorePresence();
       unsubWsGlobalPresence();
+      unsubVisitorsCount();
       unsubRegisteredUsers();
       unsubRoomOnlineCounts();
       unsubCreatedRooms();
@@ -2090,7 +2089,7 @@ export default function App() {
       unsubCalls();
       unsubFirestoreCalls();
     };
-  }, [currentUser.id, currentUser.sessionId, isProfileReady]);
+  }, [currentUser.id, currentUser.sessionId, isProfileReady, deviceId]);
 
   // Auto-close empty custom rooms (excluding official Egypt 1 & Egypt 2) with safe grace & debounce
   const emptyRoomTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
