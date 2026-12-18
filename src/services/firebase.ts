@@ -10526,8 +10526,8 @@ export function syncCumulativeVisitorsRealtime(
 ): () => void {
   const BASE = 0;
   let currentMax = Math.max(BASE, localBaseline || BASE);
-  let hasAuthoritativeServerValue = false;
   let lastEmittedVal = -1;
+  void localBaseline; // retained for backwards-compatible callers; server value is authoritative.
 
   const emitValue = (candidate: number, isAuthoritativeServer = false) => {
     if (typeof candidate !== 'number' || isNaN(candidate) || candidate < 0) return;
@@ -10536,7 +10536,6 @@ export function syncCumulativeVisitorsRealtime(
     // Firestore transaction is authoritative for every client.
     if (!isAuthoritativeServer) return;
     const cleanCandidate = Math.floor(candidate);
-    hasAuthoritativeServerValue = true;
     const next = Math.max(BASE, cleanCandidate);
     currentMax = next;
     if (currentMax === lastEmittedVal) return;
