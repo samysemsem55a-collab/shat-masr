@@ -534,7 +534,7 @@ export async function checkFirestoreHealth(): Promise<{ ok: boolean; latencyMs: 
         handleFirestoreError(innerErr, OperationType.GET, 'config/app_version');
         return { ok: false, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
       }
-      return { ok: true, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
+      return { ok: false, latencyMs: Math.max(1, Date.now() - start), projectId: firebaseConfig.projectId };
     }
   }
 }
