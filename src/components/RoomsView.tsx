@@ -68,6 +68,7 @@ import { suggestForumImagesForText, ForumSuggestedImage } from '../data/forumIma
 
 interface RoomsViewProps {
   rooms: Room[];
+  ludoPanel?: React.ReactNode;
   currentUser: User;
   onlineUsers: User[];
   onSelectRoom: (room: Room) => void;
@@ -696,6 +697,7 @@ function areSharedMissionsEqual(a: SharedRoomMission[], b: SharedRoomMission[]):
 
 export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   rooms,
+  ludoPanel,
   currentUser,
   onlineUsers,
   onSelectRoom,
@@ -792,7 +794,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
   // Official rooms (Egypt 1 & 2) separated cleanly from Under General ("تحت العام") user voice/text rooms
   const officialRooms = useMemo(
-    () => rooms.filter((r) => r.id === 'room_egypt' || r.id === 'room_egypt2'),
+    () => rooms.filter((r) => r.id === 'room_egypt'),
     [rooms]
   );
 
@@ -1301,11 +1303,11 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
         )}
       </div>
 
-      {/* 2. Top Compact Rooms Strip: Dual Create Buttons + Egypt 1 & 2 + Newly Created Member/Voice Rooms */}
+      {/* 2. Top Compact Rooms Strip: Egypt 1 + Newly Created Member/Voice Rooms */}
       <div id="home-rooms-section" className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded-2xl mt-1 p-2 sm:p-2.5 shadow-sm">
 
-        {/* Primary Official Rooms Grid (Egypt 1 & Egypt 2) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {/* Primary Official Room Grid (Egypt 1) */}
+        <div className="grid grid-cols-1 gap-2.5">
           {officialRooms.map((room) => {
             const isEgypt1 = room.id === 'room_egypt';
             const gradientTheme = isEgypt1
@@ -1392,7 +1394,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   {/* Centered Enlarged & Raised Room Title + Live Typing */}
                   <div className="text-center px-1 pt-0 pb-1 -mt-1 sm:-mt-1.5 space-y-0.5">
                     <h3 className="text-2xl sm:text-[28px] md:text-[32px] font-black leading-snug tracking-tight text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.65)] truncate">
-                      {room.id === 'room_egypt' ? 'روم مصر 1' : 'روم مصر 2'}
+                      روم مصر 1
                     </h3>
                     <AnimatePresence mode="wait" initial={false}>
                       {roomTypingUsers.length > 0 ? (
@@ -1589,6 +1591,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {/* Royal Ludo game sits directly below all room cards on the home page. */}
+      {ludoPanel && <div className="mt-3" dir="rtl">{ludoPanel}</div>}
 
       {/* Collapsible Mobile Shared Daily Missions Panel */}
       {!isStrictOwner && showMobileMissions && (
