@@ -1470,7 +1470,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'CALL_SIGNAL': {
           const { targetUserId, signal } = payload || {};
           if (targetUserId && signal) {
-            const delivered = sendToUser(targetUserId, {
+            sendToUser(targetUserId, {
               type: 'CALL_SIGNAL',
               signal
             });
@@ -1734,7 +1734,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'LUDO_ACCEPT': {
           const { hostId, accept } = payload || {};
           if (hostId && accept) {
-            const delivered = sendToUser(hostId, {
+            sendToUser(hostId, {
               type: 'LUDO_ACCEPT',
               accept
             });
