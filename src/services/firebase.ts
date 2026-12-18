@@ -16428,7 +16428,7 @@ export async function callOwnerModerationApi(params: {
       if (params.action === 'adjust_coins') {
         const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
         const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
-        const res = await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser?.displayName || 'المالك');
+        const res = await adminAdjustUserCoins(params.targetUserId, amt, mode, currentUser.displayName || 'المالك');
         return { success: res.success, updates: { coins: res.newCoins } };
       }
       if (params.action === 'set_role') Object.assign(updates, params.payload);
