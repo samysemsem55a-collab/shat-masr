@@ -2195,13 +2195,15 @@ wss.on('connection', (ws: WebSocket) => {
 
       if (userId && remainingSockets.length > 0) {
         const replacementSocket = remainingSockets[remainingSockets.length - 1];
-        const replacementInfo = socketToUser.get(replacementSocket);
         const existing = connectedUsers.get(userId);
-        connectedUsers.set(userId, {
-          ws: replacementSocket,
-          user: existing?.user || usersStore.get(userId) || replacementInfo?.user,
-          lastSeen: Date.now()
-        });
+        const replacementUser = existing?.user || usersStore.get(userId);
+        if (replacementUser) {
+          connectedUsers.set(userId, {
+            ws: replacementSocket,
+            user: replacementUser,
+            lastSeen: Date.now()
+          });
+        }
       } else if (userId) {
         connectedUsers.delete(userId);
       }
