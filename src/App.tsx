@@ -665,6 +665,7 @@ export default function App() {
   const incomingLudoInviteRef = useRef<LudoInvite | null>(null);
   incomingLudoInviteRef.current = incomingLudoInvite;
   const dismissedLudoInviteIdsRef = useRef<Set<string>>(new Set());
+  const notifiedLudoInviteIdsRef = useRef<Set<string>>(new Set());
   const seenLudoAcceptIdsRef = useRef<Set<string>>(new Set());
   const [acceptedLudoMatchRef, setAcceptedLudoMatchRef] = useState<ActiveLudoRef | null>(null);
   const [watchedLudoRoomRefs, setWatchedLudoRoomRefs] = useState<ActiveLudoRef[]>([]);
@@ -2965,7 +2966,8 @@ export default function App() {
       );
       if (next) {
         setIncomingLudoInvite((prev) => {
-          if (prev?.matchId !== next.matchId) {
+          if (prev?.matchId !== next.matchId && !notifiedLudoInviteIdsRef.current.has(next.matchId)) {
+            notifiedLudoInviteIdsRef.current.add(next.matchId);
             sounds.playLudoInvite();
           }
           return next;
@@ -3032,7 +3034,8 @@ export default function App() {
         if (!rawInv || targetUid !== currentUser.id || rawInv.hostId === currentUser.id) return;
         if (dismissedLudoInviteIdsRef.current.has(rawInv.matchId)) return;
         setIncomingLudoInvite((prev) => {
-          if (prev?.matchId !== rawInv.matchId) {
+          if (prev?.matchId !== rawInv.matchId && !notifiedLudoInviteIdsRef.current.has(rawInv.matchId)) {
+            notifiedLudoInviteIdsRef.current.add(rawInv.matchId);
             sounds.playLudoInvite();
           }
           return rawInv;
