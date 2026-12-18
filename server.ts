@@ -2174,15 +2174,46 @@ wss.on('connection', (ws: WebSocket) => {
     const info = socketToUser.get(ws);
     if (info) {
       const { userId, roomId } = info;
+      socketToUser.delete(ws);
+
+      // A user may have several tabs/devices connected. Closing one socket must
+      // not mark the account offline or remove its room presence while another
+      // authenticated socket for the same user is still active.
+      const remainingSockets: WebSocket[] = [];
       if (userId) {
-        typingUsersByRoom.forEach((typersMap, rId) => {
-          const entry = typersMap.get(userId);
-          if (entry) {
-            setRoomTypingState(rId, userId, entry.userName, false, ws);
+        wss.clients.forEach((client) => {
+          if (client !== ws && client.readyState === WebSocket.OPEN) {
+            const clientInfo = socketToUser.get(client);
+            if (clientInfo?.userId === userId) remainingSockets.push(client);
           }
         });
       }
-      if (roomId && userId) {
+
+      const remainingRoomSocket = roomId
+        ? remainingSockets.find((client) => socketToUser.get(client)?.roomId === roomId)
+        : undefined;
+
+      if (userId && remainingSockets.length > 0) {
+        const replacementSocket = remainingSockets[remainingSockets.length - 1];
+        const replacementInfo = socketToUser.get(replacementSocket);
+        const existing = connectedUsers.get(userId);
+        connectedUsers.set(userId, {
+          ws: replacementSocket,
+          user: existing?.user || usersStore.get(userId) || replacementInfo?.user,
+          lastSeen: Date.now()
+        });
+      } else if (userId) {
+        connectedUsers.delete(userId);
+      }
+
+      if (userId && !remainingRoomSocket) {
+        typingUsersByRoom.forEach((typersMap, rId) => {
+          const entry = typersMap.get(userId);
+          if (entry) setRoomTypingState(rId, userId, entry.userName, false, ws);
+        });
+      }
+
+      if (roomId && userId && !remainingRoomSocket) {
         const occMap = roomOccupants.get(roomId);
         if (occMap && occMap.has(userId)) {
           occMap.delete(userId);
@@ -2196,35 +2227,22 @@ wss.on('connection', (ws: WebSocket) => {
         }
       }
 
-      if (userId) {
-        connectedUsers.delete(userId);
-        // Check if user still has another open socket; if not, allow next login to trigger Global Join banner cleanly
-        let hasOtherSocket = false;
-        wss.clients.forEach((client) => {
-          if (client !== ws && client.readyState === WebSocket.OPEN) {
-            const cInfo = socketToUser.get(client);
-            if (cInfo?.userId === userId) hasOtherSocket = true;
-          }
+      if (userId && remainingSockets.length === 0) {
+        lastAnnouncedJoinAt.delete(userId);
+        broadcastToAll({
+          type: 'PRIVATE_TYPING_UPDATE',
+          senderId: userId,
+          senderName: '',
+          targetUserId: '',
+          isTyping: false,
         });
-        if (!hasOtherSocket) {
-          lastAnnouncedJoinAt.delete(userId);
-          broadcastToAll({
-            type: 'PRIVATE_TYPING_UPDATE',
-            senderId: userId,
-            senderName: '',
-            targetUserId: '',
-            isTyping: false,
-          });
-        }
       }
 
       broadcastToAll({
         type: 'GLOBAL_PRESENCE_UPDATE',
         users: getGlobalOnlineUsers(),
-        onlineCount: Math.max(1, connectedUsers.size)
+        onlineCount: connectedUsers.size
       });
-
-      socketToUser.delete(ws);
     }
     console.log('[WebSocket] Client disconnected. Total clients:', wss.clients.size);
   });
