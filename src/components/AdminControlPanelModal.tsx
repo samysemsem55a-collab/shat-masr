@@ -368,7 +368,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   });
 
   // Secret PM Inspector (Primary Owner Only)
-  const [selectedThread, setSelectedThread] = useState<SecretDirectChatThread | null>(null);
+  const [selectedThread, setSelectedThread] = useState<{ chatId: string; participants: string[]; lastMessage: string; lastTimestamp: number } | null>(null);
   const [fullInspectorOpen, setFullInspectorOpen] = useState(false);
   const [fullInspectorMessages, setFullInspectorMessages] = useState<Message[]>([]);
   const [loadingFullInspector, setLoadingFullInspector] = useState(false);
