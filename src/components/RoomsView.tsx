@@ -1124,7 +1124,9 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
   const filteredPosts = useMemo(() => {
     const now = Date.now();
+    const friendIds = new Set(effectiveFriendsList.map((f) => f.friendId || f.id).filter(Boolean));
     const base = forumPosts.filter((post) => {
+      if (post.authorId !== currentUser.id && !friendIds.has(post.authorId)) return false;
       if (forumFilter === 'male') return post.authorGender === 'male';
       if (forumFilter === 'female') return post.authorGender === 'female';
       if (forumFilter === 'online') return onlineUserIds.has(post.authorId) || post.authorId === currentUser.id;
@@ -1142,7 +1144,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       }
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
-  }, [forumPosts, forumFilter, onlineUserIds, currentUser.id]);
+  }, [forumPosts, forumFilter, onlineUserIds, currentUser.id, effectiveFriendsList]);
 
   return (
     <div className="pb-24 pt-1.5 sm:pt-2 px-2 sm:px-4 max-w-6xl mx-auto space-y-1.5 sm:space-y-2" dir="rtl">
@@ -1301,6 +1303,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
       {/* 1.5 Interactive 24h Stories Carousel */}
       <StoriesBar
         currentUser={currentUser}
+        friendsList={effectiveFriendsList}
         onlineUsers={onlineUsers}
         onOpenUserProfile={onOpenUserProfile}
         unreadStoryNotifsCount={unreadStoryNotifsCount}
