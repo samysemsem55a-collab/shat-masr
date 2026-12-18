@@ -3786,9 +3786,10 @@ app.post('/api/forum/posts', requireHttpIdentity, (req: Request, res: Response) 
   res.json({ ok: true, post: savedPost });
 });
 
-app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
+app.post('/api/forum/posts/:postId/like', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const postId = req.params.postId;
-  const userId = String(req.body?.userId || '').trim();
+  const userId = identity.uid;
   const post = forumPostsStoreMap.get(postId);
   if (!userId) return res.status(400).json({ ok: false, error: 'userId required' });
   if (!post) return res.status(404).json({ ok: false, error: 'Post not found' });
@@ -3803,24 +3804,36 @@ app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
   res.json({ ok: true, post, liked: likedBy.has(userId) });
 });
 
-app.delete('/api/forum/posts/:postId', (req: Request, res: Response) => {
+app.delete('/api/forum/posts/:postId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const postId = req.params.postId;
-  if (postId && forumPostsStoreMap.has(postId)) {
+  const post = forumPostsStoreMap.get(postId);
+  if (post && String(post.authorId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'AUTHOR_ONLY' });
+  if (postId && post) {
     forumPostsStoreMap.delete(postId);
     persistForumPosts();
   }
   res.json({ ok: true });
 });
 
-app.get('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
+app.get('/api/forum/posts/:postId/comments', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const postId = req.params.postId;
+  const post = forumPostsStoreMap.get(postId);
+  const friends = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')));
+  if (!post || (String(post.authorId || '') !== identity.uid && !friends.has(String(post.authorId || '')))) return res.status(404).json({ ok: false, error: 'POST_NOT_FOUND' });
   res.json({ ok: true, comments: forumCommentsMap.get(postId) || [] });
 });
 
-app.post('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
+app.post('/api/forum/posts/:postId/comments', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const postId = req.params.postId;
   const comment = req.body?.comment || req.body;
   if (!comment) return res.status(400).json({ ok: false });
+  if (String(comment.userId || comment.authorId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'COMMENT_IDENTITY_MISMATCH' });
+  const post = forumPostsStoreMap.get(postId);
+  const friends = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')));
+  if (!post || (String(post.authorId || '') !== identity.uid && !friends.has(String(post.authorId || '')))) return res.status(404).json({ ok: false, error: 'POST_NOT_FOUND' });
   const list = forumCommentsMap.get(postId) || [];
   if (!list.some((c: any) => c?.id === comment.id)) {
     list.push(comment);
@@ -3859,9 +3872,10 @@ app.post('/api/stories', requireHttpIdentity, (req: Request, res: Response) => {
   res.json({ ok: true, story: enriched });
 });
 
-app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
+app.post('/api/stories/:storyId/like', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const storyId = req.params.storyId;
-  const userId = String(req.body?.userId || '').trim();
+  const userId = identity.uid;
   const story = storiesStoreMap.get(storyId);
   if (!userId) return res.status(400).json({ ok: false, error: 'userId required' });
   if (!story || isMessageExpired(story, STORY_TTL_MS)) return res.status(404).json({ ok: false, error: 'Story not found or expired' });
@@ -3876,24 +3890,36 @@ app.post('/api/stories/:storyId/like', (req: Request, res: Response) => {
   res.json({ ok: true, story, liked: likedBy.has(userId) });
 });
 
-app.delete('/api/stories/:storyId', (req: Request, res: Response) => {
+app.delete('/api/stories/:storyId', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const storyId = req.params.storyId;
-  if (storyId && storiesStoreMap.has(storyId)) {
+  const story = storiesStoreMap.get(storyId);
+  if (story && String(story.userId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'AUTHOR_ONLY' });
+  if (storyId && story) {
     storiesStoreMap.delete(storyId);
     persistStories();
   }
   res.json({ ok: true });
 });
 
-app.get('/api/stories/:storyId/comments', (req: Request, res: Response) => {
+app.get('/api/stories/:storyId/comments', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const storyId = req.params.storyId;
+  const story = storiesStoreMap.get(storyId);
+  const friends = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')));
+  if (!story || (String(story.userId || '') !== identity.uid && !friends.has(String(story.userId || '')))) return res.status(404).json({ ok: false, error: 'STORY_NOT_FOUND' });
   res.json({ ok: true, comments: storyCommentsMap.get(storyId) || [] });
 });
 
-app.post('/api/stories/:storyId/comments', (req: Request, res: Response) => {
+app.post('/api/stories/:storyId/comments', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const storyId = req.params.storyId;
   const comment = req.body?.comment || req.body;
   if (!comment) return res.status(400).json({ ok: false });
+  if (String(comment.userId || comment.authorId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'COMMENT_IDENTITY_MISMATCH' });
+  const story = storiesStoreMap.get(storyId);
+  const friends = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')));
+  if (!story || (String(story.userId || '') !== identity.uid && !friends.has(String(story.userId || '')))) return res.status(404).json({ ok: false, error: 'STORY_NOT_FOUND' });
   const list = storyCommentsMap.get(storyId) || [];
   if (!list.some((c: any) => c?.id === comment.id)) {
     list.push(comment);
