@@ -413,7 +413,7 @@ setInterval(() => {
     broadcastToAll({
       type: 'GLOBAL_PRESENCE_UPDATE',
       users: getGlobalOnlineUsers(),
-      onlineCount: connectedUsers.size
+      onlineCount: getGlobalOnlineUsers().length
     });
   }
 }, 10000);
@@ -892,7 +892,7 @@ wss.on('connection', (ws: WebSocket) => {
             broadcastToAll({
               type: 'GLOBAL_PRESENCE_UPDATE',
               users: getGlobalOnlineUsers(),
-              onlineCount: connectedUsers.size
+              onlineCount: getGlobalOnlineUsers().length
             });
 
             // Deliver active or missed offline admin ticker notifications (deduplicated per user)
@@ -1042,7 +1042,7 @@ wss.on('connection', (ws: WebSocket) => {
           broadcastToAll({
             type: 'GLOBAL_PRESENCE_UPDATE',
             users: getGlobalOnlineUsers(),
-            onlineCount: connectedUsers.size
+            onlineCount: getGlobalOnlineUsers().length
           });
 
           // Announce room entry globally if not recently announced (includes guests and observers)
@@ -1091,7 +1091,7 @@ wss.on('connection', (ws: WebSocket) => {
               broadcastToAll({
                 type: 'GLOBAL_PRESENCE_UPDATE',
                 users: getGlobalOnlineUsers(),
-                onlineCount: connectedUsers.size
+                onlineCount: getGlobalOnlineUsers().length
               });
             }
           }
@@ -2296,7 +2296,7 @@ wss.on('connection', (ws: WebSocket) => {
       broadcastToAll({
         type: 'GLOBAL_PRESENCE_UPDATE',
         users: getGlobalOnlineUsers(),
-        onlineCount: connectedUsers.size
+        onlineCount: getGlobalOnlineUsers().length
       });
     }
     console.log('[WebSocket] Client disconnected. Total clients:', wss.clients.size);
@@ -2376,7 +2376,7 @@ app.post('/api/presence/offline', (req: Request, res: Response) => {
         broadcastToAll({
           type: 'GLOBAL_PRESENCE_UPDATE',
           users: getGlobalOnlineUsers(),
-          onlineCount: connectedUsers.size
+          onlineCount: getGlobalOnlineUsers().length
         });
       }
     }
