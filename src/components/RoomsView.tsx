@@ -95,6 +95,7 @@ interface RoomsViewProps {
   onOpenRadio?: () => void;
   isRadioPlaying?: boolean;
   roomUnreadCounts?: Record<string, number>;
+  unreadGeneralMessagesCount?: number;
   pendingForumJump?: { postId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeForumJump?: () => void;
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
@@ -722,6 +723,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   onOpenRadio,
   isRadioPlaying = false,
   roomUnreadCounts = {},
+  unreadGeneralMessagesCount = 0,
   pendingForumJump = null,
   onConsumeForumJump,
   pendingStoryJump = null,
@@ -1149,7 +1151,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
   return (
     <div className="pb-24 pt-1.5 sm:pt-2 px-2 sm:px-4 max-w-6xl mx-auto space-y-1.5 sm:space-y-2" dir="rtl">
       {/* 1. Compact Live Stats Strip */}
-      <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
         {/* Live Online Users Count Only */}
         <div
           onClick={onOpenOnlineUsers}
@@ -1214,6 +1216,20 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
           </div>
         </div>
       </div>
+        <div className="px-2 py-1 sm:py-1.5 rounded-xl bg-gradient-to-br from-sky-100 via-blue-100 to-indigo-100 border border-sky-300/90 text-sky-950 shadow-xs flex items-center justify-between gap-1">
+          <div className="text-right min-w-0">
+            <div className="flex items-center gap-1 text-[9px] sm:text-[10px] font-black text-blue-800">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
+              <span className="truncate">رسائل العام غير المقروءة</span>
+            </div>
+            <div className="text-xs sm:text-sm font-black text-blue-950 tabular-nums leading-tight mt-0.5">
+              {Math.max(0, unreadGeneralMessagesCount || 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shrink-0">
+            <MessageCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+          </div>
+        </div>
 
       {/* Live Owner Global Broadcast Banner */}
       {activeOwnerBroadcast?.active && activeOwnerBroadcast.message && (
