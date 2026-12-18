@@ -71,6 +71,7 @@ import {
   subscribeToOwnerAuditLedgers,
   OwnerAuditLedgersSnapshot,
   broadcastOwnerAnnouncement,
+  auth,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
 import { realtimeSocket } from '../services/realtimeSocket';
@@ -340,6 +341,37 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   const [isPublishingTicker, setIsPublishingTicker] = useState(false);
   const [remoteNotifsEnabled, setRemoteNotifsEnabled] = useState(true);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [aiBotsEnabled, setAiBotsEnabled] = useState(false);
+  const [aiBotsThreshold, setAiBotsThreshold] = useState(50);
+  const [aiBotsSelected, setAiBotsSelected] = useState<string[]>(['ahmed','omar','youssef','karim','ziad','sara','nour','malak','jana','farah']);
+  const [aiBotsSaving, setAiBotsSaving] = useState(false);
+  const aiBotOptions = [
+    ['ahmed','أحمد'],['omar','عمر'],['youssef','يوسف'],['karim','كريم'],['ziad','زياد'],
+    ['sara','سارة'],['nour','نور'],['malak','ملك'],['jana','جنى'],['farah','فرح'],
+  ] as const;
+  const saveAiBotsConfig = async () => {
+    if (!auth?.currentUser) { toast.error('سجل دخول المالك أولاً'); return; }
+    setAiBotsSaving(true);
+    try {
+      const token = await auth.currentUser.getIdToken(true);
+      const response = await fetch('https://us-central1-shatmasr-c7e60.cloudfunctions.net/aiBotsAdmin', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          enabled: aiBotsEnabled,
+          autoStopAtRealOnlineMembers: aiBotsThreshold,
+          bots: aiBotOptions.map(([id]) => ({ id, enabled: aiBotsSelected.includes(id) })),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'تعذر حفظ الإعدادات');
+      toast.success('تم حفظ إعدادات البوتات. يلزم نشر وظائف Firebase وتعيين مفتاح Gemini لتعمل الردود.');
+    } catch (error: any) {
+      toast.error(error?.message || 'تعذر حفظ إعدادات البوتات');
+    } finally {
+      setAiBotsSaving(false);
+    }
+  };
   const [liveFsUsers, setLiveFsUsers] = useState<User[]>([]);
   const [usersList, setUsersList] = useState<User[]>(allUsers);
   const [pendingPayments, setPendingPayments] = useState<PendingPaymentOrder[]>([]);
@@ -1956,6 +1988,37 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       );
     }
 
+    if (targetTab === 'ai_bots' && isPrimaryOwner) {
+      return (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4">
+            <h4 className="font-black text-violet-950">إدارة 10 مساعدين ذكيين</h4>
+            <p className="text-xs text-violet-900 mt-1">يتحدثون في العام بردود مرتبطة بسياق الرسائل. يظهر في اسم الحساب أنه مساعد ذكي، دون تكرار التنبيه في كل رسالة. الخاص متوقف حالياً.</p>
+          </div>
+          <label className="flex items-center justify-between gap-3 rounded-xl bg-white border p-3">
+            <span className="font-bold text-sm">تشغيل المساعدين في العام</span>
+            <input type="checkbox" checked={aiBotsEnabled} onChange={(e) => setAiBotsEnabled(e.target.checked)} className="w-5 h-5 accent-violet-600" />
+          </label>
+          <label className="block rounded-xl bg-white border p-3">
+            <span className="font-bold text-sm block mb-2">إيقاف تلقائي عند وصول الأعضاء الحقيقيين المتصلين إلى</span>
+            <input type="number" min={1} max={500} value={aiBotsThreshold} onChange={(e) => setAiBotsThreshold(Math.max(1, Math.min(500, Number(e.target.value) || 50)))} className="w-full rounded-lg border p-2" />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            {aiBotOptions.map(([id, name]) => (
+              <label key={id} className="flex items-center justify-between gap-2 rounded-xl border bg-white p-3 text-sm font-bold">
+                <span>{name}</span>
+                <input type="checkbox" checked={aiBotsSelected.includes(id)} onChange={(e) => setAiBotsSelected((prev) => e.target.checked ? [...prev, id] : prev.filter((x) => x !== id))} className="w-5 h-5 accent-violet-600" />
+              </label>
+            ))}
+          </div>
+          <button type="button" onClick={saveAiBotsConfig} disabled={aiBotsSaving} className="w-full rounded-xl bg-violet-700 hover:bg-violet-800 disabled:opacity-50 text-white font-black py-3">
+            {aiBotsSaving ? 'جارٍ الحفظ...' : 'حفظ إعدادات البوتات'}
+          </button>
+          <p className="text-[11px] text-slate-500">الحفظ يضبط إعدادات الخادم فقط. يلزم نشر Cloud Functions وتعيين سر GEMINI_API_KEY قبل بدء الردود الفعلية.</p>
+        </div>
+      );
+    }
+
     if (targetTab === 'backups' && isPrimaryOwner) {
       return (
         <div className="space-y-3">
@@ -2385,6 +2448,15 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                 </span>
               </button>
 
+              {isPrimaryOwner && (
+                <button
+                  type="button"
+                  onClick={() => openSectionModal('ai_bots')}
+                  className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${sectionModalTab === 'ai_bots' ? 'bg-violet-700 text-white border-violet-700 font-black' : 'bg-white hover:bg-violet-50 text-slate-800 border-slate-200 font-black'}`}
+                >
+                  <span className="flex items-center gap-2"><Radio className="w-4 h-4 text-violet-600" /><span>البوتات الذكية</span></span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => openSectionModal('backups')}
