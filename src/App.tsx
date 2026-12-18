@@ -2936,7 +2936,7 @@ export default function App() {
       },
       onRejected: (ev) => {
         const bucket = Math.floor((ev.timestamp || Date.now()) / 8000);
-        const dedupKey = `rej_${ev.targetId}_${bucket}`;
+        const dedupKey = `friend_reject_${ev.requestId || ev.targetId}`;
         if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
         seenFriendAcceptKeysRef.current.add(dedupKey);
         sounds.playNotificationChime();
@@ -3198,14 +3198,17 @@ export default function App() {
               item.kind === 'admin_coins';
 
             const acceptFriendId = isFriendAcceptKind ? (item.actorId || item.refId || '') : '';
-            const acceptDedupKey = acceptFriendId
-              ? `${acceptFriendId}_${Math.floor((item.createdAt || Date.now()) / 8000)}`
-              : '';
+            const acceptDedupKey = acceptFriendId ? `friend_accept_${acceptFriendId}` : '';
             const alreadyAlertedFriendAccept = Boolean(
               isFriendAcceptKind && acceptDedupKey && seenFriendAcceptKeysRef.current.has(acceptDedupKey)
             );
             if (isFriendAcceptKind && acceptDedupKey) {
               seenFriendAcceptKeysRef.current.add(acceptDedupKey);
+            }
+
+            // Unify the request banner and bell notification into one audible event.
+            if (item.kind === 'friend_request' && item.refId) {
+              seenFriendBannerIdsRef.current.add(item.refId);
             }
 
             const alreadyAlertedViaFeed =
@@ -5437,6 +5440,7 @@ export default function App() {
     );
     try {
       await declineFriendRequestInDB(currentUser.id, reqId, senderId);
+      sounds.playNotificationChime();
       toast.info('تم رفض طلب الصداقة');
     } catch {
       setPendingFriendRequests(prevPending);
