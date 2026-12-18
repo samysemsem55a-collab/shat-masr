@@ -1709,6 +1709,30 @@ export default function App() {
       }
     });
 
+    // Announce logout only after the user's final active socket disconnects.
+    const unsubGlobalLeave = realtimeSocket.subscribeToGlobalUserLeft((leftUser) => {
+      if (!leftUser?.id || leftUser.id === currentUser.id) return;
+      const leftName = String(leftUser.name || 'عضو شات مصر');
+      pushLiveAlertBanner({
+        id: `global-logout-${leftUser.id}-${Date.now()}`,
+        senderId: leftUser.id,
+        senderName: leftName,
+        senderAvatar: leftUser.avatar || '',
+        preview: 'غادر شات مصر الآن',
+        typeBadge: 'الآن • تسجيل خروج',
+        primaryLabel: 'حسناً',
+        onPrimary: () => {},
+      });
+      if (typeof document !== 'undefined' && document.hidden) {
+        triggerExternalBrowserNotification(
+          `${leftName} غادر شات مصر`,
+          'تم تسجيل خروج العضو',
+          {},
+          () => {}
+        );
+      }
+    });
+
     // Real-time App Update Notice Banner (once per version)
     const unsubAppUpdate = subscribeToAppUpdateNotices((notice) => {
       try {
@@ -2058,6 +2082,7 @@ export default function App() {
       unsubReconnect();
       unsubAdmin();
       unsubGlobalJoin();
+      unsubGlobalLeave();
       unsubAppUpdate();
       unsubRoomLastMsgs();
       unsubRoomBgs();
