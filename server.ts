@@ -3286,9 +3286,9 @@ app.post('/api/direct-chats/send', requireHttpIdentity, (req: Request, res: Resp
   const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const { convId, message, plainMessage } = req.body || {};
   const senderId = String(message?.senderId || '');
-  const targetId = String(message?.recipientId || message?.receiverId || '');
-  if (!convId || !message || !senderId || !targetId || senderId !== identity.uid ||
-      !convId.split('_').includes(senderId) || !convId.split('_').includes(targetId) || senderId === targetId) {
+  const requestedTargetId = String(message?.recipientId || message?.receiverId || '');
+  if (!convId || !message || !senderId || !requestedTargetId || senderId !== identity.uid ||
+      !convId.split('_').includes(senderId) || !convId.split('_').includes(requestedTargetId) || senderId === requestedTargetId) {
     return res.status(403).json({ ok: false, error: 'DIRECT_MESSAGE_IDENTITY_MISMATCH' });
   }
   const enriched = upsertDirectMessageInStore(convId, message, plainMessage);
