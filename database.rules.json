@@ -323,6 +323,10 @@
           "createdAt"
         ],
         ".read": true
+      },
+      "banned_words": {
+        ".read": true,
+        ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')"
       }
     },
     "moderation": {
