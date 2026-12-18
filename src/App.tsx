@@ -1054,6 +1054,15 @@ export default function App() {
 
   const loggingOutRef = useRef<boolean>(false);
 
+  // Provide Firebase ID tokens to the realtime transport; the server verifies every token.
+  useEffect(() => {
+    realtimeSocket.setTokenProvider(async (forceRefresh = false) => {
+      const firebaseUser = auth?.currentUser;
+      if (!firebaseUser) return null;
+      return firebaseUser.getIdToken(Boolean(forceRefresh));
+    });
+  }, []);
+
   // Instant Auto-Login & Stable Owner/Registered Session Restore via Firebase Auth + RTDB
   useEffect(() => {
     if (!auth) return;
