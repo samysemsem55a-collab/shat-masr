@@ -163,6 +163,24 @@ export const ROOM_BACKGROUND_THEMES: RoomBackgroundTheme[] = [
     isDark: false,
   },
   {
+    id: 'desert_owner_global',
+    name: 'صحراء شات مصر 🏜️',
+    category: 'scenic',
+    previewLabel: 'صحراء • حصري للعام',
+    style: {
+      backgroundColor: '#b9783f',
+      backgroundImage: [
+        'linear-gradient(to bottom, rgba(18, 28, 45, 0.12) 0%, rgba(88, 48, 25, 0.18) 42%, rgba(65, 35, 18, 0.34) 100%)',
+        'radial-gradient(ellipse 95% 42% at 18% 100%, #e7b66f 0%, #c98a4b 52%, transparent 54%)',
+        'radial-gradient(ellipse 105% 48% at 82% 112%, #d99a55 0%, #a96536 55%, transparent 57%)',
+        'linear-gradient(165deg, #e9b96f 0%, #d99550 46%, #8f542f 100%)',
+      ].join(', '),
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+    },
+    isDark: true,
+  },
+  {
     id: 'nature_nile_sunset',
     name: 'غروب النيل الطبيعي 🌅',
     category: 'nature',
