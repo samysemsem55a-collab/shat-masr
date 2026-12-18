@@ -1432,10 +1432,8 @@ wss.on('connection', (ws: WebSocket) => {
             };
             userReportsStore.unshift(fullReport);
             if (userReportsStore.length > 200) userReportsStore.pop();
-            broadcastToAll({
-              type: 'ADMIN_REPORT_RECEIVED',
-              report: fullReport
-            });
+            // Do not broadcast report details to every connected member.
+            // The owner panel receives persisted reports through its authorized subscription.
             ws.send(JSON.stringify({
               type: 'REPORT_SUBMITTED_SUCCESS',
               message: 'تم استلام البلاغ بنجاح وجارٍ مراجعته من الإدارة'
@@ -1996,42 +1994,8 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/reports', (_req: Request, res: Response) => {
-  res.json({ reports: userReportsStore });
-});
-
-app.get('/api/admin/direct-chats', (_req: Request, res: Response) => {
-  const threads: any[] = [];
-  directMessagesByConv.forEach((msgs, convId) => {
-    const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (!active.length) return;
-    const latest = active[active.length - 1];
-    const participants = Array.from(
-      new Set(
-        active
-          .flatMap((m) => [m.senderId, m.recipientId])
-          .filter(Boolean)
-      )
-    );
-    threads.push({
-      chatId: convId,
-      participants,
-      lastMessage: latest.content || latest.text || 'رسالة خاصة',
-      lastSenderId: latest.senderId,
-      lastSenderName: latest.senderName,
-      lastTimestamp: latest.timestamp || latest.createdAt || Date.now(),
-      messages: active
-    });
-  });
-  threads.sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
-  res.json({ threads });
-});
-
-app.get('/api/admin/direct-chats/:convId', (req: Request, res: Response) => {
-  const convId = req.params.convId;
-  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  res.json({ convId, messages: msgs });
-});
+// Administrative report and private-chat data are not exposed through unauthenticated REST routes.
+// Reports are read through the owner-authorized Firestore subscription.
 
 const handleGetRoomMessages = (req: Request, res: Response) => {
   const roomId = req.params.roomId;
