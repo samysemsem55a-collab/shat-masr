@@ -120,10 +120,9 @@ export function isUserAdminOrOwner(user?: (User & { email?: string }) | null): b
   if (!user) return false;
 
   const userEmail = (user.email || '').toLowerCase().trim();
-  if (userEmail === PRIMARY_OWNER_EMAIL.toLowerCase()) return true;
-  // Admins receive moderation tools, but never inherit owner-only controls.
-  if (user.role === 'admin') return true;
-  if (userEmail) return false;
+  if (userEmail) {
+    return userEmail === PRIMARY_OWNER_EMAIL.toLowerCase();
+  }
 
   if (typeof window !== 'undefined' && user.role === 'owner') {
     const savedEmail = (localStorage.getItem('arab_chat_auth_email') || '').toLowerCase().trim();
@@ -133,6 +132,10 @@ export function isUserAdminOrOwner(user?: (User & { email?: string }) | null): b
   }
 
   return false;
+}
+
+export function isUserAdmin(user?: Partial<User> | null): boolean {
+  return user?.role === 'admin';
 }
 
 export function isVerifiedPrimaryOwner(
@@ -207,10 +210,9 @@ export function getOrCreateUser(): User {
           if (hasGoogleAuth) {
             parsed.authProvider = 'google';
             parsed.isGuest = false;
-            const savedEmail = String(parsed.email || '').toLowerCase().trim();
-            if (savedEmail === PRIMARY_OWNER_EMAIL.toLowerCase()) {
+            if (isUserAdminOrOwner(parsed)) {
               parsed.role = 'owner';
-            } else if (parsed.role !== 'admin' && (!parsed.role || parsed.role === 'guest' || parsed.role === 'owner')) {
+            } else if (!parsed.role || parsed.role === 'guest') {
               parsed.role = 'member';
             }
           } else {
