@@ -35,7 +35,6 @@ import { LuxuryGiftModal } from './components/LuxuryGiftModal';
 import { FullscreenGiftOverlay } from './components/FullscreenGiftOverlay';
 import { WalletModal } from './components/WalletModal';
 import { VipUpgradeModal } from './components/VipUpgradeModal';
-import { CreateRoomModal } from './components/CreateRoomModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { OnlineUsersModal } from './components/OnlineUsersModal';
 import { AllMembersModal } from './components/AllMembersModal';
@@ -6439,14 +6438,6 @@ export default function App() {
           setIsVipOpen(false);
           openWallet();
         }}
-      />
-
-      <CreateRoomModal
-        isOpen={isCreateRoomOpen}
-        onClose={() => setIsCreateRoomOpen(false)}
-        currentUser={currentUser}
-        onCreateRoom={handleCreateRoom}
-        defaultRoomType={createRoomType}
       />
 
       <NotificationsModal
