@@ -306,8 +306,8 @@ class RealtimeSocketManager {
           prevUser.sessionId !== user.sessionId)
       ) {
         this.getValidToken(false).then((token) => {
-          if (token && this.socket && this.socket.readyState === WebSocket.OPEN) {
-            this.send('USER_REGISTER', { user, token });
+          if ((token || user.isGuest) && this.socket && this.socket.readyState === WebSocket.OPEN) {
+            this.send('USER_REGISTER', { user, token: token || undefined });
           } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
             this.socket.close(4001, 'Firebase authentication required');
           }
@@ -335,7 +335,7 @@ class RealtimeSocketManager {
         const openedSocket = this.socket;
         const authToken = await this.getValidToken(false);
         if (this.socket !== openedSocket || openedSocket?.readyState !== WebSocket.OPEN) return;
-        if (!authToken) {
+        if (!authToken && !this.currentUser?.isGuest) {
           console.warn('[RealtimeSocket] Firebase authentication is required; closing unauthenticated socket.');
           openedSocket?.close(4001, 'Firebase authentication required');
           return;
@@ -1075,8 +1075,8 @@ class RealtimeSocketManager {
   registerUser(user: User) {
     this.currentUser = user;
     this.getValidToken(false).then((token) => {
-      if (token && this.socket && this.socket.readyState === WebSocket.OPEN) {
-        this.send('USER_REGISTER', { user, token });
+      if ((token || user.isGuest) && this.socket && this.socket.readyState === WebSocket.OPEN) {
+        this.send('USER_REGISTER', { user, token: token || undefined });
       } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
         this.socket.close(4001, 'Firebase authentication required');
       }
