@@ -101,6 +101,7 @@ class RealtimeSocketManager {
   private ludoQueueListeners: Set<(entries: any[]) => void> = new Set();
   private latestLudoQueue: any[] = [];
   private ludoMatchedListeners: Set<(data: { matchId: string; hostId: string; opponentId: string; opponentName: string; opponentAvatar?: string; match?: any }) => void> = new Set();
+  private notifiedLudoMatchIds: Set<string> = new Set();
   private ludoMatchUpdatedListeners: Map<string, Set<(match: any) => void>> = new Map();
   private isConnectedState = false;
   private connectionState: 'connected' | 'reconnecting' | 'disconnected' = 'disconnected';
@@ -642,6 +643,41 @@ class RealtimeSocketManager {
 
       case 'LUDO_MATCHED': {
         if (action.matchId && action.hostId) {
+          const matchId = String(action.matchId);
+          if (
+            typeof window !== 'undefined' &&
+            typeof document !== 'undefined' &&
+            document.hidden &&
+            'Notification' in window &&
+            Notification.permission === 'granted' &&
+            !this.notifiedLudoMatchIds.has(matchId)
+          ) {
+            this.notifiedLudoMatchIds.add(matchId);
+            if (this.notifiedLudoMatchIds.size > 300) {
+              const first = this.notifiedLudoMatchIds.values().next().value;
+              if (first) this.notifiedLudoMatchIds.delete(first);
+            }
+            const title = 'تم العثور على لاعب للودو 🎲';
+            const body = `تمت مطابقتك مع ${String(action.opponentName || 'لاعب')}، جاري تجهيز المباراة`;
+            const options: NotificationOptions = {
+              body,
+              icon: '/pwa-192x192.png',
+              badge: '/pwa-192x192.png',
+              tag: `ludo-match-${matchId}`,
+              data: { kind: 'ludo_match', ludoMatchId: matchId },
+              dir: 'rtl',
+              lang: 'ar',
+            };
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.ready
+                .then((registration) => registration.showNotification(title, options))
+                .catch(() => {
+                  try { new Notification(title, options); } catch {}
+                });
+            } else {
+              try { new Notification(title, options); } catch {}
+            }
+          }
           this.ludoMatchedListeners.forEach((cb) => {
             try {
               cb({
