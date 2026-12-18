@@ -737,7 +737,11 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'JOIN_ROOM': {
           const { roomId, user } = payload;
-          if (!roomId || !user) return;
+          const registeredSocketUser = socketToUser.get(ws)?.userId;
+          if (!roomId || !user || !registeredSocketUser || user.id !== registeredSocketUser) {
+            ws.send(JSON.stringify({ type: 'ACTION_REJECTED', reason: 'UNAUTHORIZED_ROOM_JOIN' }));
+            return;
+          }
 
           // Clean up prior room membership if this socket switches rooms directly
           const prevSocketInfo = socketToUser.get(ws);
@@ -913,7 +917,16 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'SEND_MESSAGE': {
           const { roomId, message } = payload;
-          if (!roomId || !message) return;
+          const registeredSocketUser = socketToUser.get(ws)?.userId;
+          if (!roomId || !message || !registeredSocketUser || message.senderId !== registeredSocketUser) {
+            ws.send(JSON.stringify({ type: 'MESSAGE_REJECTED', reason: 'UNAUTHORIZED_SENDER' }));
+            return;
+          }
+          // Private messages must use the participant-checked private messaging flow, never a public room broadcast.
+          if (message.isPrivate || message.type === 'private') {
+            ws.send(JSON.stringify({ type: 'MESSAGE_REJECTED', reason: 'PRIVATE_MESSAGE_REQUIRES_DIRECT_CHANNEL' }));
+            return;
+          }
 
           // Check if user is banned or muted in server state
           const existingUser = usersStore.get(message.senderId);
