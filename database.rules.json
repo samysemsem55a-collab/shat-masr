@@ -276,7 +276,7 @@
           "createdAt",
           "expiresAt"
         ],
-        ".read": false
+        ".read": true
       },
       "forum_feed": {
         "$postId": {
@@ -286,7 +286,7 @@
           "createdAt",
           "isPinned"
         ],
-        ".read": false
+        ".read": true
       },
       "user_ranks": {
         ".write": "auth != null && ((auth.token.email === 'samielsayed555@gmail.com' && auth.token.email_verified === true) || auth.token.admin === true || auth.token.role === 'admin')",
