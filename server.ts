@@ -413,7 +413,7 @@ setInterval(() => {
     broadcastToAll({
       type: 'GLOBAL_PRESENCE_UPDATE',
       users: getGlobalOnlineUsers(),
-      onlineCount: Math.max(1, connectedUsers.size)
+      onlineCount: connectedUsers.size
     });
   }
 }, 10000);
@@ -1091,7 +1091,7 @@ wss.on('connection', (ws: WebSocket) => {
               broadcastToAll({
                 type: 'GLOBAL_PRESENCE_UPDATE',
                 users: getGlobalOnlineUsers(),
-                onlineCount: Math.max(1, connectedUsers.size)
+                onlineCount: connectedUsers.size
               });
             }
           }
@@ -1695,27 +1695,34 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'DIRECT_MESSAGE_READ': {
           const { convId, readerId, senderId, messageIds } = payload;
-          if (convId && Array.isArray(messageIds) && messageIds.length > 0) {
+          const authenticatedReaderId = socketToUser.get(ws)?.userId || '';
+          // A read receipt is private conversation metadata. Accept it only from
+          // the authenticated reader and deliver it only to the other participant.
+          if (
+            convId &&
+            authenticatedReaderId &&
+            String(readerId || '') === authenticatedReaderId &&
+            senderId &&
+            String(senderId) !== authenticatedReaderId &&
+            Array.isArray(messageIds) &&
+            messageIds.length > 0
+          ) {
             const convList = directMessagesByConv.get(convId);
             if (convList) {
               convList.forEach(m => {
-                if (messageIds.includes(m.id)) {
+                if (
+                  messageIds.includes(m.id) &&
+                  m.senderId === String(senderId) &&
+                  (m.recipientId === authenticatedReaderId || m.senderId === authenticatedReaderId)
+                ) {
                   m.status = 'read';
                 }
               });
             }
-            if (senderId) {
-              sendToUser(senderId, {
-                type: 'DIRECT_MESSAGE_READ_UPDATE',
-                convId,
-                readerId,
-                messageIds
-              });
-            }
-            broadcastToAll({
+            sendToUser(String(senderId), {
               type: 'DIRECT_MESSAGE_READ_UPDATE',
               convId,
-              readerId,
+              readerId: authenticatedReaderId,
               messageIds
             });
           }
