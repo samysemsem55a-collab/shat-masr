@@ -788,11 +788,25 @@ wss.on('connection', (ws: WebSocket) => {
           const identity = verifiedSocketUsers.get(ws);
           if (user && identity && user.id === identity.uid) {
             const existing = usersStore.get(identity.uid);
-            const trustedRole = isSocketOwner(ws) ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : identity.guest ? 'guest' : 'member';
+            const existingIsOwner = isSocketOwner(ws);
+            const activeTempBan = typeof existing?.bannedUntil === 'number' && existing.bannedUntil > Date.now();
+            if (!existingIsOwner && (existing?.isBanned || activeTempBan)) {
+              rejectUnauthorized(ws, 'ACCOUNT_BANNED');
+              ws.close(4003, 'Account banned');
+              return;
+            }
+            if (existing?.bannedUntil && existing.bannedUntil <= Date.now()) {
+              existing.bannedUntil = null;
+              existing.banReason = '';
+              existing.isBanned = false;
+            }
+            const trustedRole = existingIsOwner ? 'owner' : (identity.claims.admin === true || identity.claims.role === 'admin') ? 'admin' : identity.guest ? 'guest' : 'member';
             const merged = {
               ...existing,
               ...user,
               id: identity.uid,
+              email: identity.email || '',
+              isEmailVerified: identity.claims.email_verified === true,
               role: trustedRole,
               coins: existing?.coins ?? 0,
               earningsEgp: existing?.earningsEgp ?? 0,
