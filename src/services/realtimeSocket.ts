@@ -536,7 +536,8 @@ class RealtimeSocketManager {
     if (!identity) return true;
 
     const now = Date.now();
-    const key = `${type}:${identity}`;
+    const eventGroup = type === 'NEW_DIRECT_MESSAGE' || type === 'DIRECT_CHATS_UPDATED' ? 'DIRECT_MESSAGE' : type;
+    const key = `${eventGroup}:${identity}`;
     const previousAt = this.processedRealtimeEvents.get(key);
     if (previousAt && now - previousAt < 60000) return false;
 
