@@ -2,70 +2,81 @@
   "rules": {
     ".read": false,
     ".write": false,
-
     "messages": {
       "$roomId": {
         ".read": true,
         ".write": "auth != null",
-        ".indexOn": ["timestamp", "createdAt"],
+        ".indexOn": [
+          "timestamp",
+          "createdAt"
+        ],
         "$messageId": {
           ".validate": "newData.hasChildren(['id', 'senderId']) && newData.child('id').isString() && newData.child('senderId').isString() && newData.child('senderId').val() === auth.uid && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 4000)) && (!newData.hasChild('content') || (newData.child('content').isString() && newData.child('content').val().length <= 4000)) && (!newData.hasChild('timestamp') || newData.child('timestamp').isNumber())"
         }
       }
     },
-
     "privateChats": {
       "$chatId": {
-        ".read": true,
-        ".write": true,
-        ".indexOn": ["lastTimestamp", "timestamp"],
+        ".read": "auth != null && ($chatId.matches('^' + auth.uid + '_.*$') || $chatId.matches('^.*_' + auth.uid + '$'))",
+        ".write": "auth != null && ($chatId.matches('^' + auth.uid + '_.*$') || $chatId.matches('^.*_' + auth.uid + '$'))",
+        ".indexOn": [
+          "lastTimestamp",
+          "timestamp"
+        ],
         "messages": {
           ".read": true,
           ".write": true,
-          ".indexOn": ["timestamp", "createdAt"],
+          ".indexOn": [
+            "timestamp",
+            "createdAt"
+          ],
           "$messageId": {
             ".validate": "newData.val() === null || (newData.hasChildren(['id', 'senderId']) && newData.child('id').isString() && newData.child('senderId').isString() && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 4000)) && (!newData.hasChild('content') || (newData.child('content').isString() && newData.child('content').val().length <= 4000)) && (!newData.hasChild('timestamp') || newData.child('timestamp').isNumber()))"
           }
         }
       }
     },
-
     "direct_messages": {
       "$convId": {
-        ".read": true,
-        ".write": true,
-        ".indexOn": ["timestamp", "createdAt"],
+        ".read": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
+        ".write": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
+        ".indexOn": [
+          "timestamp",
+          "createdAt"
+        ],
         "$messageId": {
           ".validate": "newData.val() === null || (newData.hasChildren(['id', 'senderId', 'recipientId']) && newData.child('id').isString() && newData.child('senderId').isString() && newData.child('recipientId').isString() && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 4000)) && (!newData.hasChild('content') || (newData.child('content').isString() && newData.child('content').val().length <= 4000)) && (!newData.hasChild('timestamp') || newData.child('timestamp').isNumber()))"
         }
       }
     },
-
     "user_direct_chats": {
       "$userId": {
-        ".read": true,
-        ".write": true,
-        ".indexOn": ["lastTimestamp"],
+        ".read": "auth != null && auth.uid === $userId",
+        ".write": "auth != null",
+        ".indexOn": [
+          "lastTimestamp"
+        ],
         "$convId": {
           ".validate": "newData.val() === null || ((!newData.hasChild('unreadCount') || newData.child('unreadCount').isNumber()) && (!newData.hasChild('lastTimestamp') || newData.child('lastTimestamp').isNumber()))"
         }
       }
     },
-
     "presence": {
       ".read": true,
-      ".indexOn": ["isOnline", "lastSeen", "currentRoom"],
+      ".indexOn": [
+        "isOnline",
+        "lastSeen",
+        "currentRoom"
+      ],
       "$userId": {
         ".write": "auth != null && auth.uid === $userId",
         ".validate": "newData.val() === null || ((!newData.hasChild('isOnline') || newData.child('isOnline').isBoolean()) && (!newData.hasChild('lastSeen') || newData.child('lastSeen').isNumber()))"
       }
     },
-
     "typing": {
       ".read": true,
       ".write": "auth != null"
     },
-
     "private_typing": {
       "$convId": {
         ".read": true,
@@ -76,7 +87,6 @@
         }
       }
     },
-
     "room_typing": {
       ".read": true,
       "$roomId": {
@@ -86,7 +96,6 @@
         }
       }
     },
-
     "global_presence": {
       ".read": true,
       "$userId": {
@@ -94,7 +103,6 @@
         ".validate": "(!newData.hasChild('isOnline') || newData.child('isOnline').isBoolean()) && (!newData.hasChild('lastSeen') || newData.child('lastSeen').isNumber()) && (!newData.hasChild('lastSeenMs') || newData.child('lastSeenMs').isNumber())"
       }
     },
-
     "rooms_presence": {
       ".read": true,
       "$roomId": {
@@ -104,14 +112,44 @@
         }
       }
     },
-
-    "rooms_pinned": { "$roomId": { ".read": true, ".write": "auth != null" } },
-    "rooms_background": { "$roomId": { ".read": true, ".write": "auth != null" } },
-    "rooms_lock": { ".read": true, "$roomId": { ".write": "auth != null", ".validate": "!newData.hasChild('isLocked') || newData.child('isLocked').isBoolean()" } },
-    "rooms_allowed": { "$roomId": { ".read": true, ".write": "auth != null" } },
-    "room_join_requests": { "$roomId": { ".read": true, ".write": "auth != null" } },
-    "room_last_messages": { ".read": true, "$roomId": { ".write": "auth != null", ".validate": "!newData.hasChild('timestamp') || newData.child('timestamp').isNumber()" } },
-
+    "rooms_pinned": {
+      "$roomId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    },
+    "rooms_background": {
+      "$roomId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    },
+    "rooms_lock": {
+      ".read": true,
+      "$roomId": {
+        ".write": "auth != null",
+        ".validate": "!newData.hasChild('isLocked') || newData.child('isLocked').isBoolean()"
+      }
+    },
+    "rooms_allowed": {
+      "$roomId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    },
+    "room_join_requests": {
+      "$roomId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    },
+    "room_last_messages": {
+      ".read": true,
+      "$roomId": {
+        ".write": "auth != null",
+        ".validate": "!newData.hasChild('timestamp') || newData.child('timestamp').isNumber()"
+      }
+    },
     "users": {
       ".read": true,
       "$userId": {
@@ -119,71 +157,159 @@
         "friends": {
           ".read": true,
           ".write": true,
-          ".indexOn": ["addedAt", "name"]
+          ".indexOn": [
+            "addedAt",
+            "name"
+          ]
         },
         "rtdb_notifications": {
           ".read": true,
           ".write": true,
-          "$notifCol": { ".indexOn": ["createdAtMs", "createdAt"] }
+          "$notifCol": {
+            ".indexOn": [
+              "createdAtMs",
+              "createdAt"
+            ]
+          }
         },
-        "ludo_invites": { ".indexOn": ["status", "createdAtMs"] },
-        "ludo_accepts": { ".indexOn": ["status", "createdAtMs"] },
+        "ludo_invites": {
+          ".indexOn": [
+            "status",
+            "createdAtMs"
+          ]
+        },
+        "ludo_accepts": {
+          ".indexOn": [
+            "status",
+            "createdAtMs"
+          ]
+        },
         "outgoing_friend_requests": {
           ".read": true,
           ".write": true,
-          ".indexOn": ["status", "createdAtMs"]
+          ".indexOn": [
+            "status",
+            "createdAtMs"
+          ]
         }
       }
     },
-
     "friendRequests": {
       "$toUid": {
         ".read": true,
         ".write": true,
-        ".indexOn": ["timestamp", "createdAt", "createdAtMs", "status"],
+        ".indexOn": [
+          "timestamp",
+          "createdAt",
+          "createdAtMs",
+          "status"
+        ],
         "$requestId": {
           ".validate": "newData.val() === null || ((newData.hasChild('fromUid') || newData.hasChild('senderId') || newData.hasChild('fromId')) && (!newData.hasChild('fromName') || (newData.child('fromName').isString() && newData.child('fromName').val().length <= 160)) && (!newData.hasChild('status') || (newData.child('status').isString() && newData.child('status').val().length <= 32)))"
         }
       }
     },
-
     "friend_requests": {
       "$userId": {
         ".read": true,
         ".write": true,
-        ".indexOn": ["timestamp", "createdAt", "createdAtMs", "status"]
+        ".indexOn": [
+          "timestamp",
+          "createdAt",
+          "createdAtMs",
+          "status"
+        ]
       }
     },
-
     "friends": {
       "$userId": {
         ".read": true,
         ".write": true,
-        ".indexOn": ["addedAt", "name"],
+        ".indexOn": [
+          "addedAt",
+          "name"
+        ],
         "$friendId": {
           ".validate": "newData.val() === null || (newData.hasChild('friendId') || newData.hasChild('id'))"
         }
       }
     },
-
-    "call_signals": { "$userId": { ".read": "auth != null && auth.uid === $userId", ".write": "auth != null" } },
-    "payments_pending": { ".read": false, ".write": "auth != null" },
-    "coin_transfers": { ".read": "auth != null", ".write": "auth != null" },
-    "platform_stats": { ".read": true, ".write": "auth != null" },
+    "call_signals": {
+      "$userId": {
+        ".read": "auth != null && auth.uid === $userId",
+        ".write": "auth != null"
+      }
+    },
+    "payments_pending": {
+      ".read": false,
+      ".write": "auth != null"
+    },
+    "coin_transfers": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "platform_stats": {
+      ".read": true,
+      ".write": "auth != null"
+    },
     "app_config": {
       ".read": true,
       ".write": "auth != null",
-      "stories_feed": { ".indexOn": ["createdAt", "expiresAt"] },
-      "forum_feed": { ".indexOn": ["createdAt", "isPinned"] },
-      "groups": { ".indexOn": ["lastTimestamp", "createdAt"] }
+      "stories_feed": {
+        ".indexOn": [
+          "createdAt",
+          "expiresAt"
+        ]
+      },
+      "forum_feed": {
+        ".indexOn": [
+          "createdAt",
+          "isPinned"
+        ]
+      },
+      "groups": {
+        ".indexOn": [
+          "lastTimestamp",
+          "createdAt"
+        ]
+      }
     },
     "moderation": {
       ".read": true,
       ".write": "auth != null",
-      "broadcasts": { ".read": true, ".write": "auth != null" },
-      "banned_words": { ".read": true, ".write": "auth != null" },
-      "promotions": { ".read": true, ".write": "auth != null", ".indexOn": ["createdAt"] },
-      "admin_logs": { ".read": true, ".write": "auth != null", ".indexOn": ["timestamp", "createdAtMs"] }
+      "broadcasts": {
+        ".read": true,
+        ".write": "auth != null"
+      },
+      "banned_words": {
+        ".read": true,
+        ".write": "auth != null"
+      },
+      "promotions": {
+        ".read": true,
+        ".write": "auth != null",
+        ".indexOn": [
+          "createdAt"
+        ]
+      },
+      "admin_logs": {
+        ".read": true,
+        ".write": "auth != null",
+        ".indexOn": [
+          "timestamp",
+          "createdAtMs"
+        ]
+      }
+    },
+    "privateMessages": {
+      "$convId": {
+        ".read": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
+        ".write": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
+        ".indexOn": [
+          "createdAt",
+          "timestamp"
+        ]
+      }
     }
   }
 }
