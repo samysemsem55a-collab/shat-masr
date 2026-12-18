@@ -4417,18 +4417,6 @@ export async function sendFriendRequest(
 
   trackPendingRequestId(sender.id, receiverId, reqId);
 
-  const localKey = `friendRequests_${receiverId}`;
-  let prevStoredRaw: string | null = null;
-  try {
-    prevStoredRaw = localStorage.getItem(localKey);
-    const list: FriendRequest[] = prevStoredRaw ? JSON.parse(prevStoredRaw) : [];
-    const filtered = list.filter(
-      r => r.senderId !== sender.id && r.fromId !== sender.id && r.fromUid !== sender.id && r.id !== reqId
-    );
-    filtered.unshift(req);
-    localStorage.setItem(localKey, JSON.stringify(filtered));
-  } catch {}
-
   const localCooldownKey = `shat_masr_freq_cooldown_${sender.id}_${receiverId}`;
   try {
     const cooldownRaw = localStorage.getItem(localCooldownKey);
@@ -4529,6 +4517,10 @@ export async function sendFriendRequest(
     }
   }
 
+  // Persist to at least one server-side source before reporting success.
+  let rtdbPersisted = false;
+  let firestorePersisted = false;
+
   // 1. Write immediately to Firebase RTDB `/friendRequests` so recipient receives it in real time via onValue
   if (rtdb) {
     try {
@@ -4552,7 +4544,7 @@ export async function sendFriendRequest(
         createdAt: now,
         timestamp: now,
       };
-      await Promise.allSettled([
+      const rtdbWriteResults = await Promise.allSettled([
         set(ref(rtdb, `friendRequests/${receiverId}/${reqId}`), rtdbReqPayload),
         set(ref(rtdb, `friendRequests/${reqId}`), rtdbReqPayload).catch(() => {}),
         set(ref(rtdb, `users/${sender.id}/outgoing_friend_requests/${receiverId}`), {
@@ -4568,6 +4560,7 @@ export async function sendFriendRequest(
           createdAt: now,
         }),
       ]);
+      if (rtdbWriteResults[0]?.status === 'fulfilled') rtdbPersisted = true;
     } catch {}
   }
 
@@ -4597,11 +4590,33 @@ export async function sendFriendRequest(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
-    Promise.allSettled([
+    const firestoreWriteResults = await Promise.allSettled([
       setDoc(doc(db, 'friendRequests', reqId), firestoreReqPayload),
       setDoc(doc(db, 'friendRequests', receiverId, 'requests', reqId), firestoreReqPayload),
-    ]).catch(() => {});
+    ]);
+    firestorePersisted = firestoreWriteResults.some((result) => result.status === 'fulfilled');
   }
+
+  if (!rtdbPersisted && !firestorePersisted) {
+    try {
+      const pendingKey = `friendRequests_${receiverId}`;
+      const cached: FriendRequest[] = JSON.parse(localStorage.getItem(pendingKey) || '[]');
+      localStorage.setItem(
+        pendingKey,
+        JSON.stringify(cached.filter((item) => item.id !== reqId && (item.senderId || item.fromId || item.fromUid) !== sender.id))
+      );
+    } catch {}
+    throw new Error('FRIEND_REQUEST_SAVE_FAILED');
+  }
+
+  // Local cache is only updated after a server-side write has succeeded.
+  try {
+    const pendingKey = `friendRequests_${receiverId}`;
+    const cached: FriendRequest[] = JSON.parse(localStorage.getItem(pendingKey) || '[]');
+    const next = cached.filter((item) => (item.senderId || item.fromId || item.fromUid) !== sender.id && item.id !== reqId);
+    next.unshift(req);
+    localStorage.setItem(pendingKey, JSON.stringify(next));
+  } catch {}
 
   fetch('/api/friend-requests/send', {
     method: 'POST',
