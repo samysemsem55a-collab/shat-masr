@@ -10791,7 +10791,6 @@ export function subscribeToRegisteredUsersCount(
     hasFirestoreDirectory?: boolean
   ) => void
 ): () => void {
-  const cacheKey = 'shat_masr_registered_members_count_v1';
   // Never present a device-local cached value as the shared member total.
   let lastCount = 0;
 
@@ -10852,7 +10851,6 @@ export function subscribeToRegisteredUsersCount(
         String(u.id).startsWith('guest_')
       );
     });
-    const isBrowserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     if (!hasFirestoreDirectory && lastCount > 0 && registeredUsers.length < lastCount) {
       return;
     }
