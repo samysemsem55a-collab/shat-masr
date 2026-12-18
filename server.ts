@@ -71,7 +71,8 @@ function isSocketAdmin(ws: WebSocket): boolean {
   ));
 }
 function isSocketOwner(ws: WebSocket): boolean {
-  return verifiedSocketUsers.get(ws)?.email === PRIMARY_OWNER_EMAIL_SERVER;
+  const identity = verifiedSocketUsers.get(ws);
+  return Boolean(identity && identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true);
 }
 function rejectUnauthorized(ws: WebSocket, reason = 'UNAUTHORIZED'): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ACTION_REJECTED', reason }));
@@ -95,7 +96,7 @@ function requireHttpAdmin(req: Request, res: Response, next: () => void): void {
   requireHttpIdentity(req, res, () => {
     const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
     if (
-      identity.email === PRIMARY_OWNER_EMAIL_SERVER ||
+      (identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true) ||
       identity.claims.admin === true ||
       identity.claims.role === 'admin'
     ) {
@@ -108,7 +109,7 @@ function requireHttpAdmin(req: Request, res: Response, next: () => void): void {
 function requireHttpOwner(req: Request, res: Response, next: () => void): void {
   requireHttpIdentity(req, res, () => {
     const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
-    if (identity.email === PRIMARY_OWNER_EMAIL_SERVER) next();
+    if (identity.email === PRIMARY_OWNER_EMAIL_SERVER && identity.claims.email_verified === true) next();
     else res.status(403).json({ ok: false, error: 'OWNER_ONLY' });
   });
 }
