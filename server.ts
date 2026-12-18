@@ -1400,50 +1400,92 @@ wss.on('connection', (ws: WebSocket) => {
 
         case 'ADMIN_ACTION': {
           if (!isSocketAdmin(ws)) { rejectUnauthorized(ws, 'ADMIN_ONLY'); break; }
-          const { targetUserId, updates } = payload;
-          if (!isSocketOwner(ws) && updates && ['owner', 'super_admin'].includes(String(updates.role || ''))) {
+          const { targetUserId, updates } = payload || {};
+          if (!targetUserId || !updates || typeof updates !== 'object' || Array.isArray(updates)) {
+            rejectUnauthorized(ws, 'INVALID_ADMIN_ACTION');
+            break;
+          }
+
+          const actorIsOwner = isSocketOwner(ws);
+          const target = usersStore.get(String(targetUserId));
+          const targetIsOwner = target?.role === 'owner';
+          const requestedRole = updates.role === undefined ? undefined : String(updates.role);
+          const ownerOnlyFields = ['role', 'verified', 'coins', 'earningsEgp', 'badges'];
+          const adminModerationFields = [
+            'isBanned', 'bannedUntil', 'banReason', 'isMuted', 'mutedUntil',
+            'muteReason', 'kickedAt', 'kickReason', 'warningsCount'
+          ];
+          const allowedFields = actorIsOwner
+            ? new Set([
+                ...ownerOnlyFields, ...adminModerationFields,
+                'name', 'avatar', 'bio', 'countryFlag', 'status',
+                'rank', 'vipBadge', 'nameColor', 'frameStyle'
+              ])
+            : new Set(adminModerationFields);
+
+          if (targetIsOwner && !actorIsOwner) {
+            rejectUnauthorized(ws, 'OWNER_ACCOUNT_PROTECTED');
+            break;
+          }
+          if (requestedRole !== undefined && !actorIsOwner) {
             rejectUnauthorized(ws, 'OWNER_ROLE_CHANGE_ONLY');
             break;
           }
-          if (targetUserId && updates) {
-            const current = usersStore.get(targetUserId) || {
-              id: targetUserId,
-              name: 'عضو',
-              username: 'guest',
-              avatar: '',
-              role: 'member',
-              vipBadge: '',
-              coins: 0,
-              earningsEgp: 0,
-              badges: []
-            };
-
-            const updated = { ...current, ...updates };
-            usersStore.set(targetUserId, updated);
-
-            // Update in all rooms
-            roomOccupants.forEach((occupants, roomId) => {
-              if (occupants.has(targetUserId)) {
-                const occ = occupants.get(targetUserId)!;
-                Object.assign(occ, updates);
-                broadcastToRoom(roomId, {
-                  type: 'PRESENCE_UPDATE',
-                  roomId,
-                  count: occupants.size,
-                  users: Array.from(occupants.values())
-                });
-              }
-            });
-
-            // Broadcast admin action event to all clients
-            broadcastToAll({
-              type: 'ADMIN_EVENT',
-              targetUserId,
-              updates
-            });
-
-            console.log(`[Admin Action] Applied updates to ${targetUserId}:`, updates);
+          if (requestedRole !== undefined && ![
+            'guest', 'member', 'vip_bronze', 'vip_silver', 'vip_gold',
+            'vip_diamond', 'admin', 'owner'
+          ].includes(requestedRole)) {
+            rejectUnauthorized(ws, 'INVALID_ROLE');
+            break;
           }
+          const updateKeys = Object.keys(updates);
+          if (updateKeys.length === 0 || updateKeys.some((key) => !allowedFields.has(key))) {
+            rejectUnauthorized(ws, 'FORBIDDEN_ADMIN_FIELDS');
+            break;
+          }
+          if (requestedRole === 'owner' && !actorIsOwner) {
+            rejectUnauthorized(ws, 'OWNER_ROLE_CHANGE_ONLY');
+            break;
+          }
+
+          const current = target || {
+            id: String(targetUserId),
+            name: 'عضو',
+            username: 'guest',
+            avatar: '',
+            role: 'member',
+            vipBadge: '',
+            coins: 0,
+            earningsEgp: 0,
+            badges: []
+          };
+          const safeUpdates = { ...updates };
+          if (safeUpdates.isBanned === true) {
+            safeUpdates.isMuted = false;
+            safeUpdates.mutedUntil = null;
+          }
+          const updated = { ...current, ...safeUpdates };
+          usersStore.set(String(targetUserId), updated);
+
+          roomOccupants.forEach((occupants, roomId) => {
+            if (occupants.has(String(targetUserId))) {
+              const occ = occupants.get(String(targetUserId))!;
+              Object.assign(occ, safeUpdates);
+              broadcastToRoom(roomId, {
+                type: 'PRESENCE_UPDATE',
+                roomId,
+                count: occupants.size,
+                users: Array.from(occupants.values())
+              });
+            }
+          });
+
+          broadcastToAll({
+            type: 'ADMIN_EVENT',
+            targetUserId: String(targetUserId),
+            updates: safeUpdates
+          });
+          console.log(`[Admin Action] ${actorIsOwner ? 'OWNER' : 'ADMIN'} updated ${targetUserId}:`, safeUpdates);
           break;
         }
 
