@@ -10577,7 +10577,8 @@ export function syncCumulativeVisitorsRealtime(
           const seedVal = Math.max(currentRemote, BASE);
           tx.set(deviceRef, {
             deviceId: visitToken,
-            firstVisitAt: Date.now()
+            firstVisitAt: serverTimestamp(),
+            firstVisitAtMs: getServerNowMs()
           });
           tx.set(
             visitorsDocRef,
