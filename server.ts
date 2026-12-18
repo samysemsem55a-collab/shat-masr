@@ -2766,73 +2766,8 @@ app.post('/api/messages/:roomId', (req: Request, res: Response) => {
   res.json({ ok: true, message: completeMsg });
 });
 
-// 2. Direct Messages APIs
-app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
-  const userId = req.params.userId;
-  const recentMap: Record<string, any> = {};
-  const chats: any[] = [];
-  directMessagesByConv.forEach((msgs, convId) => {
-    const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (active.length !== msgs.length) directMessagesByConv.set(convId, active);
-    const convHasUser = convId.startsWith(`${userId}_`) || convId.endsWith(`_${userId}`);
-    const belongs =
-      convHasUser ||
-      active.some((m) => m.senderId === userId || m.recipientId === userId || m.receiverId === userId);
-    if (!belongs || active.length === 0) return;
-    const latest = active[active.length - 1];
-    recentMap[convId] = latest;
-    const isPeerSender = latest.senderId !== userId;
-    const extractedPeer = convId.startsWith(`${userId}_`)
-      ? convId.slice(userId.length + 1)
-      : convId.endsWith(`_${userId}`)
-      ? convId.slice(0, convId.length - userId.length - 1)
-      : '';
-    const peerId = isPeerSender
-      ? latest.senderId
-      : latest.recipientId || latest.receiverId || extractedPeer || '';
-    if (peerId && peerId !== 'null' && peerId !== 'usr' && peerId !== userId) {
-      const canonChatId = [userId, peerId].sort().join('_');
-      chats.push({
-        chatId: canonChatId,
-        peerId,
-        peerName: isPeerSender ? latest.senderName || 'عضو شات مصر' : latest.recipientName || 'عضو شات مصر',
-        peerAvatar: isPeerSender ? latest.senderAvatar || '' : latest.recipientAvatar || '',
-        lastMessage: latest.content || latest.text || 'رسالة خاصة',
-        lastMessageId: latest.id,
-        lastSenderId: latest.senderId,
-        lastSenderName: latest.senderName,
-        lastTimestamp: latest.timestamp || latest.createdAt || Date.now(),
-        unreadCount: 0,
-      });
-    }
-  });
-  chats.sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
-  res.json({ ok: true, recentChats: recentMap, chats });
-});
-
-app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {
-  const convId = req.params.convId;
-  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  res.json({ ok: true, convId, messages: msgs });
-});
-
-app.post('/api/direct-chats/send', (req: Request, res: Response) => {
-  const { convId, message, plainMessage } = req.body || {};
-  if (!convId || !message) {
-    return res.status(400).json({ ok: false, error: 'Invalid convId or message' });
-  }
-  const enriched = upsertDirectMessageInStore(convId, message, plainMessage);
-  const targetId = enriched.recipientId || message.recipientId;
-  if (targetId) {
-    sendToUser(targetId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  }
-  if (enriched.senderId || message.senderId) {
-    sendToUser(enriched.senderId || message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  }
-  broadcastToAll({ type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  broadcastToAll({ type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
-  res.json({ ok: true, message: enriched });
-});
+// Private direct messages are stored and authorized by Firebase RTDB rules only.
+// No unauthenticated REST mirror or broadcast is exposed here.
 
 // 3. Friend Requests & Friends APIs
 app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {
