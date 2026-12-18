@@ -6248,6 +6248,30 @@ export async function declineFriendRequestInDB(
     activePendingReqIdsByPair.delete(`${senderId}_${currentUserId}`);
   }
 
+  if (resolvedSenderId) {
+    realtimeSocket.sendDeclineFriend(
+      requestId || `freq_${resolvedSenderId}_${currentUserId}`,
+      currentUserId,
+      resolvedSenderId
+    );
+    sendUserRealtimeNotification({
+      targetUserId: resolvedSenderId,
+      actorId: currentUserId,
+      actorName: (() => {
+        try {
+          const raw = localStorage.getItem('arab_chat_user');
+          return raw ? String(JSON.parse(raw)?.name || 'عضو شات مصر') : 'عضو شات مصر';
+        } catch {
+          return 'عضو شات مصر';
+        }
+      })(),
+      kind: 'friend_reject',
+      message: 'تم رفض طلب الصداقة الذي أرسلته.',
+      refId: requestId || `freq_${resolvedSenderId}_${currentUserId}`,
+      dedupeKey: `friend_reject_${requestId || `freq_${resolvedSenderId}_${currentUserId}`}`,
+    }).catch(() => {});
+  }
+
   if (requestId || resolvedSenderId) {
     const resolvedPayload = {
       type: 'FRIEND_REQUEST_RESOLVED',
@@ -15925,6 +15949,7 @@ export interface RealtimeUserNotification {
     | 'room_reply'
     | 'friend_request'
     | 'friend_accept'
+    | 'friend_reject'
     | 'ludo_invite'
     | 'promotion'
     | 'broadcast'
@@ -15958,7 +15983,8 @@ const ALLOWED_BELL_NOTIFICATION_KINDS = new Set<string>([
   'room_reply',
   'friend_request',
   'friend_accept',
-  'ludo_invite',
+  'friend_reject',
+  'ludo_invite'
   'promotion',
   'broadcast',
   'admin_notice',
