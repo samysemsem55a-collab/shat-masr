@@ -10878,9 +10878,15 @@ export function subscribeToRegisteredUsersCount(
         ref(rtdb, 'users'),
         (snap) => {
           const val = snap.val();
-          rtdbRawUsersCount = val && typeof val === 'object'
-            ? Object.values(val).filter((entry) => entry !== null && entry !== undefined).length
-            : 0;
+          const uniqueUserIds = new Set<string>();
+          if (val && typeof val === 'object') {
+            Object.entries(val).forEach(([uid, entry]: [string, any]) => {
+              if (entry === null || entry === undefined) return;
+              const profile = entry?.live_profile && typeof entry.live_profile === 'object' ? entry.live_profile : entry;
+              uniqueUserIds.add(String(profile?.uid || profile?.id || uid));
+            });
+          }
+          rtdbRawUsersCount = uniqueUserIds.size;
           rtdbUsersMap = new Map<string, User>();
           if (val && typeof val === 'object') {
             Object.entries(val).forEach(([uid, entry]: [string, any]) => {
