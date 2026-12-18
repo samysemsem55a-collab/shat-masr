@@ -24,8 +24,8 @@
           "timestamp"
         ],
         "messages": {
-          ".read": true,
-          ".write": true,
+          ".read": "auth != null && ($chatId.matches('^' + auth.uid + '_.*$') || $chatId.matches('^.*_' + auth.uid + '$'))",
+          ".write": "auth != null && ($chatId.matches('^' + auth.uid + '_.*$') || $chatId.matches('^.*_' + auth.uid + '$'))",
           ".indexOn": [
             "timestamp",
             "createdAt"
@@ -79,10 +79,10 @@
     },
     "private_typing": {
       "$convId": {
-        ".read": true,
-        ".write": true,
+        ".read": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
+        ".write": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
         "$userId": {
-          ".write": true,
+          ".write": "auth != null && ($convId.matches('^' + auth.uid + '_.*$') || $convId.matches('^.*_' + auth.uid + '$'))",
           ".validate": "newData.val() === null || (newData.hasChild('isTyping') && newData.child('isTyping').isBoolean() && (!newData.hasChild('updatedAt') || newData.child('updatedAt').isNumber()))"
         }
       }
