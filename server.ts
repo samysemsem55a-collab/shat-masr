@@ -441,8 +441,8 @@ setInterval(() => {
   });
 }, 5 * 60 * 1000);
 
-// Initialize default rooms: Only Egypt 1 and Egypt 2
-const DEFAULT_ROOMS = ['room_egypt', 'room_egypt2'];
+// Initialize the single official public room.
+const DEFAULT_ROOMS = ['room_egypt'];
 DEFAULT_ROOMS.forEach(roomId => {
   messagesByRoom.set(roomId, []);
   roomOccupants.set(roomId, new Map());
