@@ -430,6 +430,9 @@ export const ownerModerationAction = onRequest({ cors: true }, async (req, res) 
           : ROLE_DEFAULT_BADGES[nextRole] ?? "";
       updates.role = nextRole;
       updates.vipBadge = nextVipBadge;
+      if (typeof payload.rank === "string") updates.rank = payload.rank.slice(0, 80);
+      if (typeof payload.nameColor === "string") updates.nameColor = payload.nameColor.slice(0, 80);
+      if (typeof payload.frameStyle === "string") updates.frameStyle = payload.frameStyle.slice(0, 300);
       if (nextRole.startsWith("vip_") || nextRole === "admin") {
         const days = Number(payload.vipDays) || 30;
         updates.vipActiveUntil = Date.now() + days * 24 * 60 * 60 * 1000;
@@ -466,6 +469,28 @@ export const ownerModerationAction = onRequest({ cors: true }, async (req, res) 
       const verified = Boolean(payload.verified);
       updates.verified = verified;
       auditDetails.verified = verified;
+    } else if (action === "update_profile") {
+      const requested = payload.updates && typeof payload.updates === "object"
+        ? payload.updates as Record<string, unknown>
+        : {};
+      const allowed = new Set(["name", "avatar", "bio", "countryFlag", "status", "badges", "warningsCount", "muteReason", "mutedUntil"]);
+      for (const [key, value] of Object.entries(requested)) {
+        if (!allowed.has(key)) continue;
+        if (key === "name" && typeof value === "string") updates.name = value.trim().slice(0, 40);
+        else if (key === "avatar" && typeof value === "string") updates.avatar = value.slice(0, 500000);
+        else if (key === "bio" && typeof value === "string") updates.bio = value.slice(0, 300);
+        else if (key === "countryFlag" && typeof value === "string") updates.countryFlag = value.slice(0, 12);
+        else if (key === "status" && ["online", "offline", "busy", "away"].includes(String(value))) updates.status = value;
+        else if (key === "badges" && Array.isArray(value)) updates.badges = value.filter((v) => typeof v === "string").slice(0, 30);
+        else if (key === "warningsCount" && Number.isFinite(Number(value))) updates.warningsCount = Math.max(0, Math.min(1000, Math.trunc(Number(value))));
+        else if (key === "muteReason" && typeof value === "string") updates.muteReason = value.slice(0, 240);
+        else if (key === "mutedUntil" && (typeof value === "number" || value === null)) updates.mutedUntil = value;
+      }
+      if (Object.keys(updates).length <= 2) {
+        res.status(400).json({ success: false, error: "No valid profile fields supplied" });
+        return;
+      }
+      auditDetails.changedFields = Object.keys(updates).filter((key) => key !== "updatedAt" && key !== "updatedAtServer");
     } else if (action === "adjust_coins") {
       const delta = Math.trunc(Number(payload.delta) || 0);
       if (delta === 0 || Math.abs(delta) > 1000000) {
