@@ -7809,30 +7809,9 @@ export function subscribeToDirectMessages(
   } catch {}
   emit();
 
-  // Seed recent DMs from server REST cache for instant continuity across reconnects
-  const seedDmFromRest = () => {
-    if (disposed || typeof fetch !== 'function') return;
-    fetch(`/api/direct-chats/messages/${encodeURIComponent(convId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (!disposed && res?.ok && Array.isArray(res.messages) && res.messages.length > 0) {
-          let added = false;
-          res.messages.forEach((m: Message) => {
-            if (m?.id && !deletedIds.has(m.id) && !isMsgExpired(m, DM_MESSAGE_TTL_MS)) {
-              const prev = wsMsgsMap.get(m.id);
-              const merged = mergeTwoMessages(prev, m);
-              wsMsgsMap.set(m.id, merged);
-              added = true;
-            }
-          });
-          if (added) emit();
-        }
-      })
-      .catch(() => {});
-  };
-  seedDmFromRest();
+  // Private history is loaded only from participant-authorized Firebase listeners.
 
-  // 1a. Real-time Firebase RTDB listener on unified `privateMessages/{convId}` ordered by `createdAt`
+    // 1a. Real-time Firebase RTDB listener on unified `privateMessages/{convId}` ordered by `createdAt`
   let rtdbUnsub: (() => void) | null = null;
   const parseRtdbDmSnap = (snap: any, targetMap: Map<string, Message>) => {
     const val = snap.val();
@@ -8458,26 +8437,9 @@ export async function sendDirectMessage(
     })
   );
 
-  // Best-effort REST cache mirror for cold-start continuity (sends plainMessage so server & WS never clobber plaintext)
-  fetch('/api/direct-chats/send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      convId,
-      message: {
-        ...cleanEncryptedDbPayload,
-        recipientName: safeRecipientName,
-        recipientAvatar: safeRecipientAvatar,
-      },
-      plainMessage: {
-        ...cleanMsgPayload,
-        recipientName: safeRecipientName,
-        recipientAvatar: safeRecipientAvatar,
-      },
-    }),
-  }).catch(() => {});
+  // No plaintext REST mirror: encrypted messages are written only to participant-authorized RTDB.
 
-  // 2. Write encrypted payload exclusively to RTDB `privateMessages/{convId}/{id}` + `user_direct_chats/{uid}`
+    // 2. Write encrypted payload exclusively to RTDB `privateMessages/{convId}/{id}` + `user_direct_chats/{uid}`
   let rtdbSucceeded = false;
   let rtdbErr: any = null;
   if (rtdb) {
@@ -9408,26 +9370,9 @@ export function subscribeToUserRecentDirectChats(
     });
   });
 
-  // Seed recent threads from Express REST store so private inbox loads even during cold start or quota backoff
-  fetch(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((res) => {
-      if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
-        res.chats.forEach((c: any) => {
-          if (c && isValidPeerId(c.peerId)) {
-            const canonId = getConversationId(currentUserId, String(c.peerId));
-            if (!privateFsMap.has(canonId)) {
-              ensureRecentRtdbWatcher(canonId);
-              socketMap.set(canonId, { ...c, chatId: canonId, ...socketMap.get(canonId) });
-            }
-          }
-        });
-        emit();
-      }
-    })
-    .catch(() => {});
+  // Recent private threads are loaded only from user-scoped RTDB/Firestore listeners.
 
-  const unsubFirestore = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
+    const unsubFirestore = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
     if (fromCache && docs.length === 0 && privateFsMap.size > 0) {
       return;
     }
