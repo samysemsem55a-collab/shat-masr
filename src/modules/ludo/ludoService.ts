@@ -20,6 +20,16 @@ import {
   sendUserRealtimeNotification,
 } from '../../services/firebase';
 import { realtimeSocket } from '../../services/realtimeSocket';
+import { auth } from '../../services/firebase';
+
+async function fetchWithLudoIdentity(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('يجب تسجيل الدخول أولاً');
+  const token = await user.getIdToken();
+  const headers = new Headers(init.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+  return fetchWithLudoIdentity(input, { ...init, headers });
+}
 import { User } from '../../types/chat';
 import { getServerNowMs, resolveTimestampMs } from '../../utils/presenceStatus';
 import { createInitialTokens, getSeatColorsForCount } from './constants';
@@ -136,7 +146,7 @@ export async function createLudoMatch(match: LudoMatchState): Promise<void> {
   }
 
   const secondaryTasks: Promise<unknown>[] = [
-    fetch('/api/ludo/matches', {
+    fetchWithLudoIdentity('/api/ludo/matches', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ match: payload }),
@@ -182,7 +192,7 @@ export async function updateLudoMatch(
   }
   if (resolvedHostId) {
     tasks.push(
-      fetch(`/api/ludo/matches/${encodeURIComponent(resolvedHostId)}/${encodeURIComponent(matchId)}`, {
+      fetchWithLudoIdentity(`/api/ludo/matches/${encodeURIComponent(resolvedHostId)}/${encodeURIComponent(matchId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ patch: payload }),
@@ -292,7 +302,7 @@ export function subscribeToLudoMatch(
   const resolvedHost = hostId || '';
   const fetchServerMatch = () => {
     if (!resolvedHost) return;
-    fetch(`/api/ludo/matches/${encodeURIComponent(resolvedHost)}/${encodeURIComponent(matchId)}`, {
+    fetchWithLudoIdentity(`/api/ludo/matches/${encodeURIComponent(resolvedHost)}/${encodeURIComponent(matchId)}`, {
       cache: 'no-store',
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -1310,7 +1320,7 @@ export async function joinLudoMatchmakingQueue(
   };
 
   const tasks: Promise<unknown>[] = [
-    fetch('/api/ludo/queue/join', {
+    fetchWithLudoIdentity('/api/ludo/queue/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ entry: entryPayload }),
@@ -1331,7 +1341,7 @@ export async function joinLudoMatchmakingQueue(
 export async function refreshLudoMatchmakingHeartbeat(userId: string): Promise<void> {
   if (!userId) return;
   const now = getServerNowMs();
-  fetch('/api/ludo/queue/heartbeat', {
+  fetchWithLudoIdentity('/api/ludo/queue/heartbeat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId }),
@@ -1352,7 +1362,7 @@ export async function refreshLudoMatchmakingHeartbeat(userId: string): Promise<v
 export async function leaveLudoMatchmakingQueue(userId: string): Promise<void> {
   if (!userId) return;
   const tasks: Promise<unknown>[] = [
-    fetch('/api/ludo/queue/leave', {
+    fetchWithLudoIdentity('/api/ludo/queue/leave', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId }),
@@ -1423,7 +1433,7 @@ export function subscribeToLudoMatchmakingQueue(
   };
 
   const fetchServerQueue = () => {
-    fetch('/api/ludo/queue', { cache: 'no-store' })
+    fetchWithLudoIdentity('/api/ludo/queue', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.ok && Array.isArray(data.entries)) {
@@ -1643,17 +1653,17 @@ export async function tryPairWithWaitingLudoPlayer(
           updatedAt: now,
         })).catch(() => {});
 
-        fetch('/api/ludo/matches', {
+        fetchWithLudoIdentity('/api/ludo/matches', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ match: roomDoc }),
         }).catch(() => {});
-        fetch('/api/ludo/queue/leave', {
+        fetchWithLudoIdentity('/api/ludo/queue/leave', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId: currentUser.id }),
         }).catch(() => {});
-        fetch('/api/ludo/queue/leave', {
+        fetchWithLudoIdentity('/api/ludo/queue/leave', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId: opponentEntry.userId }),
@@ -1684,7 +1694,7 @@ export async function tryPairWithWaitingLudoPlayer(
   // 2) Fallback: Express server pairing (if RTDB unavailable or offline fallback)
   try {
     const initialMatch = buildCandidateMatchDoc(opponentEntry, extraCandidates);
-    const pairResp = await fetch('/api/ludo/queue/pair', {
+    const pairResp = await fetchWithLudoIdentity('/api/ludo/queue/pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
