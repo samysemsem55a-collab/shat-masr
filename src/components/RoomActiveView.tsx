@@ -1300,8 +1300,12 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   const [unreadBelowCount, setUnreadBelowCount] = useState<number>(0);
 
   useEffect(() => {
+    // Reset every scroll baseline when entering a room so stale state from
+    // the previously opened room cannot hold the new room at an old message.
     hasInitialScrolledRef.current = false;
     isNearBottomRef.current = true;
+    prevMessagesCountRef.current = 0;
+    prevLastMsgIdRef.current = null;
     scrollBaselineMsgIdRef.current = null;
     setShowScrollDownBtn(false);
     setUnreadBelowCount(0);
@@ -1633,11 +1637,17 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       hasInitialScrolledRef.current = true;
       isNearBottomRef.current = true;
       setUnreadBelowCount(0);
+      // Wait for React to paint the complete initial message list, then pin
+      // the viewport to the newest message (not the first cached batch).
       requestAnimationFrame(() => {
-        const el = messagesScrollRef.current;
-        if (el) {
-          el.scrollTop = el.scrollHeight;
-        }
+        requestAnimationFrame(() => {
+          const el = messagesScrollRef.current;
+          if (el) {
+            el.scrollTop = el.scrollHeight;
+            isNearBottomRef.current = true;
+            scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
+          }
+        });
       });
     } else if (isNewTailMessage && (isNearBottomRef.current || latestMsg?.senderId === currentUser.id)) {
       setUnreadBelowCount(0);
