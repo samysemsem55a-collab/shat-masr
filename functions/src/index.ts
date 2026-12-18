@@ -509,6 +509,105 @@ export const ownerModerationAction = onRequest({ cors: true }, async (req, res) 
 });
 
 /**
+ * Owner-only, report-scoped private conversation review.
+ * The owner must open a specific DM report; every access is written to immutable audit logs.
+ */
+export const ownerReviewReportedConversation = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "Method Not Allowed" });
+    return;
+  }
+
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    res.status(401).json({ success: false, error: "Missing Firebase ID token" });
+    return;
+  }
+
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    const callerEmail = (decoded.email || "").toLowerCase().trim();
+    if (callerEmail !== PRIMARY_OWNER_EMAIL || decoded.email_verified !== true) {
+      res.status(403).json({ success: false, error: "Verified Primary Owner required" });
+      return;
+    }
+
+    const reportId = String(req.body?.reportId || "").trim();
+    if (!reportId || reportId.length > 200) {
+      res.status(400).json({ success: false, error: "Invalid reportId" });
+      return;
+    }
+
+    const reportSnap = await db.collection("user_reports").doc(reportId).get();
+    if (!reportSnap.exists) {
+      res.status(404).json({ success: false, error: "Report not found" });
+      return;
+    }
+
+    const report = reportSnap.data() || {};
+    const reporterId = String(report.reporterId || "").trim();
+    const reportedUserId = String(report.reportedUserId || "").trim();
+    const conversationId = String(report.contextId || "").trim();
+    const expectedConversationId = [reporterId, reportedUserId].sort().join("_");
+
+    if (
+      report.contextType !== "dm" ||
+      !reporterId ||
+      !reportedUserId ||
+      reporterId === reportedUserId ||
+      !conversationId ||
+      conversationId !== expectedConversationId
+    ) {
+      res.status(400).json({ success: false, error: "This report is not linked to a valid private conversation" });
+      return;
+    }
+
+    const chatRef = db.collection("privateChats").doc(conversationId);
+    const chatSnap = await chatRef.get();
+    const participants = chatSnap.exists && Array.isArray(chatSnap.data()?.participants)
+      ? chatSnap.data()!.participants
+      : [];
+    if (!participants.includes(reporterId) || !participants.includes(reportedUserId)) {
+      res.status(404).json({ success: false, error: "Reported conversation not found" });
+      return;
+    }
+
+    const messagesSnap = await chatRef.collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(200)
+      .get();
+
+    const auditRef = await db.collection("owner_audit_logs").add({
+      actorUid: decoded.uid,
+      actorEmail: callerEmail,
+      action: "review_reported_private_conversation",
+      reportId,
+      conversationId,
+      participantIds: [reporterId, reportedUserId],
+      reason: "member_report",
+      messageCount: messagesSnap.size,
+      createdAtMs: Date.now(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    const messages = messagesSnap.docs.reverse().map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
+    res.status(200).json({
+      success: true,
+      auditLogId: auditRef.id,
+      conversationId,
+      messages,
+    });
+  } catch (err) {
+    console.error("ownerReviewReportedConversation error:", err);
+    res.status(401).json({ success: false, error: "Invalid request or expired ID token" });
+  }
+});
+
+/**
  * Cloud Function: Server-only Ludo Match Coin Reward
  * Verifies the winner's Firebase ID Token, validates an online human multiplayer
  * finished match atomically inside Firestore runTransaction, and credits coins once.
