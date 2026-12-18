@@ -1391,14 +1391,16 @@ wss.on('connection', (ws: WebSocket) => {
                 });
               }
             }
-            if (recipientSessionId) {
-              sendToUser(recipientSessionId, {
+            // sendToUser matches both userId and sessionId. Sending to both aliases
+            // would deliver the same message twice to a socket registered under both.
+            if (!targetId && recipientSessionId) {
+              sendToUser(String(recipientSessionId), {
                 type: 'NEW_DIRECT_MESSAGE',
                 convId,
                 message: enrichedDm
               });
               if (enrichedDm.senderId) {
-                sendToUser(recipientSessionId, {
+                sendToUser(String(recipientSessionId), {
                   type: 'PRIVATE_TYPING_UPDATE',
                   senderId: enrichedDm.senderId,
                   senderName: enrichedDm.senderName || '',
