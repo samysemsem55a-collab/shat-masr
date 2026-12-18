@@ -1316,6 +1316,13 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         badgeText: `${unifiedOnlineCount} متصل`,
         icon: <TrendingUp className="w-5 h-5 text-cyan-600" />,
       },
+      secret_pms: {
+        title: 'مراجعة محادثة مرتبطة ببلاغ',
+        subtitle: 'تتم مراجعة المحادثات الخاصة من داخل البلاغ المرتبط بها فقط مع تسجيل الاطلاع',
+        headerGradient: 'from-slate-100 via-white to-slate-50 border-slate-200 text-slate-900',
+        badgeText: 'من البلاغات فقط',
+        icon: <ShieldCheck className="w-5 h-5 text-slate-700" />,
+      },
       backups: {
         title: 'النسخ الاحتياطي واستعادة البيانات',
         subtitle: 'إنشاء لقطات أمان فورية واستعادة بيانات الأعضاء والغرف والمنشورات',
