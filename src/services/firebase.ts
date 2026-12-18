@@ -10869,9 +10869,9 @@ export function subscribeToRegisteredUsersCount(
     if (!hasFirestoreDirectory && lastCount > 0 && registeredUsers.length < lastCount) {
       return;
     }
-    // The registered-member total is exclusively the number of non-null records
-    // keyed under RTDB /users. Firestore remains profile enrichment only.
-    const nextCount = rtdbHasServer ? upgradedUsers.length : 0;
+    // Firestore's server-confirmed users directory is the authoritative source
+    // when RTDB /users is private to each account. Count only active paid VIP roles.
+    const nextCount = hasFirestoreDirectory ? upgradedUsers.length : 0;
     lastCount = nextCount;
     console.info('[Counters] source=/users paidVipCount=' + nextCount + ' rawUsers=' + rtdbRawUsersCount);
     onUpdate(nextCount, upgradedUsers, allUsers, rtdbHasServer);
@@ -10948,6 +10948,8 @@ export function subscribeToRegisteredUsersCount(
               if (!entry || typeof entry !== 'object') return;
               const patch: Partial<User> = {};
               if (entry.role !== undefined) patch.role = entry.role;
+              if (entry.vipExpiresAt !== undefined) patch.vipExpiresAt = Number(entry.vipExpiresAt) || undefined;
+              if (entry.vipActiveUntil !== undefined) patch.vipActiveUntil = Number(entry.vipActiveUntil) || undefined;
               if (entry.rank !== undefined) patch.rank = entry.rank;
               if (entry.vipBadge !== undefined) patch.vipBadge = entry.vipBadge;
               if (entry.nameColor !== undefined) patch.nameColor = entry.nameColor;
