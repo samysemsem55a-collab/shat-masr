@@ -10531,19 +10531,13 @@ export function syncCumulativeVisitorsRealtime(
 
   const emitValue = (candidate: number, isAuthoritativeServer = false) => {
     if (typeof candidate !== 'number' || isNaN(candidate) || candidate < 0) return;
+    // Never display a device cache, websocket, REST or RTDB mirror as the
+    // shared total. Only a server-confirmed Firestore snapshot or committed
+    // Firestore transaction is authoritative for every client.
+    if (!isAuthoritativeServer) return;
     const cleanCandidate = Math.floor(candidate);
-    let next = currentMax;
-    if (isAuthoritativeServer) {
-      // The Firestore snapshot is the single shared source of truth. Replace any
-      // stale per-device cached value so every client converges on the same total.
-      hasAuthoritativeServerValue = true;
-      next = Math.max(BASE, cleanCandidate);
-    } else {
-      // Cache, REST, RTDB and socket values are hydration hints only.
-      next = hasAuthoritativeServerValue
-        ? currentMax
-        : Math.max(currentMax, cleanCandidate, BASE);
-    }
+    hasAuthoritativeServerValue = true;
+    const next = Math.max(BASE, cleanCandidate);
     currentMax = next;
     if (currentMax === lastEmittedVal) return;
     lastEmittedVal = currentMax;
