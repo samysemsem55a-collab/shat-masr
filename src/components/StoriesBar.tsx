@@ -14,7 +14,7 @@ import {
   Trash2,
   MessageCircle,
 } from 'lucide-react';
-import { StoryItem, StoryComment, User } from '../types/chat';
+import { StoryItem, StoryComment, User, Friend } from '../types/chat';
 import {
   subscribeToActiveStories,
   createStory,
@@ -43,6 +43,7 @@ interface StoriesBarProps {
   pendingStoryJump?: { storyId: string; openSection: 'likes' | 'comments'; seq: number } | null;
   onConsumeStoryJump?: () => void;
   reconcileEpoch?: number;
+  friendsList?: Friend[];
 }
 
 const STORY_GRADIENTS = [
@@ -74,6 +75,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   pendingStoryJump = null,
   onConsumeStoryJump,
   reconcileEpoch = 0,
+  friendsList = [],
 }) => {
   const [stories, setStories] = useState<StoryItem[]>([]);
   // Isolated single-user story viewer state (NEVER advances across different users)
@@ -104,14 +106,15 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
 
   useEffect(() => {
     const unsubConn = realtimeSocket.subscribeToConnectionState(setSocketState);
+    const friendIds = new Set(friendsList.map((f) => f.friendId || f.id).filter(Boolean));
     const unsubStories = subscribeToActiveStories((list) => {
-      setStories(list);
+      setStories(list.filter((story) => story.userId === currentUser.id || friendIds.has(story.userId)));
     });
     return () => {
       unsubConn();
       unsubStories();
     };
-  }, [currentUser.id, reconcileEpoch]);
+  }, [currentUser.id, reconcileEpoch, friendsList]);
 
   // Group stories strictly by userId so each person gets their own separate circle
   const storyGroups = useMemo<UserStoryGroup[]>(() => {
