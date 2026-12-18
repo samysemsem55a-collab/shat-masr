@@ -560,8 +560,8 @@ export default function App() {
   }, [globalOnlineUsers, currentUser.id, currentUser.status, presenceClock]);
 
   const authoritativeRegisteredCount = useMemo(
-    () => (allRegisteredUsers.length > 0 ? paidRegisteredUsers.length : registeredUsersCount),
-    [allRegisteredUsers.length, paidRegisteredUsers.length, registeredUsersCount]
+    () => (allRegisteredUsers.length > 0 ? allRegisteredUsers.length : registeredUsersCount),
+    [allRegisteredUsers.length, registeredUsersCount]
   );
 
   // Friend Requests State
@@ -6168,6 +6168,7 @@ export default function App() {
               pendingStoryJump={pendingStoryJump}
               onConsumeStoryJump={() => setPendingStoryJump(null)}
               roomUnreadCounts={publicRoomUnreadCounts}
+              unreadGeneralMessagesCount={publicRoomUnreadCounts['room_egypt'] || 0}
               allUsers={allRegisteredUsers}
               friendsList={liveFriendsList}
               reconcileEpoch={reconcileEpoch}
