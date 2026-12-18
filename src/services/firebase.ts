@@ -10588,6 +10588,10 @@ export function syncCumulativeVisitorsRealtime(
         })
           .then((nextVal) => {
             if (typeof nextVal === 'number') {
+              // Publish the committed Firestore transaction immediately; do not wait for
+              // the next snapshot round-trip before every client sees the new total.
+              emitValue(nextVal, true);
+              realtimeSocket.syncCumulativeVisitorsCount(nextVal);
               syncRtdbVisitorCount(nextVal);
             }
             try {
