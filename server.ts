@@ -65,7 +65,6 @@ interface ChatMessage {
 }
 
 const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const STORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -127,7 +126,6 @@ const ROOM_TYPING_TTL_MS = 6000;
 const pinnedMessageByRoom: Map<string, PinnedRoomMessage | null> = new Map();
 const roomBackgroundByRoom: Map<string, string> = new Map();
 const roomLockByRoom: Map<string, boolean> = new Map();
-const directMessagesByConv: Map<string, any[]> = new Map();
 const roomOccupants: Map<string, Map<string, RoomOccupant>> = new Map();
 const usersStore: Map<string, UserProfile> = new Map();
 const userReportsStore: any[] = [];
@@ -322,12 +320,6 @@ setInterval(() => {
     const filtered = msgs.filter(m => !isMessageExpired(m, PUBLIC_MESSAGE_TTL_MS));
     if (filtered.length !== msgs.length) {
       messagesByRoom.set(rId, filtered);
-    }
-  });
-  directMessagesByConv.forEach((msgs, convId) => {
-    const filtered = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (filtered.length !== msgs.length) {
-      directMessagesByConv.set(convId, filtered);
     }
   });
 }, 5 * 60 * 1000);
@@ -654,25 +646,6 @@ wss.on('connection', (ws: WebSocket) => {
                 }
               }, ws);
             }
-
-            // Deliver any non-expired direct messages targeting this user or their active sessionId
-            directMessagesByConv.forEach((msgs, convId) => {
-              const activeMsgs = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-              if (activeMsgs.length !== msgs.length) directMessagesByConv.set(convId, activeMsgs);
-              activeMsgs.forEach((msg) => {
-                const isForUser =
-                  msg.recipientId === user.id ||
-                  (user.sessionId && msg.recipientId === user.sessionId) ||
-                  msg.senderId === user.id;
-                if (isForUser && ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify({
-                    type: 'NEW_DIRECT_MESSAGE',
-                    convId,
-                    message: msg
-                  }));
-                }
-              });
-            });
 
             // Replay any pending friend requests targeting this user
             friendRequestsStoreMap.forEach((reqItem: any) => {
@@ -1393,14 +1366,6 @@ wss.on('connection', (ws: WebSocket) => {
         case 'DIRECT_MESSAGE_READ': {
           const { convId, readerId, senderId, messageIds } = payload;
           if (convId && Array.isArray(messageIds) && messageIds.length > 0) {
-            const convList = directMessagesByConv.get(convId);
-            if (convList) {
-              convList.forEach(m => {
-                if (messageIds.includes(m.id)) {
-                  m.status = 'read';
-                }
-              });
-            }
             if (senderId) {
               sendToUser(senderId, {
                 type: 'DIRECT_MESSAGE_READ_UPDATE',
@@ -2011,7 +1976,6 @@ const STORIES_FILE = path.resolve(__dirname, '.stories.json');
 const FRIEND_REQS_FILE = path.resolve(__dirname, '.friend-requests.json');
 const FRIENDS_MAP_FILE = path.resolve(__dirname, '.friends-map.json');
 const NOTIFS_FILE = path.resolve(__dirname, '.user-notifications.json');
-const DIRECT_CHATS_FILE = path.resolve(__dirname, '.direct-chats-store.json');
 const FORUM_COMMENTS_FILE = path.resolve(__dirname, '.forum-comments.json');
 const STORY_COMMENTS_FILE = path.resolve(__dirname, '.story-comments.json');
 const ADMIN_TICKER_FILE = path.resolve(__dirname, '.admin-ticker.json');
@@ -2105,19 +2069,6 @@ try {
   }
 } catch {}
 
-try {
-  if (fs.existsSync(DIRECT_CHATS_FILE)) {
-    const raw = fs.readFileSync(DIRECT_CHATS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      Object.entries(parsed).forEach(([convId, list]) => {
-        if (Array.isArray(list)) {
-          const valid = list.filter((m: any) => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-          if (valid.length > 0) directMessagesByConv.set(convId, valid);
-        }
-      });
-    }
-  }
 } catch {}
 
 try {
@@ -2199,12 +2150,6 @@ function persistNotifications() {
   } catch {}
 }
 
-function persistDirectChats() {
-  try {
-    fs.writeFileSync(DIRECT_CHATS_FILE, JSON.stringify(Object.fromEntries(directMessagesByConv), null, 2), 'utf-8');
-  } catch {}
-}
-
 function persistAdminTicker() {
   try {
     fs.writeFileSync(
@@ -2277,37 +2222,6 @@ function isCipherPayloadString(val: unknown): boolean {
     typeof val === 'string' &&
     (val.startsWith('enc:v1:') || val.startsWith('ENC:') || val === '🔒 جاري فك التشفير...')
   );
-}
-
-function upsertDirectMessageInStore(convId: string, incomingMsg: any, plainMsg?: any): any {
-  const preferredBase = plainMsg && typeof plainMsg === 'object' ? { ...incomingMsg, ...plainMsg } : { ...incomingMsg };
-  const enriched = {
-    ...preferredBase,
-    expiresAt: preferredBase.expiresAt || ((preferredBase.timestamp || Date.now()) + DM_MESSAGE_TTL_MS),
-  };
-  if (!convId) return enriched;
-  const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  const existingIdx = convList.findIndex(m => m.id === enriched.id);
-  if (existingIdx >= 0) {
-    const prev = convList[existingIdx];
-    const prevContent = prev.content || prev.text || '';
-    const nextContent = enriched.content || enriched.text || '';
-    const merged = { ...prev, ...enriched };
-    // Never overwrite existing plaintext with ciphertext
-    if (prevContent && !isCipherPayloadString(prevContent) && isCipherPayloadString(nextContent)) {
-      merged.content = prev.content || prevContent;
-      merged.text = prev.text || prevContent;
-    }
-    convList[existingIdx] = merged;
-    directMessagesByConv.set(convId, convList);
-    persistDirectChats();
-    return merged;
-  }
-  convList.push(enriched);
-  if (convList.length > 150) convList.shift();
-  directMessagesByConv.set(convId, convList);
-  persistDirectChats();
-  return enriched;
 }
 
 function applyMutualFriendAccept(
