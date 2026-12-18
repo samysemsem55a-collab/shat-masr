@@ -538,13 +538,9 @@ class RealtimeSocketManager {
     if (!identity) return true;
 
     const now = Date.now();
-    const eventGroup =
-      type === 'NEW_DIRECT_MESSAGE' || type === 'DIRECT_CHATS_UPDATED'
-        ? 'DIRECT_MESSAGE'
-        : type === 'FRIEND_ACCEPTED' || type === 'FRIEND_REQUEST_RESOLVED'
-          ? 'FRIEND_REQUEST_OUTCOME'
-          : type;
-    const key = `${eventGroup}:${identity}`;
+    // Deduplicate repeats of the same event type without suppressing distinct
+    // companion events (e.g. NEW_DIRECT_MESSAGE and DIRECT_CHATS_UPDATED).
+    const key = `${type}:${identity}`;
     const previousAt = this.processedRealtimeEvents.get(key);
     if (previousAt && now - previousAt < 60000) return false;
 
