@@ -1858,5 +1858,45 @@ html.dark select option {
   animation: amanBadgePop 1.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Distinct Cairo gold shimmer for the exact public-room username "المارد". */
+@keyframes alMaredCairoShimmer {
+  0% {
+    background-position: 100% 50%;
+    filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.28));
+  }
+  100% {
+    background-position: -100% 50%;
+    filter: drop-shadow(0 0 7px rgba(250, 204, 21, 0.72));
+  }
+}
 
+.al-mared-cairo-shimmer {
+  display: inline-block;
+  font-family: 'Cairo', sans-serif !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.01em;
+  background: linear-gradient(
+    100deg,
+    #a16207 0%,
+    #facc15 22%,
+    #fff7c2 42%,
+    #d97706 58%,
+    #fde68a 76%,
+    #a16207 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 0 0.5px rgba(120, 53, 15, 0.55);
+  animation: alMaredCairoShimmer 2.2s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .al-mared-cairo-shimmer {
+    animation: none;
+    background-position: 50% 50%;
+  }
+}
 
