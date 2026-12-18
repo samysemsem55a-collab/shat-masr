@@ -3167,7 +3167,78 @@ export async function adminUpdateUser(
 
   let fsSucceeded = false;
   let fsError: any = null;
-  if (db) {
+  let ownerServerHandled = false;
+
+  // The primary owner must write privileged moderation changes through the
+  // Firebase-token-verified Cloud Function; client Firestore rules may deny these writes.
+  const ownerEmail = (auth?.currentUser?.email || '').toLowerCase().trim();
+  if (auth?.currentUser && ownerEmail === PRIMARY_OWNER_EMAIL.toLowerCase() && auth.currentUser.emailVerified !== false) {
+    let action = '';
+    let payload: Record<string, unknown> = {};
+    if (cleanUpdates.role !== undefined) {
+      action = 'set_role';
+      payload = {
+        role: cleanUpdates.role,
+        vipBadge: cleanUpdates.vipBadge || '',
+        rank: cleanUpdates.rank || '',
+        nameColor: cleanUpdates.nameColor || '',
+        frameStyle: cleanUpdates.frameStyle || '',
+      };
+    } else if (cleanUpdates.isBanned !== undefined || cleanUpdates.bannedUntil !== undefined) {
+      action = 'set_ban';
+      const until = Number(cleanUpdates.bannedUntil) || 0;
+      const banned = Boolean(cleanUpdates.isBanned || until > Date.now());
+      payload = {
+        isBanned: banned,
+        durationMs: banned && until > Date.now() ? until - Date.now() : 0,
+        reason: cleanUpdates.banReason || '',
+      };
+    } else if (cleanUpdates.isMuted !== undefined) {
+      action = 'set_mute';
+      payload = { isMuted: Boolean(cleanUpdates.isMuted) };
+    } else if (cleanUpdates.verified !== undefined) {
+      action = 'set_verified';
+      payload = { verified: Boolean(cleanUpdates.verified) };
+    } else {
+      const allowedProfileFields = ['name', 'avatar', 'bio', 'countryFlag', 'status', 'badges', 'warningsCount', 'muteReason', 'mutedUntil'];
+      const profileUpdates = Object.fromEntries(Object.entries(cleanUpdates).filter(([key]) => allowedProfileFields.includes(key)));
+      if (Object.keys(profileUpdates).length) {
+        action = 'update_profile';
+        payload = { updates: profileUpdates };
+      }
+    }
+
+    if (action) {
+      const idToken = await auth.currentUser.getIdToken(true);
+      const postOwnerAction = async (url: string) => {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ targetUserId: cleanTargetId, action, payload }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data?.success !== true) {
+          throw new Error(data?.error || `فشل تنفيذ إجراء المالك (HTTP ${response.status})`);
+        }
+        return data;
+      };
+      try {
+        try {
+          await postOwnerAction('/api/owner/moderation');
+        } catch (proxyError) {
+          // Use the direct Cloud Function only when the same-origin API proxy is unavailable.
+          if (proxyError instanceof Error && /HTTP 4\\d\\d/.test(proxyError.message)) throw proxyError;
+          await postOwnerAction(`${CLOUD_FUNCTIONS_BASE_URL}/ownerModerationAction`);
+        }
+        fsSucceeded = true;
+        ownerServerHandled = true;
+      } catch (serverError) {
+        throw serverError;
+      }
+    }
+  }
+
+  if (db && !ownerServerHandled) {
     try {
       await setDoc(doc(db, 'users', cleanTargetId), payloadWithTime, { merge: true });
       fsSucceeded = true;
