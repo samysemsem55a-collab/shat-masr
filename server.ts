@@ -2874,7 +2874,7 @@ app.post('/api/ludo/award-coins', (req: Request, res: Response) => {
 });
 
 // Admin News Ticker Endpoints
-app.get('/api/admin/ticker', requireHttpAdmin, (_req: Request, res: Response) => {
+app.get('/api/admin/ticker', (_req: Request, res: Response) => {
   const now = Date.now();
   if (currentAdminTicker && !isAdminTickerActive(currentAdminTicker, now)) {
     currentAdminTicker = null;
@@ -2936,7 +2936,7 @@ app.delete('/api/admin/ticker', requireHttpAdmin, (_req: Request, res: Response)
 });
 
 // Owner Broadcast Endpoints
-app.get('/api/admin/broadcast', requireHttpOwner, (_req: Request, res: Response) => {
+app.get('/api/admin/broadcast', (_req: Request, res: Response) => {
   res.json({ ok: true, broadcast: currentOwnerBroadcast });
 });
 
