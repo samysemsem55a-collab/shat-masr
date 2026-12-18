@@ -3233,7 +3233,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                 </div>
 
                 {isPrimaryOwner && (
-                {/* 4. Coins Management */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
