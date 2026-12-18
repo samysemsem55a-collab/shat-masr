@@ -2740,7 +2740,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               e.stopPropagation();
               setSectionModalTab(null);
             }}
-            className="fixed inset-0 z-[1010] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4"
+            className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4"
             dir="rtl"
           >
             <motion.div
@@ -2749,7 +2749,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[96dvh] max-h-[96dvh] sm:h-auto sm:max-h-[96dvh] text-slate-900"
+              className="w-full max-w-6xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] max-h-[92dvh] min-h-0 text-slate-900"
             >
               {/* Section Modal Header */}
               <div
@@ -2868,7 +2868,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[96dvh] max-h-[96dvh] sm:h-auto sm:max-h-[96dvh]"
+              className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[92dvh] max-h-[92dvh] min-h-0"
             >
               <div className="px-4 py-3 bg-gradient-to-l from-indigo-50 via-white to-amber-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2892,7 +2892,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50 text-right">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4 bg-slate-50/50 text-right">
                 {/* 1. Edit Profile & Settings */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3 shadow-2xs">
                   <div className="flex items-center justify-between">
