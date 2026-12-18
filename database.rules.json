@@ -308,7 +308,10 @@
         ".indexOn": [
           "createdAt",
           "timestamp"
-        ]
+        ],
+        "$messageId": {
+          ".validate": "newData.val() === null || (data.exists() ? newData.child('senderId').val() === data.child('senderId').val() : newData.hasChildren(['id', 'senderId', 'recipientId']) && newData.child('id').val() === $messageId && newData.child('senderId').val() === auth.uid && newData.child('recipientId').isString())"
+        }
       }
     }
   }
