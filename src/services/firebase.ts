@@ -7884,7 +7884,7 @@ export function subscribeToDirectMessages(
   // Seed recent DMs from server REST cache for instant continuity across reconnects
   const seedDmFromRest = () => {
     if (disposed || typeof fetch !== 'function') return;
-    fetch(`/api/direct-chats/messages/${encodeURIComponent(convId)}`)
+    fetchWithFirebaseAuth(`/api/direct-chats/messages/${encodeURIComponent(convId)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
         if (!disposed && res?.ok && Array.isArray(res.messages) && res.messages.length > 0) {
@@ -8531,7 +8531,7 @@ export async function sendDirectMessage(
   );
 
   // Best-effort REST cache mirror for cold-start continuity (sends plainMessage so server & WS never clobber plaintext)
-  fetch('/api/direct-chats/send', {
+  fetchWithFirebaseAuth('/api/direct-chats/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -9469,7 +9469,7 @@ export function subscribeToUserRecentDirectChats(
   });
 
   // Seed recent threads from Express REST store so private inbox loads even during cold start or quota backoff
-  fetch(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
+  fetchWithFirebaseAuth(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((res) => {
       if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
