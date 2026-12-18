@@ -309,6 +309,14 @@ service cloud.firestore {
           ])
           || isAdmin()
         )
+        // Only the verified primary owner can change ranks, balances, verification, or VIP privileges.
+        && (
+          !incoming().diff(existing()).affectedKeys().hasAny([
+            'role', 'coins', 'earningsEgp', 'verified', 'vipBadge', 'vipExpiresAt',
+            'xp', 'level', 'badges', 'frameStyle', 'nameColor', 'rank'
+          ])
+          || isVerifiedOwner()
+        )
         && (!('role' in incoming()) || (incoming().role != 'owner' && incoming().role != 'super_admin') || isVerifiedOwner());
       allow delete: if isVerifiedOwner();
 
