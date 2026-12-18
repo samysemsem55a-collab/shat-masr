@@ -47,7 +47,7 @@ async function dispatchWebPushToUsers(
         }
       } catch {}
       try {
-        const rtdbSnap = await rtdbAdmin.ref(`users/${uid}/fcmTokens`).once("value");
+        const rtdbSnap = await rtdbAdmin.ref(`private_fcm_tokens/${uid}`).once("value");
         const val = rtdbSnap.val();
         if (val && typeof val === "object") {
           Object.values(val).forEach((entry: any) => {
