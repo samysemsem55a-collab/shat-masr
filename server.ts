@@ -1410,35 +1410,18 @@ wss.on('connection', (ws: WebSocket) => {
                 messageIds
               });
             }
-            broadcastToAll({
-              type: 'DIRECT_MESSAGE_READ_UPDATE',
-              convId,
-              readerId,
-              messageIds
-            });
+            // Read receipts are delivered only to the original sender above.
           }
           break;
         }
 
         case 'USER_REPORT': {
-          const { report } = payload;
-          if (report) {
-            console.log(`[User Report] From ${report.reporterName} against ${report.reportedUserName}: ${report.reason}`);
-            const fullReport = {
-              ...report,
-              id: report.id || `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              status: report.status || 'pending',
-              timestamp: report.timestamp || Date.now()
-            };
-            userReportsStore.unshift(fullReport);
-            if (userReportsStore.length > 200) userReportsStore.pop();
-            // Do not broadcast report details to every connected member.
-            // The owner panel receives persisted reports through its authorized subscription.
-            ws.send(JSON.stringify({
-              type: 'REPORT_SUBMITTED_SUCCESS',
-              message: 'تم استلام البلاغ بنجاح وجارٍ مراجعته من الإدارة'
-            }));
-          }
+          // Reports are accepted only through authenticated Firestore writes.
+          // Never persist or relay report details from unauthenticated WebSocket payloads.
+          ws.send(JSON.stringify({
+            type: 'REPORT_SUBMITTED_SUCCESS',
+            message: 'يتم إرسال البلاغ عبر قناة آمنة'
+          }));
           break;
         }
 
