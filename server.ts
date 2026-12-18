@@ -2500,6 +2500,18 @@ let friendsMapStore: Map<string, any[]> = new Map();
 let notificationsStoreMap: Map<string, any[]> = new Map();
 let chatGamesStoreMap: Map<string, any> = new Map();
 
+function sendToUserAndFriends(ownerId: string, packet: any): void {
+  if (!ownerId) return;
+  sendToUser(ownerId, packet);
+  const friends = friendsMapStore.get(ownerId) || [];
+  const recipients = new Set<string>();
+  friends.forEach((friend: any) => {
+    const friendId = String(friend?.friendId || friend?.id || '');
+    if (friendId && friendId !== ownerId) recipients.add(friendId);
+  });
+  recipients.forEach((friendId) => sendToUser(friendId, packet));
+}
+
 try {
   if (fs.existsSync(FORUM_POSTS_FILE)) {
     const raw = fs.readFileSync(FORUM_POSTS_FILE, 'utf-8');
@@ -3737,25 +3749,26 @@ app.patch('/api/ludo/matches/:hostId/:matchId', (req: Request, res: Response) =>
 });
 
 // 4. Forum APIs (7-day TTL)
-app.get('/api/forum/posts', (_req: Request, res: Response) => {
+app.get('/api/forum/posts', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+  const friendIds = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')).filter(Boolean));
   const posts = Array.from(forumPostsStoreMap.values())
-    .filter((p: any) => !isMessageExpired(p, FORUM_POST_TTL_MS))
+    .filter((p: any) => !isMessageExpired(p, FORUM_POST_TTL_MS) && (String(p.authorId || '') === identity.uid || friendIds.has(String(p.authorId || ''))))
     .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
   res.json({ ok: true, posts });
 });
 
-app.post('/api/forum/posts', (req: Request, res: Response) => {
+app.post('/api/forum/posts', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const post = req.body?.post || req.body;
-  if (!post?.id) {
-    return res.status(400).json({ ok: false, error: 'Invalid post' });
+  if (!post?.id || String(post.authorId || '') !== identity.uid) {
+    return res.status(403).json({ ok: false, error: 'FORUM_AUTHOR_IDENTITY_MISMATCH' });
   }
-  forumPostsStoreMap.set(post.id, {
-    ...post,
-    expiresAt: post.expiresAt || ((post.createdAt || Date.now()) + FORUM_POST_TTL_MS),
-  });
+  const savedPost = { ...post, expiresAt: post.expiresAt || ((post.createdAt || Date.now()) + FORUM_POST_TTL_MS) };
+  forumPostsStoreMap.set(post.id, savedPost);
   persistForumPosts();
-  broadcastToAll({ type: 'FORUM_UPDATED', post });
-  res.json({ ok: true, post });
+  sendToUserAndFriends(identity.uid, { type: 'FORUM_UPDATED', post: savedPost });
+  res.json({ ok: true, post: savedPost });
 });
 
 app.post('/api/forum/posts/:postId/like', (req: Request, res: Response) => {
@@ -3811,23 +3824,23 @@ app.post('/api/forum/posts/:postId/comments', (req: Request, res: Response) => {
 });
 
 // 5. Stories APIs (24-hour TTL)
-app.get('/api/stories', (_req: Request, res: Response) => {
+app.get('/api/stories', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
+  const friendIds = new Set((friendsMapStore.get(identity.uid) || []).map((f: any) => String(f?.friendId || f?.id || '')).filter(Boolean));
   const stories = Array.from(storiesStoreMap.values())
-    .filter((s: any) => !isMessageExpired(s, STORY_TTL_MS))
+    .filter((story: any) => !isMessageExpired(story, STORY_TTL_MS) && (String(story.userId || '') === identity.uid || friendIds.has(String(story.userId || ''))))
     .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
   res.json({ ok: true, stories });
 });
 
-app.post('/api/stories', (req: Request, res: Response) => {
+app.post('/api/stories', requireHttpIdentity, (req: Request, res: Response) => {
+  const identity = (req as any).verifiedFirebaseIdentity as VerifiedSocketIdentity;
   const story = req.body?.story || req.body;
-  if (!story?.id) return res.status(400).json({ ok: false });
-  const enriched = {
-    ...story,
-    expiresAt: story.expiresAt || ((story.createdAt || Date.now()) + STORY_TTL_MS),
-  };
+  if (!story?.id || String(story.userId || '') !== identity.uid) return res.status(403).json({ ok: false, error: 'STORY_AUTHOR_IDENTITY_MISMATCH' });
+  const enriched = { ...story, expiresAt: story.expiresAt || ((story.createdAt || Date.now()) + STORY_TTL_MS) };
   storiesStoreMap.set(story.id, enriched);
   persistStories();
-  broadcastToAll({ type: 'STORIES_UPDATED', story: enriched });
+  sendToUserAndFriends(identity.uid, { type: 'STORIES_UPDATED', story: enriched });
   res.json({ ok: true, story: enriched });
 });
 
