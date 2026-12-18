@@ -85,7 +85,7 @@ import {
   setServerTimeOffsetMs,
   getServerNowMs
 } from '../utils/presenceStatus';
-import { isPaidMembershipRole } from '../utils/userRanks';
+import { isPaidMembershipRole, isStrictPaidVipRole } from '../utils/userRanks';
 import {
   encryptChatText,
   decryptChatText,
@@ -10613,9 +10613,24 @@ export function syncCumulativeVisitorsRealtime(
       const raw = snapshot.val();
       const nodeExists = snapshot.exists() && raw && typeof raw === 'object';
       if (!nodeExists) {
-        // An absent visitors node is not an authoritative zero. Preserve the
-        // last persisted cumulative value and never replace/create the node.
-        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors absent)');
+        // Preserve the cached display while the first device creates the shared
+        // visitors collection through its own atomic child transaction.
+        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors awaiting first record)');
+        if (shouldIncrementThisSession && visitToken && !visitorRegistrationStarted) {
+          visitorRegistrationStarted = true;
+          const ownVisitorRef = ref(rtdb, 'visitors/' + visitToken);
+          rtdbRunTransaction(ownVisitorRef, (current) => {
+            if (current !== null && current !== undefined) return;
+            return {
+              visitorId: visitToken,
+              firstSeenAt: rtdbServerTimestamp(),
+              firstSeenAtMs: getServerNowMs()
+            };
+          }).catch((error) => {
+            visitorRegistrationStarted = false;
+            console.warn('[Counters] first-visit registration failed at /visitors/' + visitToken, error);
+          });
+        }
         return;
       }
 
@@ -10624,8 +10639,8 @@ export function syncCumulativeVisitorsRealtime(
         .filter(([, entry]) => entry !== null && entry !== undefined);
       emitCount(entries.length, '/visitors');
 
-      // Add this device once, only when the authoritative visitors collection
-      // already exists. A transaction prevents duplicate records across tabs.
+      // A persistent device token is written exactly once, including when the
+      // visitors collection is initially empty or missing. Reopens do not count again.
       if (shouldIncrementThisSession && visitToken && !visitorRegistrationStarted) {
         visitorRegistrationStarted = true;
         const ownVisitorRef = ref(rtdb, 'visitors/' + visitToken);
@@ -10638,7 +10653,7 @@ export function syncCumulativeVisitorsRealtime(
           };
         }).catch((error) => {
           visitorRegistrationStarted = false;
-          console.warn('[Counters] visitors registration failed at /visitors/' + visitToken, error);
+          console.warn('[Counters] first-visit registration failed at /visitors/' + visitToken, error);
         });
       }
     },
@@ -10839,7 +10854,7 @@ export function subscribeToRegisteredUsersCount(
       }
       u.role = effectiveRole as User['role'];
 
-      return isPaidMembershipRole(effectiveRole);
+      return isStrictPaidVipRole(effectiveRole);
     });
 
     const registeredUsers = allUsers.filter((u) => {
@@ -10856,9 +10871,9 @@ export function subscribeToRegisteredUsersCount(
     }
     // The registered-member total is exclusively the number of non-null records
     // keyed under RTDB /users. Firestore remains profile enrichment only.
-    const nextCount = rtdbHasServer ? rtdbRawUsersCount : 0;
+    const nextCount = rtdbHasServer ? upgradedUsers.length : 0;
     lastCount = nextCount;
-    console.info('[Counters] source=/users rawCount=' + rtdbRawUsersCount);
+    console.info('[Counters] source=/users paidVipCount=' + nextCount + ' rawUsers=' + rtdbRawUsersCount);
     onUpdate(nextCount, upgradedUsers, allUsers, rtdbHasServer);
   };
 
