@@ -14659,7 +14659,7 @@ export function subscribeToAllRoomLocks(
   };
 }
 
-export const OFFICIAL_PUBLIC_ROOM_IDS = new Set(['room_egypt', 'room_egypt2']);
+export const OFFICIAL_PUBLIC_ROOM_IDS = new Set(['room_egypt']);
 
 function sanitizeRoomFirestoreValue(value: unknown): unknown {
   if (value === undefined) return undefined;
