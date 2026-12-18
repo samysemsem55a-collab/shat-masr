@@ -43,9 +43,9 @@ service cloud.firestore {
 
     function isChatParticipant(chatId) {
       return isSignedIn()
-        && exists(/databases/$(database)/documents/privateChats/$(chatId))
-        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
-        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
+        && existsAfter(/databases/$(database)/documents/privateChats/$(chatId))
+        && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
+        && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
     }
 
     function hasValidChatParticipants(data) {
