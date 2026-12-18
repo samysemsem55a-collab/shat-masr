@@ -2294,7 +2294,7 @@ export default function App() {
         const msgPreview = !rawPreviewCandidate || isCipher ? 'رسالة جديدة' : rawPreviewCandidate;
 
         // Track per-sender unread incoming message count (deduplicated across WebSocket + BroadcastChannel)
-        const dmDedupKey = rawMsg.id || `${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}_${rawMsg.content || ''}`;
+        const dmDedupKey = rawMsg.tempId || rawMsg.clientId || rawMsg.id || `${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}_${rawMsg.content || ''}`;
         if (!isViewingThisSender && !processedUnreadDmIdsRef.current.has(dmDedupKey)) {
           processedUnreadDmIdsRef.current.add(dmDedupKey);
           if (processedUnreadDmIdsRef.current.size > 500) {
@@ -2384,7 +2384,7 @@ export default function App() {
             }
           });
         } else if (dmNotifsEnabled && !isViewingThisSender) {
-          const bannerId = rawMsg.id || `dm_${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}`;
+          const bannerId = rawMsg.tempId || rawMsg.clientId || rawMsg.id || `dm_${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}`;
           if (!processedBannerDmIdsRef.current.has(bannerId)) {
             processedBannerDmIdsRef.current.add(bannerId);
             if (processedBannerDmIdsRef.current.size > 500) {
@@ -2423,7 +2423,7 @@ export default function App() {
               if (!plain || plain === rawPreviewCandidate || isEncryptedPayload(plain)) return;
               const cleanPlain = plain.trim().slice(0, 90);
               if (!cleanPlain) return;
-              const bannerId = rawMsg.id || `dm_${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}`;
+              const bannerId = rawMsg.tempId || rawMsg.clientId || rawMsg.id || `dm_${rawMsg.senderId}_${rawMsg.timestamp || Date.now()}`;
               setUnreadSendersMap((prev) => {
                 const cur = prev[rawMsg.senderId];
                 if (!cur) return prev;
@@ -2492,7 +2492,7 @@ export default function App() {
               rawCandidate.startsWith('enc:') ||
               rawCandidate.startsWith('{');
             const preview = !rawCandidate || isCipher ? 'رسالة جديدة' : rawCandidate.slice(0, 90);
-            const bannerId = msg.id || `rtdb_dm_${msg.senderId}_${msg.timestamp}`;
+            const bannerId = msg.tempId || msg.clientId || msg.id || `rtdb_dm_${msg.senderId}_${msg.timestamp}`;
 
             if (!processedUnreadDmIdsRef.current.has(bannerId)) {
               processedUnreadDmIdsRef.current.add(bannerId);
