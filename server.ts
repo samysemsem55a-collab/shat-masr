@@ -65,7 +65,6 @@ interface ChatMessage {
 }
 
 const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const STORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -127,7 +126,6 @@ const ROOM_TYPING_TTL_MS = 6000;
 const pinnedMessageByRoom: Map<string, PinnedRoomMessage | null> = new Map();
 const roomBackgroundByRoom: Map<string, string> = new Map();
 const roomLockByRoom: Map<string, boolean> = new Map();
-const directMessagesByConv: Map<string, any[]> = new Map();
 const roomOccupants: Map<string, Map<string, RoomOccupant>> = new Map();
 const usersStore: Map<string, UserProfile> = new Map();
 const userReportsStore: any[] = [];
@@ -322,12 +320,6 @@ setInterval(() => {
     const filtered = msgs.filter(m => !isMessageExpired(m, PUBLIC_MESSAGE_TTL_MS));
     if (filtered.length !== msgs.length) {
       messagesByRoom.set(rId, filtered);
-    }
-  });
-  directMessagesByConv.forEach((msgs, convId) => {
-    const filtered = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (filtered.length !== msgs.length) {
-      directMessagesByConv.set(convId, filtered);
     }
   });
 }, 5 * 60 * 1000);
@@ -654,25 +646,6 @@ wss.on('connection', (ws: WebSocket) => {
                 }
               }, ws);
             }
-
-            // Deliver any non-expired direct messages targeting this user or their active sessionId
-            directMessagesByConv.forEach((msgs, convId) => {
-              const activeMsgs = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-              if (activeMsgs.length !== msgs.length) directMessagesByConv.set(convId, activeMsgs);
-              activeMsgs.forEach((msg) => {
-                const isForUser =
-                  msg.recipientId === user.id ||
-                  (user.sessionId && msg.recipientId === user.sessionId) ||
-                  msg.senderId === user.id;
-                if (isForUser && ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify({
-                    type: 'NEW_DIRECT_MESSAGE',
-                    convId,
-                    message: msg
-                  }));
-                }
-              });
-            });
 
             // Replay any pending friend requests targeting this user
             friendRequestsStoreMap.forEach((reqItem: any) => {
@@ -1313,10 +1286,9 @@ wss.on('connection', (ws: WebSocket) => {
                 request: normalized
               });
             }
-            broadcastToAll({
-              type: 'NEW_FRIEND_REQUEST',
-              request: normalized
-            });
+            // The recipient is delivered directly above. Offline recipients receive
+            // the persisted request on USER_REGISTER; do not broadcast private requests
+            // to every connected user (which also caused duplicate notifications).
           }
           break;
         }
@@ -1352,65 +1324,41 @@ wss.on('connection', (ws: WebSocket) => {
           const { convId, message, recipientId, recipientSessionId } = payload;
           if (message) {
             const targetId = recipientId || message.recipientId;
-            console.log(`[Direct Message] From ${message.senderName} (${message.senderId}) to ${targetId} in conv ${convId}`);
-
-            // Cache recent direct messages with 30-day auto-expiration, preserving plaintext over ciphertext
-            const enrichedDm = upsertDirectMessageInStore(convId, message);
+            // Keep private message bodies out of the server-side cache and disk store.
+            // Firebase remains the durable source; WebSocket is only a transient participant relay.
+            const enrichedDm = message;
             
-            // 1. Direct delivery to recipient (by userId or active sessionId) and sender sockets
-            if (targetId) {
+            // Deliver private messages only to the two conversation participants.
+            // Never broadcast private message content to every connected socket.
+            const deliveryTargets = new Set<string>(
+              [targetId, recipientSessionId, enrichedDm.senderId]
+                .filter((id): id is string => typeof id === 'string' && id.length > 0)
+            );
+
+            for (const uid of deliveryTargets) {
+              sendToUser(uid, {
+                type: 'NEW_DIRECT_MESSAGE',
+                convId,
+                message: enrichedDm
+              });
+
+              sendToUser(uid, {
+                type: 'DIRECT_CHATS_UPDATED',
+                convId,
+                message: enrichedDm
+              });
+            }
+
+            if (targetId && enrichedDm.senderId) {
               sendToUser(targetId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
-              });
-              if (enrichedDm.senderId) {
-                sendToUser(targetId, {
-                  type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: enrichedDm.senderId,
-                  senderName: enrichedDm.senderName || '',
-                  targetUserId: targetId,
-                  isTyping: false
-                });
-              }
-            }
-            if (recipientSessionId) {
-              sendToUser(recipientSessionId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
-              });
-              if (enrichedDm.senderId) {
-                sendToUser(recipientSessionId, {
-                  type: 'PRIVATE_TYPING_UPDATE',
-                  senderId: enrichedDm.senderId,
-                  senderName: enrichedDm.senderName || '',
-                  targetUserId: recipientSessionId,
-                  isTyping: false
-                });
-              }
-            }
-            if (enrichedDm.senderId) {
-              sendToUser(enrichedDm.senderId, {
-                type: 'NEW_DIRECT_MESSAGE',
-                convId,
-                message: enrichedDm
+                type: 'PRIVATE_TYPING_UPDATE',
+                senderId: enrichedDm.senderId,
+                senderName: enrichedDm.senderName || '',
+                targetUserId: targetId,
+                isTyping: false
               });
             }
 
-            // 2. Guaranteed broadcast to all clients so any open conversation listener receives it immediately
-            broadcastToAll({
-              type: 'NEW_DIRECT_MESSAGE',
-              convId,
-              message: enrichedDm
-            });
-
-            // 3. Also broadcast on recent chats update
-            broadcastToAll({
-              type: 'DIRECT_CHATS_UPDATED',
-              convId,
-              message: enrichedDm
-            });
           }
           break;
         }
@@ -1418,14 +1366,6 @@ wss.on('connection', (ws: WebSocket) => {
         case 'DIRECT_MESSAGE_READ': {
           const { convId, readerId, senderId, messageIds } = payload;
           if (convId && Array.isArray(messageIds) && messageIds.length > 0) {
-            const convList = directMessagesByConv.get(convId);
-            if (convList) {
-              convList.forEach(m => {
-                if (messageIds.includes(m.id)) {
-                  m.status = 'read';
-                }
-              });
-            }
             if (senderId) {
               sendToUser(senderId, {
                 type: 'DIRECT_MESSAGE_READ_UPDATE',
@@ -1434,37 +1374,18 @@ wss.on('connection', (ws: WebSocket) => {
                 messageIds
               });
             }
-            broadcastToAll({
-              type: 'DIRECT_MESSAGE_READ_UPDATE',
-              convId,
-              readerId,
-              messageIds
-            });
+            // Read receipts are delivered only to the original sender above.
           }
           break;
         }
 
         case 'USER_REPORT': {
-          const { report } = payload;
-          if (report) {
-            console.log(`[User Report] From ${report.reporterName} against ${report.reportedUserName}: ${report.reason}`);
-            const fullReport = {
-              ...report,
-              id: report.id || `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              status: report.status || 'pending',
-              timestamp: report.timestamp || Date.now()
-            };
-            userReportsStore.unshift(fullReport);
-            if (userReportsStore.length > 200) userReportsStore.pop();
-            broadcastToAll({
-              type: 'ADMIN_REPORT_RECEIVED',
-              report: fullReport
-            });
-            ws.send(JSON.stringify({
-              type: 'REPORT_SUBMITTED_SUCCESS',
-              message: 'تم استلام البلاغ بنجاح وجارٍ مراجعته من الإدارة'
-            }));
-          }
+          // Reports are accepted only through authenticated Firestore writes.
+          // Never persist or relay report details from unauthenticated WebSocket payloads.
+          ws.send(JSON.stringify({
+            type: 'REPORT_SUBMITTED_SUCCESS',
+            message: 'يتم إرسال البلاغ عبر قناة آمنة'
+          }));
           break;
         }
 
@@ -1722,13 +1643,12 @@ wss.on('connection', (ws: WebSocket) => {
         case 'LUDO_INVITE': {
           const { targetUserId, invite } = payload || {};
           if (targetUserId && invite) {
-            const delivered = sendToUser(targetUserId, {
+            sendToUser(targetUserId, {
               type: 'LUDO_INVITE',
               invite
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_INVITE', invite }, ws);
-            }
+            // Invitations are private. Offline delivery is handled by the persisted
+            // invite record and must never fall back to a broadcast to every user.
           }
           break;
         }
@@ -1736,13 +1656,12 @@ wss.on('connection', (ws: WebSocket) => {
         case 'LUDO_ACCEPT': {
           const { hostId, accept } = payload || {};
           if (hostId && accept) {
-            const delivered = sendToUser(hostId, {
+            sendToUser(hostId, {
               type: 'LUDO_ACCEPT',
               accept
             });
-            if (!delivered) {
-              broadcastToAll({ type: 'LUDO_ACCEPT', accept }, ws);
-            }
+            // Acceptance is sent only to the host; the match subscription reconciles
+            // state if the host reconnects.
           }
           break;
         }
@@ -1766,7 +1685,7 @@ wss.on('connection', (ws: WebSocket) => {
                 }
               }
             }
-            if (deliveredCount === 0) {
+            if (deliveredCount === 0 && (!Array.isArray(targetUserIds) || targetUserIds.length === 0)) {
               broadcastToAll(packet, ws);
             }
           }
@@ -2022,42 +1941,8 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/reports', (_req: Request, res: Response) => {
-  res.json({ reports: userReportsStore });
-});
-
-app.get('/api/admin/direct-chats', (_req: Request, res: Response) => {
-  const threads: any[] = [];
-  directMessagesByConv.forEach((msgs, convId) => {
-    const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (!active.length) return;
-    const latest = active[active.length - 1];
-    const participants = Array.from(
-      new Set(
-        active
-          .flatMap((m) => [m.senderId, m.recipientId])
-          .filter(Boolean)
-      )
-    );
-    threads.push({
-      chatId: convId,
-      participants,
-      lastMessage: latest.content || latest.text || 'رسالة خاصة',
-      lastSenderId: latest.senderId,
-      lastSenderName: latest.senderName,
-      lastTimestamp: latest.timestamp || latest.createdAt || Date.now(),
-      messages: active
-    });
-  });
-  threads.sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
-  res.json({ threads });
-});
-
-app.get('/api/admin/direct-chats/:convId', (req: Request, res: Response) => {
-  const convId = req.params.convId;
-  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  res.json({ convId, messages: msgs });
-});
+// Administrative report and private-chat data are not exposed through unauthenticated REST routes.
+// Reports are read through the owner-authorized Firestore subscription.
 
 const handleGetRoomMessages = (req: Request, res: Response) => {
   const roomId = req.params.roomId;
@@ -2091,7 +1976,6 @@ const STORIES_FILE = path.resolve(__dirname, '.stories.json');
 const FRIEND_REQS_FILE = path.resolve(__dirname, '.friend-requests.json');
 const FRIENDS_MAP_FILE = path.resolve(__dirname, '.friends-map.json');
 const NOTIFS_FILE = path.resolve(__dirname, '.user-notifications.json');
-const DIRECT_CHATS_FILE = path.resolve(__dirname, '.direct-chats-store.json');
 const FORUM_COMMENTS_FILE = path.resolve(__dirname, '.forum-comments.json');
 const STORY_COMMENTS_FILE = path.resolve(__dirname, '.story-comments.json');
 const ADMIN_TICKER_FILE = path.resolve(__dirname, '.admin-ticker.json');
@@ -2185,20 +2069,6 @@ try {
   }
 } catch {}
 
-try {
-  if (fs.existsSync(DIRECT_CHATS_FILE)) {
-    const raw = fs.readFileSync(DIRECT_CHATS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      Object.entries(parsed).forEach(([convId, list]) => {
-        if (Array.isArray(list)) {
-          const valid = list.filter((m: any) => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-          if (valid.length > 0) directMessagesByConv.set(convId, valid);
-        }
-      });
-    }
-  }
-} catch {}
 
 try {
   if (fs.existsSync(ADMIN_TICKER_FILE)) {
@@ -2279,12 +2149,6 @@ function persistNotifications() {
   } catch {}
 }
 
-function persistDirectChats() {
-  try {
-    fs.writeFileSync(DIRECT_CHATS_FILE, JSON.stringify(Object.fromEntries(directMessagesByConv), null, 2), 'utf-8');
-  } catch {}
-}
-
 function persistAdminTicker() {
   try {
     fs.writeFileSync(
@@ -2357,37 +2221,6 @@ function isCipherPayloadString(val: unknown): boolean {
     typeof val === 'string' &&
     (val.startsWith('enc:v1:') || val.startsWith('ENC:') || val === '🔒 جاري فك التشفير...')
   );
-}
-
-function upsertDirectMessageInStore(convId: string, incomingMsg: any, plainMsg?: any): any {
-  const preferredBase = plainMsg && typeof plainMsg === 'object' ? { ...incomingMsg, ...plainMsg } : { ...incomingMsg };
-  const enriched = {
-    ...preferredBase,
-    expiresAt: preferredBase.expiresAt || ((preferredBase.timestamp || Date.now()) + DM_MESSAGE_TTL_MS),
-  };
-  if (!convId) return enriched;
-  const convList = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  const existingIdx = convList.findIndex(m => m.id === enriched.id);
-  if (existingIdx >= 0) {
-    const prev = convList[existingIdx];
-    const prevContent = prev.content || prev.text || '';
-    const nextContent = enriched.content || enriched.text || '';
-    const merged = { ...prev, ...enriched };
-    // Never overwrite existing plaintext with ciphertext
-    if (prevContent && !isCipherPayloadString(prevContent) && isCipherPayloadString(nextContent)) {
-      merged.content = prev.content || prevContent;
-      merged.text = prev.text || prevContent;
-    }
-    convList[existingIdx] = merged;
-    directMessagesByConv.set(convId, convList);
-    persistDirectChats();
-    return merged;
-  }
-  convList.push(enriched);
-  if (convList.length > 150) convList.shift();
-  directMessagesByConv.set(convId, convList);
-  persistDirectChats();
-  return enriched;
 }
 
 function applyMutualFriendAccept(
@@ -2465,15 +2298,11 @@ function applyMutualFriendAccept(
     sendToUser(friendId, peerPacket);
     sendToUser(userId, acceptForUser);
     sendToUser(friendId, acceptForPeer);
-    broadcastToAll(userPacket);
-    broadcastToAll(peerPacket);
-    broadcastToAll(acceptForPeer);
   }
 
   const resolvedPacket = { type: 'FRIEND_REQUEST_RESOLVED', requestId, status: 'accepted', userId, friendId };
   if (userId) sendToUser(userId, resolvedPacket);
   if (friendId) sendToUser(friendId, resolvedPacket);
-  broadcastToAll(resolvedPacket);
 }
 
 function applyMutualFriendRemove(userId: string, friendId: string) {
@@ -2503,10 +2332,6 @@ function applyMutualFriendRemove(userId: string, friendId: string) {
   sendToUser(userId, updA);
   sendToUser(friendId, remB);
   sendToUser(friendId, updB);
-  broadcastToAll(remA);
-  broadcastToAll(remB);
-  broadcastToAll(updA);
-  broadcastToAll(updB);
 }
 
 function notifyGroupMembers(memberIds: string[], packet: any) {
@@ -2836,73 +2661,8 @@ app.post('/api/messages/:roomId', (req: Request, res: Response) => {
   res.json({ ok: true, message: completeMsg });
 });
 
-// 2. Direct Messages APIs
-app.get('/api/direct-chats/user/:userId', (req: Request, res: Response) => {
-  const userId = req.params.userId;
-  const recentMap: Record<string, any> = {};
-  const chats: any[] = [];
-  directMessagesByConv.forEach((msgs, convId) => {
-    const active = msgs.filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-    if (active.length !== msgs.length) directMessagesByConv.set(convId, active);
-    const convHasUser = convId.startsWith(`${userId}_`) || convId.endsWith(`_${userId}`);
-    const belongs =
-      convHasUser ||
-      active.some((m) => m.senderId === userId || m.recipientId === userId || m.receiverId === userId);
-    if (!belongs || active.length === 0) return;
-    const latest = active[active.length - 1];
-    recentMap[convId] = latest;
-    const isPeerSender = latest.senderId !== userId;
-    const extractedPeer = convId.startsWith(`${userId}_`)
-      ? convId.slice(userId.length + 1)
-      : convId.endsWith(`_${userId}`)
-      ? convId.slice(0, convId.length - userId.length - 1)
-      : '';
-    const peerId = isPeerSender
-      ? latest.senderId
-      : latest.recipientId || latest.receiverId || extractedPeer || '';
-    if (peerId && peerId !== 'null' && peerId !== 'usr' && peerId !== userId) {
-      const canonChatId = [userId, peerId].sort().join('_');
-      chats.push({
-        chatId: canonChatId,
-        peerId,
-        peerName: isPeerSender ? latest.senderName || 'عضو شات مصر' : latest.recipientName || 'عضو شات مصر',
-        peerAvatar: isPeerSender ? latest.senderAvatar || '' : latest.recipientAvatar || '',
-        lastMessage: latest.content || latest.text || 'رسالة خاصة',
-        lastMessageId: latest.id,
-        lastSenderId: latest.senderId,
-        lastSenderName: latest.senderName,
-        lastTimestamp: latest.timestamp || latest.createdAt || Date.now(),
-        unreadCount: 0,
-      });
-    }
-  });
-  chats.sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
-  res.json({ ok: true, recentChats: recentMap, chats });
-});
-
-app.get('/api/direct-chats/messages/:convId', (req: Request, res: Response) => {
-  const convId = req.params.convId;
-  const msgs = (directMessagesByConv.get(convId) || []).filter(m => !isMessageExpired(m, DM_MESSAGE_TTL_MS));
-  res.json({ ok: true, convId, messages: msgs });
-});
-
-app.post('/api/direct-chats/send', (req: Request, res: Response) => {
-  const { convId, message, plainMessage } = req.body || {};
-  if (!convId || !message) {
-    return res.status(400).json({ ok: false, error: 'Invalid convId or message' });
-  }
-  const enriched = upsertDirectMessageInStore(convId, message, plainMessage);
-  const targetId = enriched.recipientId || message.recipientId;
-  if (targetId) {
-    sendToUser(targetId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  }
-  if (enriched.senderId || message.senderId) {
-    sendToUser(enriched.senderId || message.senderId, { type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  }
-  broadcastToAll({ type: 'NEW_DIRECT_MESSAGE', convId, message: enriched });
-  broadcastToAll({ type: 'DIRECT_CHATS_UPDATED', convId, message: enriched });
-  res.json({ ok: true, message: enriched });
-});
+// Private direct messages are stored and authorized by Firebase RTDB rules only.
+// No unauthenticated REST mirror or broadcast is exposed here.
 
 // 3. Friend Requests & Friends APIs
 app.get('/api/friend-requests/:userId', (req: Request, res: Response) => {

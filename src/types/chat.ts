@@ -474,6 +474,7 @@ export interface UserReport {
   status?: 'pending' | 'reviewed' | 'dismissed';
   timestamp: number;
   createdAt?: number;
+  autoMuted?: boolean;
 }
 
 export interface RadioStation {

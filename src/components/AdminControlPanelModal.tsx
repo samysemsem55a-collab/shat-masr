@@ -16,7 +16,6 @@ import {
   ShieldAlert,
   Flag,
   Trash2,
-  EyeOff,
   Activity,
   Server,
   Database,
@@ -32,7 +31,6 @@ import {
   Minus,
   Upload,
   Users,
-  Maximize2,
   Radio,
   Image as ImageIcon,
   Gift,
@@ -52,12 +50,9 @@ import {
   subscribeToUserReports,
   resolveUserReportStatus,
   purgeRoomMessages,
-  subscribeAllDirectChatsForOwner,
-  subscribeDirectMessagesSilentForOwner,
-  fetchFullDirectConversationForOwner,
+  fetchReportedConversationForOwner,
   checkFirestoreHealth,
   subscribeToRealtimeFirestoreHealth,
-  SecretDirectChatThread,
   pushAppUpdateNotice,
   subscribeToRemoteAppVersion,
   setRemoteUpdateNotificationsEnabled,
@@ -73,7 +68,6 @@ import {
   broadcastOwnerAnnouncement,
 } from '../services/firebase';
 import { formatArabicDateTime, formatArabicTime } from '../utils/dateFormat';
-import { realtimeSocket } from '../services/realtimeSocket';
 import { isUserAdminOrOwner, PRIMARY_OWNER_EMAIL, VIP_TIERS } from '../data/seedData';
 import { getRankDisplayMeta, isPaidMembershipRole } from '../utils/userRanks';
 import { compressImageFile } from '../utils/imageCompression';
@@ -371,14 +365,12 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
   });
 
   // Secret PM Inspector (Primary Owner Only)
-  const [secretThreads, setSecretThreads] = useState<SecretDirectChatThread[]>([]);
-  const [selectedThread, setSelectedThread] = useState<SecretDirectChatThread | null>(null);
-  const [secretMessages, setSecretMessages] = useState<Message[]>([]);
-  const [loadingSecretMsgs, setLoadingSecretMsgs] = useState(false);
+  const [selectedThread, setSelectedThread] = useState<{ chatId: string; participants: string[]; lastMessage: string; lastTimestamp: number } | null>(null);
   const [fullInspectorOpen, setFullInspectorOpen] = useState(false);
   const [fullInspectorMessages, setFullInspectorMessages] = useState<Message[]>([]);
   const [loadingFullInspector, setLoadingFullInspector] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [activeReportReviewId, setActiveReportReviewId] = useState<string | null>(null);
   const inspectorMsgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Backups & Restore (Primary Owner Only)
@@ -427,9 +419,10 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       return;
     }
     if (initialTab) {
-      setActiveTab(initialTab);
-      if (initialTab !== 'users') {
-        setSectionModalTab(initialTab);
+      const safeInitialTab = initialTab === 'secret_pms' ? 'user_reports' : initialTab;
+      setActiveTab(safeInitialTab);
+      if (safeInitialTab !== 'users') {
+        setSectionModalTab(safeInitialTab);
       }
     }
   }, [isOpen, initialTab]);
@@ -545,22 +538,13 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
   // Section-scoped user reports listener
   useEffect(() => {
-    if (!isOpen || !isAdminOrOwner || activeSection !== 'user_reports') return;
+    if (!isOpen || !isPrimaryOwner || activeSection !== 'user_reports') return;
     const unsubReports = subscribeToUserReports((reports) => {
       setUserReports(reports);
       setHasLoadedReportsTab(true);
     });
     return () => unsubReports();
-  }, [isOpen, isAdminOrOwner, activeSection]);
-
-  // Section-scoped Secret PM threads listener (Primary Owner Only)
-  useEffect(() => {
-    if (!isOpen || !isAdminOrOwner || !isPrimaryOwner || activeSection !== 'secret_pms') return;
-    const unsubSecret = subscribeAllDirectChatsForOwner(currentUser.email || true, (threads) => {
-      setSecretThreads(threads);
-    });
-    return () => unsubSecret();
-  }, [isOpen, isAdminOrOwner, isPrimaryOwner, activeSection, currentUser.email]);
+  }, [isOpen, isPrimaryOwner, activeSection]);
 
   // Live Backups count & list listener while panel is open (Primary Owner Only)
   useEffect(() => {
@@ -585,63 +569,34 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     setTimeout(() => setActionNotice(null), 3200);
   }, []);
 
-  // Real-time Silent Secret Messages subscription when owner selects a thread
-  useEffect(() => {
-    if (!isOpen || !isPrimaryOwner || activeSection !== 'secret_pms' || !selectedThread?.chatId) {
-      if (!selectedThread) setSecretMessages([]);
-      setLoadingSecretMsgs(false);
-      return;
-    }
-    setLoadingSecretMsgs(true);
-    const fallbackTimer = setTimeout(() => setLoadingSecretMsgs(false), 3500);
-    const unsub = subscribeDirectMessagesSilentForOwner(
-      selectedThread.chatId,
-      currentUser.email || true,
-      (msgs) => {
-        clearTimeout(fallbackTimer);
-        setSecretMessages(msgs);
-        setLoadingSecretMsgs(false);
-      }
-    );
-    return () => {
-      clearTimeout(fallbackTimer);
-      unsub();
-    };
-  }, [isOpen, isPrimaryOwner, activeSection, selectedThread?.chatId, currentUser.email]);
-
-  const handleSelectSecretThread = useCallback((thread: SecretDirectChatThread) => {
-    if (!isPrimaryOwner) return;
-    setSelectedThread(thread);
-    setFullInspectorOpen(false);
+  const handleOpenReportedConversation = useCallback(async (report: UserReport) => {
+    if (!isPrimaryOwner || report.contextType !== 'dm' || !report.contextId) return;
+    const participants = [report.reporterId, report.reportedUserId].filter(Boolean);
+    setSelectedThread({
+      chatId: report.contextId,
+      participants,
+      lastMessage: report.details || 'محادثة مرتبطة ببلاغ',
+      lastTimestamp: Number(report.timestamp) || Date.now(),
+    });
+    setActiveReportReviewId(report.id);
     setHighlightedMessageId(null);
-  }, [isPrimaryOwner]);
-
-  const handleOpenFullConversation = useCallback(async (focusMessageId?: string) => {
-    if (!isPrimaryOwner || !selectedThread?.chatId) return;
-    setHighlightedMessageId(focusMessageId || null);
+    setFullInspectorMessages([]);
     setFullInspectorOpen(true);
     setLoadingFullInspector(true);
-    setFullInspectorMessages(secretMessages);
     try {
-      const fullList = await fetchFullDirectConversationForOwner(
-        selectedThread.chatId,
-        currentUser.email || true
-      );
-      const mergedMap = new Map<string, Message>();
-      secretMessages.forEach((m) => {
-        if (m?.id) mergedMap.set(m.id, m);
-      });
-      fullList.forEach((m) => {
-        if (m?.id) mergedMap.set(m.id, { ...mergedMap.get(m.id), ...m });
-      });
-      const sorted = Array.from(mergedMap.values()).sort(
-        (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
-      );
-      setFullInspectorMessages(sorted);
+      const result = await fetchReportedConversationForOwner(report.id);
+      if (result.conversationId !== report.contextId) {
+        throw new Error('معرّف المحادثة لا يطابق البلاغ.');
+      }
+      setFullInspectorMessages(result.messages);
+      showNotification('تم فتح المحادثة المرتبطة بالبلاغ وتسجيل عملية المراجعة.');
+    } catch (err: any) {
+      setFullInspectorOpen(false);
+      toast.error(err?.message || 'تعذر فتح المحادثة المرتبطة بالبلاغ.');
     } finally {
       setLoadingFullInspector(false);
     }
-  }, [isPrimaryOwner, selectedThread?.chatId, currentUser.email, secretMessages]);
+  }, [isPrimaryOwner]);
 
   useEffect(() => {
     if (!fullInspectorOpen || loadingFullInspector || !highlightedMessageId) return;
@@ -1362,11 +1317,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         icon: <TrendingUp className="w-5 h-5 text-cyan-600" />,
       },
       secret_pms: {
-        title: 'الفاحص السري للمحادثات الخاصة',
-        subtitle: 'عرض المحادثات الخاصة بصمت للمالك الأساسي دون إرسال إشعار قراءة',
-        headerGradient: 'from-slate-900 via-slate-800 to-slate-900 border-slate-700 text-amber-300',
-        badgeText: `${secretThreads.length} محادثة`,
-        icon: <EyeOff className="w-5 h-5 text-amber-400" />,
+        title: 'مراجعة محادثة مرتبطة ببلاغ',
+        subtitle: 'تتم مراجعة المحادثات الخاصة من داخل البلاغ المرتبط بها فقط مع تسجيل الاطلاع',
+        headerGradient: 'from-slate-100 via-white to-slate-50 border-slate-200 text-slate-900',
+        badgeText: 'من البلاغات فقط',
+        icon: <ShieldCheck className="w-5 h-5 text-slate-700" />,
       },
       backups: {
         title: 'النسخ الاحتياطي واستعادة البيانات',
@@ -1390,7 +1345,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     pendingPaymentsCount,
     pendingPayments.length,
     unifiedOnlineCount,
-    secretThreads.length,
     backupsList.length,
   ]);
 
@@ -1565,6 +1519,16 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                           <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-bold">
                             المصدر: {r.contextType === 'room' ? 'غرفة عامة' : r.contextType === 'dm' ? 'خاص' : r.contextType === 'forum' ? 'منتدى' : 'ملف'}
                           </span>
+                        )}
+                        {r.contextType === 'dm' && r.contextId && isPrimaryOwner && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReportedConversation(r)}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-[11px] flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
+                          >
+                            <MessageSquareLock className="w-3.5 h-3.5" />
+                            <span>مراجعة محادثة البلاغ</span>
+                          </button>
                         )}
                         <button
                           type="button"
@@ -1807,134 +1771,6 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
       );
     }
 
-    if (targetTab === 'secret_pms' && isPrimaryOwner) {
-      return (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 h-[58vh] min-h-[380px]">
-          <div className="md:col-span-5 bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
-            <div className="px-3 py-2.5 border-b border-slate-200 bg-slate-900 text-amber-300 flex items-center justify-between text-xs font-black">
-              <span className="flex items-center gap-1.5">
-                <MessageSquareLock className="w-4 h-4" />
-                المحادثات الخاصة ({secretThreads.length})
-              </span>
-              <span className="text-[9px] text-slate-300">قراءة صامتة 🔒</span>
-            </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-              {secretThreads.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  لا توجد محادثات خاصة مسجلة حالياً
-                </div>
-              ) : (
-                secretThreads.map((t) => {
-                  const participantNames = (t.participants || []).map((pid) => {
-                    const found = usersList.find((u) => u.id === pid);
-                    return found?.name || pid;
-                  });
-                  const titleLabel = participantNames.length > 0 ? participantNames.join(' ↔ ') : t.chatId;
-                  return (
-                    <button
-                      key={t.chatId}
-                      type="button"
-                      onClick={() => handleSelectSecretThread(t)}
-                      className={`w-full p-3 text-right hover:bg-slate-50 transition-colors flex flex-col gap-1 cursor-pointer ${
-                        selectedThread?.chatId === t.chatId ? 'bg-amber-50/70' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-slate-900 truncate">
-                          {titleLabel}
-                        </span>
-                        {t.lastTimestamp ? (
-                          <span className="text-[10px] text-slate-400 font-mono shrink-0">
-                            {formatArabicTime(t.lastTimestamp)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="text-[11px] text-slate-600 truncate">
-                        {t.lastSenderName ? `${t.lastSenderName}: ` : ''}
-                        {t.lastMessage || 'لا توجد رسائل'}
-                      </p>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          <div className="md:col-span-7 bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
-            <div className="px-3 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
-              <span className="font-black text-slate-900 truncate">
-                {selectedThread
-                  ? `مراقبة صامتة: ${
-                      (selectedThread.participants || [])
-                        .map((pid) => usersList.find((u) => u.id === pid)?.name || pid)
-                        .join(' ↔ ') || selectedThread.chatId
-                    }`
-                  : 'اختر محادثة من القائمة لعرض سجلها بصمت'}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {selectedThread && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenFullConversation()}
-                    className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
-                    title="عرض المحادثة كاملة"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                    <span>المحادثة كاملة</span>
-                  </button>
-                )}
-                <span className="hidden sm:inline text-[10px] text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  بدون قراءة ✓
-                </span>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-slate-50/40">
-              {loadingSecretMsgs ? (
-                <div className="h-full flex items-center justify-center text-slate-500 gap-2 text-xs font-bold">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>جاري التحميل...</span>
-                </div>
-              ) : !selectedThread ? (
-                <div className="h-full flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
-                  <EyeOff className="w-8 h-8" />
-                  <span>حصري للمالك الأساسي ({PRIMARY_OWNER_EMAIL})</span>
-                </div>
-              ) : secretMessages.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-slate-400 text-xs">
-                  لا توجد رسائل في هذه المحادثة بعد
-                </div>
-              ) : (
-                secretMessages.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleOpenFullConversation(m.id)}
-                    title="اضغط لعرض المحادثة كاملة والتركيز على هذه الرسالة"
-                    className="w-full text-right p-2.5 rounded-xl bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-300 text-xs space-y-1 shadow-2xs transition-colors cursor-pointer block"
-                  >
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 gap-2">
-                      <span className="font-black text-indigo-700">{m.senderName || m.senderId}</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded">
-                          فتح السجل الكامل ↗
-                        </span>
-                        <span className="font-mono">
-                          {formatArabicDateTime(m.timestamp)}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-slate-900 font-medium break-words">
-                      {m.content || m.text || (m.type === 'video' || m.mediaType === 'video' ? '🎥 مقطع فيديو' : m.type === 'image' ? '🖼️ صورة' : m.type === 'voice' ? '🎤 رسالة صوتية' : `[${m.type}]`)}
-                    </p>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
     if (targetTab === 'backups' && isPrimaryOwner) {
       return (
         <div className="space-y-3">
@@ -2123,7 +1959,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4"
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-1 sm:p-4"
           dir="rtl"
         >
           <motion.div
@@ -2132,7 +1968,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ type: 'spring', stiffness: 360, damping: 28 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh] text-slate-900"
+            className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col min-h-0 max-h-[calc(100dvh-8px)] sm:max-h-[92vh] text-slate-900"
           >
         {/* Header + Live Health Strip */}
         <div className="bg-slate-50 border-b border-slate-200 flex flex-col shrink-0">
@@ -2349,20 +2185,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
 
           {isPrimaryOwner && (
             <>
-              <button
-                type="button"
-                onClick={() => openSectionModal('secret_pms')}
-                className={`min-h-[52px] px-3 py-2.5 rounded-2xl border transition-all flex items-center justify-between gap-2 text-right active:scale-[0.98] cursor-pointer shadow-2xs ${
-                  sectionModalTab === 'secret_pms'
-                    ? 'bg-slate-900 text-amber-300 border-slate-900 font-black'
-                    : 'bg-slate-900/95 hover:bg-slate-800 text-amber-300 border-slate-800 font-black'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="leading-tight">الفاحص السري للخاص</span>
-                </span>
-              </button>
+
 
               <button
                 type="button"
@@ -2403,7 +2226,7 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         </div>
 
         {/* Main Content Layout: Quick Admin Tools + Unified Users Directory */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-3.5 sm:p-4 space-y-4 bg-slate-50/50">
           {/* Quick Broadcast & Room Purge God Mode Controls */}
           <div className="bg-white border border-slate-200 p-3.5 rounded-2xl space-y-3 shadow-xs">
             <form onSubmit={handleSendBroadcast} className="space-y-2">
@@ -3238,14 +3061,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
                   <div className="flex items-center gap-2">
                     <MessageSquareLock className="w-4 h-4 text-amber-400 shrink-0" />
                     <h4 className="text-xs sm:text-sm font-black text-amber-300 truncate">
-                      السجل الكامل للمحادثة:{' '}
+                      مراجعة المحادثة المرتبطة بالبلاغ:{' '}
                       {(selectedThread.participants || [])
                         .map((pid) => usersList.find((u) => u.id === pid)?.name || pid)
                         .join(' ↔ ') || selectedThread.chatId}
                     </h4>
                   </div>
                   <p className="text-[10.5px] text-slate-300 mt-0.5">
-                    إجمالي الرسائل المحمّلة: {fullInspectorMessages.length} • قراءة صامتة بدون إشعار الأطراف
+                    رقم البلاغ: {activeReportReviewId || '—'} • الرسائل المحمّلة: {fullInspectorMessages.length} • تم تسجيل الاطلاع
                   </p>
                 </div>
                 <button

@@ -7809,30 +7809,9 @@ export function subscribeToDirectMessages(
   } catch {}
   emit();
 
-  // Seed recent DMs from server REST cache for instant continuity across reconnects
-  const seedDmFromRest = () => {
-    if (disposed || typeof fetch !== 'function') return;
-    fetch(`/api/direct-chats/messages/${encodeURIComponent(convId)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res) => {
-        if (!disposed && res?.ok && Array.isArray(res.messages) && res.messages.length > 0) {
-          let added = false;
-          res.messages.forEach((m: Message) => {
-            if (m?.id && !deletedIds.has(m.id) && !isMsgExpired(m, DM_MESSAGE_TTL_MS)) {
-              const prev = wsMsgsMap.get(m.id);
-              const merged = mergeTwoMessages(prev, m);
-              wsMsgsMap.set(m.id, merged);
-              added = true;
-            }
-          });
-          if (added) emit();
-        }
-      })
-      .catch(() => {});
-  };
-  seedDmFromRest();
+  // Private history is loaded only from participant-authorized Firebase listeners.
 
-  // 1a. Real-time Firebase RTDB listener on unified `privateMessages/{convId}` ordered by `createdAt`
+    // 1a. Real-time Firebase RTDB listener on unified `privateMessages/{convId}` ordered by `createdAt`
   let rtdbUnsub: (() => void) | null = null;
   const parseRtdbDmSnap = (snap: any, targetMap: Map<string, Message>) => {
     const val = snap.val();
@@ -8019,10 +7998,6 @@ export function subscribeToDirectMessages(
   const unsubGlobalDmSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, cId) => {
     ingestSocketDm(msg, cId);
   });
-  const unsubReconnectDm = realtimeSocket.subscribeToReconnectSuccess(() => {
-    seedDmFromRest();
-  });
-
   // 3. WebSocket instant DM read receipt sync
   const unsubReadSocket = realtimeSocket.subscribeToDirectMessagesRead(convId, (messageIds) => {
     let changed = false;
@@ -8101,7 +8076,6 @@ export function subscribeToDirectMessages(
     disposed = true;
     unsubConvSocket();
     unsubGlobalDmSocket();
-    unsubReconnectDm();
     unsubReadSocket();
     if (rtdbUnsub) rtdbUnsub();
     if (firestoreUnsub) firestoreUnsub();
@@ -8458,26 +8432,9 @@ export async function sendDirectMessage(
     })
   );
 
-  // Best-effort REST cache mirror for cold-start continuity (sends plainMessage so server & WS never clobber plaintext)
-  fetch('/api/direct-chats/send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      convId,
-      message: {
-        ...cleanEncryptedDbPayload,
-        recipientName: safeRecipientName,
-        recipientAvatar: safeRecipientAvatar,
-      },
-      plainMessage: {
-        ...cleanMsgPayload,
-        recipientName: safeRecipientName,
-        recipientAvatar: safeRecipientAvatar,
-      },
-    }),
-  }).catch(() => {});
+  // No plaintext REST mirror: encrypted messages are written only to participant-authorized RTDB.
 
-  // 2. Write encrypted payload exclusively to RTDB `privateMessages/{convId}/{id}` + `user_direct_chats/{uid}`
+    // 2. Write encrypted payload exclusively to RTDB `privateMessages/{convId}/{id}` + `user_direct_chats/{uid}`
   let rtdbSucceeded = false;
   let rtdbErr: any = null;
   if (rtdb) {
@@ -9408,26 +9365,9 @@ export function subscribeToUserRecentDirectChats(
     });
   });
 
-  // Seed recent threads from Express REST store so private inbox loads even during cold start or quota backoff
-  fetch(`/api/direct-chats/user/${encodeURIComponent(currentUserId)}`)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((res) => {
-      if (res?.ok && Array.isArray(res.chats) && res.chats.length > 0) {
-        res.chats.forEach((c: any) => {
-          if (c && isValidPeerId(c.peerId)) {
-            const canonId = getConversationId(currentUserId, String(c.peerId));
-            if (!privateFsMap.has(canonId)) {
-              ensureRecentRtdbWatcher(canonId);
-              socketMap.set(canonId, { ...c, chatId: canonId, ...socketMap.get(canonId) });
-            }
-          }
-        });
-        emit();
-      }
-    })
-    .catch(() => {});
+  // Recent private threads are loaded only from user-scoped RTDB/Firestore listeners.
 
-  const unsubFirestore = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
+    const unsubFirestore = subscribeSharedPrivateChats(currentUserId, (docs, fromCache) => {
     if (fromCache && docs.length === 0 && privateFsMap.size > 0) {
       return;
     }
@@ -13576,121 +13516,43 @@ export async function claimSharedMissionReward(missionId: string, userId: string
 // ==========================================
 // 25. USER REPORTS (`user_reports`) & ADMIN TOOLS
 // ==========================================
-const LOCAL_REPORTS_KEY = 'shat_masr_user_reports_v1';
+export async function submitUserReport(report: Omit<UserReport, 'id' | 'status'>): Promise<UserReport> {
+  if (!db || !currentAuthUid || currentAuthUid !== report.reporterId) {
+    throw new Error('يجب تسجيل الدخول قبل إرسال البلاغ.');
+  }
 
-export async function submitUserReport(report: Omit<UserReport, 'id' | 'status'>): Promise<UserReport & { autoMuted?: boolean }> {
-  const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const id = `rep_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   const full: UserReport = {
     ...report,
     id,
-    status: 'pending'
+    status: 'pending',
+    reporterId: currentAuthUid,
   };
 
-  let localCountForTarget = 0;
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    const list: UserReport[] = raw ? JSON.parse(raw) : [];
-    list.unshift(full);
-    localStorage.setItem(LOCAL_REPORTS_KEY, JSON.stringify(list.slice(0, 150)));
-    localCountForTarget = list.filter(
-      (r) => r.reportedUserId === report.reportedUserId && r.status !== 'dismissed'
-    ).length;
-  } catch {}
-
-  realtimeSocket.sendUserReport(full);
+  // Report details are persisted only in Firestore under owner-only read rules.
+  await setDoc(doc(db, 'user_reports', id), full);
   liveChatBus?.postMessage({ type: 'USER_REPORTS_CHANGED' });
-
-  let fsCountForTarget = localCountForTarget;
-  if (db) {
-    try {
-      await setDoc(doc(db, 'user_reports', id), full);
-      const q = query(
-        collection(db, 'user_reports'),
-        where('reportedUserId', '==', report.reportedUserId),
-        limit(10)
-      );
-      const snap = await getDocs(q);
-      fsCountForTarget = Math.max(
-        localCountForTarget,
-        snap.docs.filter((d) => d.data()?.status !== 'dismissed').length
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `user_reports/${id}`);
-    }
-  }
-
-  // Auto-mute on 3+ reports pending moderator review
-  let autoMuted = false;
-  if (fsCountForTarget >= 3 && report.reportedUserId) {
-    autoMuted = true;
-    await adminUpdateUser(report.reportedUserId, { isMuted: true }).catch(() => {});
-  }
-
-  return { ...full, autoMuted };
+  return full;
 }
 
 export function subscribeToUserReports(onUpdate: (reports: UserReport[]) => void): () => void {
-  const reportsMap = new Map<string, UserReport>();
-  const emit = () => {
-    const sorted = Array.from(reportsMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    onUpdate(sorted);
-  };
-
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    if (raw) {
-      (JSON.parse(raw) as UserReport[]).forEach(r => {
-        if (r && r.id) reportsMap.set(r.id, r);
-      });
-    }
-  } catch {}
-  emit();
-
-  if (typeof fetch === 'function') {
-    fetch('/api/admin/reports')
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (Array.isArray(data?.reports)) {
-          data.reports.forEach((r: UserReport) => {
-            if (r && r.id) reportsMap.set(r.id, r);
-          });
-          emit();
-        }
-      })
-      .catch(() => {});
+  if (!db || isFirestoreQuotaExceeded) {
+    onUpdate([]);
+    return () => {};
   }
 
-  const unsubWs = realtimeSocket.subscribeToAdminReports((r: UserReport) => {
-    if (r && r.id) {
-      reportsMap.set(r.id, r);
-      emit();
+  const q = query(collection(db, 'user_reports'), orderBy('timestamp', 'desc'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const reports = snap.docs.map((d) => ({ ...(d.data() as UserReport), id: d.id }));
+      onUpdate(reports);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'user_reports');
+      onUpdate([]);
     }
-  });
-
-  let unsubFs: (() => void) | null = null;
-  if (db && !isFirestoreQuotaExceeded) {
-    try {
-      const q = query(collection(db, 'user_reports'), orderBy('timestamp', 'desc'), limit(100));
-      unsubFs = onSnapshot(
-        q,
-        (snap) => {
-          snap.docs.forEach(d => {
-            const data = d.data() as UserReport;
-            reportsMap.set(d.id, { ...data, id: data.id || d.id });
-          });
-          emit();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'user_reports');
-        }
-      );
-    } catch {}
-  }
-
-  return () => {
-    unsubWs();
-    if (unsubFs) unsubFs();
-  };
+  );
 }
 
 export async function resolveUserReportStatus(
@@ -13698,33 +13560,16 @@ export async function resolveUserReportStatus(
   status: 'reviewed' | 'dismissed',
   actor?: { id?: string; name?: string }
 ): Promise<void> {
-  try {
-    const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
-    if (raw) {
-      const list: UserReport[] = JSON.parse(raw);
-      localStorage.setItem(
-        LOCAL_REPORTS_KEY,
-        JSON.stringify(list.map(r => (r.id === reportId ? { ...r, status } : r)))
-      );
-    }
-  } catch {}
+  if (!db || !currentAuthUid) throw new Error('يجب تسجيل الدخول بصلاحية المالك.');
+  await updateDoc(doc(db, 'user_reports', reportId), { status });
 
   liveChatBus?.postMessage({ type: 'USER_REPORT_RESOLVED', reportId, status });
-
-  if (db) {
-    try {
-      await updateDoc(doc(db, 'user_reports', reportId), { status });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `user_reports/${reportId}`);
-    }
-  }
-
-  writeAdminLog({
+  await writeAdminLog({
     action: status === 'reviewed' ? 'resolve_report' : 'dismiss_report',
-    actorId: actor?.id || currentAuthUid || 'system_admin',
+    actorId: actor?.id || currentAuthUid,
     actorName: actor?.name || 'الإدارة العليا',
     details: `معالجة البلاغ #${reportId} (${status})`,
-  }).catch(() => {});
+  });
 }
 
 export interface OwnerPendingSummary {
@@ -13902,16 +13747,6 @@ export function subscribeToOwnerPendingItems(
     } catch {}
   }
 
-  const unsubWsReports = realtimeSocket.subscribeToAdminReports((r: UserReport) => {
-    if (!r?.id) return;
-    if ((r.status || 'pending') === 'pending') {
-      pendingReportsMap.set(r.id, r);
-    } else {
-      pendingReportsMap.delete(r.id);
-    }
-    emitSummary();
-  });
-
   const handleBus = (e: MessageEvent) => {
     if (e.data?.type === 'NEW_PAYMENT_REQUEST' && e.data.order?.id) {
       pendingPaymentsMap.set(e.data.order.id, { ...e.data.order, status: 'pending' });
@@ -13936,7 +13771,6 @@ export function subscribeToOwnerPendingItems(
     if (unsubFsPay) unsubFsPay();
     if (unsubRtdbPay) unsubRtdbPay();
     if (unsubFsReports) unsubFsReports();
-    unsubWsReports();
     liveChatBus?.removeEventListener('message', handleBus);
   };
 }
@@ -13974,311 +13808,7 @@ export async function purgeRoomMessages(
   }).catch(() => {});
 }
 
-export interface SecretDirectChatThread {
-  chatId: string;
-  participants: string[];
-  lastMessage: string;
-  lastSenderId?: string;
-  lastSenderName?: string;
-  lastTimestamp: number;
-}
-
-function isPrimaryOwnerAuthorized(ownerEmailOrFlag: string | boolean | undefined): boolean {
-  if (ownerEmailOrFlag === true) return true;
-  if (
-    typeof ownerEmailOrFlag === 'string' &&
-    ownerEmailOrFlag.toLowerCase().trim() === PRIMARY_OWNER_EMAIL.toLowerCase()
-  ) {
-    return true;
-  }
-  if (typeof window !== 'undefined') {
-    try {
-      const savedEmail = (localStorage.getItem('arab_chat_auth_email') || '').toLowerCase().trim();
-      if (savedEmail === PRIMARY_OWNER_EMAIL.toLowerCase()) return true;
-      const savedRaw = localStorage.getItem('arab_chat_user');
-      if (savedRaw) {
-        const parsed = JSON.parse(savedRaw);
-        if (parsed?.email?.toLowerCase().trim() === PRIMARY_OWNER_EMAIL.toLowerCase()) return true;
-        if (parsed?.role === 'owner') return true;
-      }
-    } catch {}
-  }
-  return false;
-}
-
-export function subscribeAllDirectChatsForOwner(
-  ownerEmail: string | boolean | undefined,
-  onUpdate: (threads: SecretDirectChatThread[]) => void
-): () => void {
-  if (!isPrimaryOwnerAuthorized(ownerEmail)) {
-    onUpdate([]);
-    return () => {};
-  }
-
-  const threadsMap = new Map<string, SecretDirectChatThread>();
-  let disposed = false;
-
-  const emit = () => {
-    if (disposed) return;
-    const pendingDecrypts: Promise<void>[] = [];
-    const list = Array.from(threadsMap.values())
-      .map((t) => {
-        if (!isEncryptedPayload(t.lastMessage)) return t;
-        const scopeId = `dm:${t.chatId}`;
-        const cached = tryDecryptChatTextSync(t.lastMessage, scopeId);
-        if (cached) return { ...t, lastMessage: cached };
-        const rawEnc = t.lastMessage;
-        pendingDecrypts.push(
-          decryptChatText(rawEnc, scopeId).then((plain) => {
-            if (plain !== rawEnc && !disposed) emit();
-          })
-        );
-        return { ...t, lastMessage: '🔒 رسالة مشفرة' };
-      })
-      .sort((a, b) => (b.lastTimestamp || 0) - (a.lastTimestamp || 0));
-    onUpdate(list);
-    if (pendingDecrypts.length > 0) {
-      Promise.all(pendingDecrypts).catch(() => {});
-    }
-  };
-
-  if (typeof fetch === 'function') {
-    fetch('/api/admin/direct-chats')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.threads)) {
-          data.threads.forEach((t: any) => {
-            if (t?.chatId) {
-              threadsMap.set(t.chatId, {
-                chatId: t.chatId,
-                participants: Array.isArray(t.participants) ? t.participants : [],
-                lastMessage: t.lastMessage || '',
-                lastSenderId: t.lastSenderId,
-                lastSenderName: t.lastSenderName,
-                lastTimestamp: Number(t.lastTimestamp) || Date.now()
-              });
-            }
-          });
-          emit();
-        }
-      })
-      .catch(() => {});
-  }
-
-  const unsubSocket = realtimeSocket.subscribeToGlobalDirectMessages((msg, convId) => {
-    if (!convId || !msg) return;
-    const prev = threadsMap.get(convId);
-    const participants = Array.from(
-      new Set([
-        ...(prev?.participants || []),
-        msg.senderId,
-        msg.recipientId
-      ].filter(Boolean) as string[])
-    );
-    threadsMap.set(convId, {
-      chatId: convId,
-      participants,
-      lastMessage: msg.content || msg.text || prev?.lastMessage || 'رسالة خاصة',
-      lastSenderId: msg.senderId,
-      lastSenderName: msg.senderName,
-      lastTimestamp: Number(msg.timestamp) || Date.now()
-    });
-    emit();
-  });
-
-  let unsubFirestore: (() => void) | null = null;
-
-  const ingestOwnerThreads = (snap: any) => {
-    snap.docs.forEach((d: QueryDocumentSnapshot<DocumentData>) => {
-      const data = d.data({ serverTimestamps: 'estimate' }) || {};
-      const fallbackParticipants = d.id.includes('_') ? d.id.split('_').filter(Boolean) : [];
-      const participants =
-        Array.isArray(data.participants) && data.participants.length > 0
-          ? data.participants.filter(Boolean)
-          : fallbackParticipants;
-      const nextTs =
-        resolveTimestampMs(data.updatedAt) ??
-        resolveTimestampMs(data.lastTimestamp) ??
-        Date.now();
-      const prev = threadsMap.get(d.id);
-      if (!prev || nextTs >= prev.lastTimestamp) {
-        threadsMap.set(d.id, {
-          chatId: data.chatId || d.id,
-          participants,
-          lastMessage: data.lastMessage || '',
-          lastSenderId: data.lastSenderId,
-          lastSenderName: data.lastSenderName,
-          lastTimestamp: nextTs
-        });
-      }
-    });
-    emit();
-  };
-
-  if (db) {
-    try {
-      unsubFirestore = onSnapshot(
-        query(collection(db, 'privateChats'), limit(100)),
-        ingestOwnerThreads,
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'privateChats');
-        }
-      );
-    } catch {}
-  }
-
-  return () => {
-    disposed = true;
-    unsubSocket();
-    if (unsubFirestore) unsubFirestore();
-  };
-}
-
-export async function fetchFullDirectConversationForOwner(
-  chatId: string,
-  ownerEmail: string | boolean | undefined
-): Promise<Message[]> {
-  if (!isPrimaryOwnerAuthorized(ownerEmail) || !chatId) return [];
-  const merged = new Map<string, Message>();
-
-  if (typeof fetch === 'function') {
-    try {
-      const res = await fetch(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data?.messages)) {
-          data.messages.forEach((m: any) => {
-            if (m?.id) {
-              merged.set(String(m.id), {
-                ...m,
-                id: String(m.id),
-                content: m.content || m.text || '',
-                text: m.text || m.content || '',
-                timestamp: Number(m.timestamp || m.createdAt) || Date.now(),
-                createdAt: Number(m.createdAt || m.timestamp) || Date.now(),
-              } as Message);
-            }
-          });
-        }
-      }
-    } catch {}
-  }
-
-  if (db) {
-    try {
-      const snap = await getDocs(
-        query(collection(db, 'privateChats', chatId, 'messages'), orderBy('createdAt', 'desc'), limit(500))
-      );
-      snap.docs.forEach((d) => {
-        const mapped = mapFirestoreDirectMessage(d);
-        if (mapped?.id) {
-          merged.set(mapped.id, { ...merged.get(mapped.id), ...mapped });
-        }
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, `privateChats/${chatId}/messages`);
-    }
-  }
-
-  const sorted = Array.from(merged.values()).sort(
-    (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
-  );
-  const { messages: decrypted } = await decryptMessageList(sorted, `dm:${chatId}`);
-  return decrypted;
-}
-
-export function subscribeDirectMessagesSilentForOwner(
-  chatId: string,
-  ownerEmail: string | boolean | undefined,
-  onMessages: (messages: Message[]) => void
-): () => void {
-  if (!isPrimaryOwnerAuthorized(ownerEmail) || !chatId) {
-    onMessages([]);
-    return () => {};
-  }
-
-  const msgsMap = new Map<string, Message>();
-  const scopeId = `dm:${chatId}`;
-  let disposed = false;
-
-  const emit = () => {
-    if (disposed) return;
-    const rawList = Array.from(msgsMap.values()).sort(
-      (a, b) => (a.createdAt || a.timestamp || 0) - (b.createdAt || b.timestamp || 0)
-    );
-    const displayList = rawList.map((m) => applyCachedMessageDecryption(m, scopeId));
-    onMessages(displayList);
-
-    const needsAsyncDecrypt = rawList.some(
-      (m) =>
-        isEncryptedPayload(m.content) ||
-        isEncryptedPayload(m.text) ||
-        isEncryptedPayload(m.replyTo?.content) ||
-        isEncryptedPayload(m.replyTo?.text)
-    );
-    if (needsAsyncDecrypt) {
-      decryptMessageList(rawList, scopeId)
-        .then(({ resolvedAny }) => {
-          if (resolvedAny && !disposed) emit();
-        })
-        .catch(() => {});
-    }
-  };
-
-  if (typeof fetch === 'function') {
-    fetch(`/api/admin/direct-chats/${encodeURIComponent(chatId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data?.messages) && data.messages.length > 0) {
-          data.messages.forEach((m: any) => {
-            if (m?.id) {
-              msgsMap.set(String(m.id), {
-                ...m,
-                id: String(m.id),
-                content: m.content || m.text || '',
-                text: m.text || m.content || '',
-                timestamp: Number(m.timestamp || m.createdAt) || Date.now(),
-                createdAt: Number(m.createdAt || m.timestamp) || Date.now(),
-              } as Message);
-            }
-          });
-          emit();
-        }
-      })
-      .catch(() => {});
-  }
-
-  let unsub: (() => void) | null = null;
-  if (db && !isFirestoreQuotaExceeded) {
-    try {
-      unsub = onSnapshot(
-        query(collection(db, 'privateChats', chatId, 'messages'), orderBy('createdAt', 'desc'), limit(250)),
-        (snap) => {
-          snap.docs.forEach((d) => {
-            const mapped = mapFirestoreDirectMessage(d);
-            if (mapped?.id) {
-              msgsMap.set(mapped.id, { ...msgsMap.get(mapped.id), ...mapped });
-            }
-          });
-          emit();
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, `privateChats/${chatId}/messages`);
-          if (msgsMap.size === 0) onMessages([]);
-        }
-      );
-    } catch {
-      if (msgsMap.size === 0) onMessages([]);
-    }
-  } else {
-    emit();
-  }
-
-  return () => {
-    disposed = true;
-    if (unsub) unsub();
-  };
-}
+// Private conversation review is provided only by the audited, report-scoped Cloud Function.
 
 // ==========================================
 // 25. ROOM LOCK SETTINGS (Firestore + RTDB + WebSocket + BroadcastChannel + localStorage)
@@ -16782,6 +16312,44 @@ const CLOUD_FUNCTIONS_BASE_URL =
   ((typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_CLOUD_FUNCTIONS_BASE_URL) as string | undefined) ||
   `https://us-central1-${firebaseConfig.projectId}.cloudfunctions.net`;
 
+export async function fetchReportedConversationForOwner(reportId: string): Promise<{
+  conversationId: string;
+  messages: Message[];
+}> {
+  const caller = auth?.currentUser;
+  if (!caller || caller.email?.toLowerCase().trim() !== PRIMARY_OWNER_EMAIL.toLowerCase() || !caller.emailVerified) {
+    throw new Error('عرض المحادثة المرتبطة بالبلاغ متاح للمالك الموثق فقط.');
+  }
+  if (!reportId) throw new Error('رقم البلاغ غير صالح.');
+
+  const idToken = await caller.getIdToken(true);
+  const response = await fetch(`${CLOUD_FUNCTIONS_BASE_URL}/ownerReviewReportedConversation`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ reportId }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.success || !data?.conversationId) {
+    throw new Error(data?.error || 'تعذر فتح المحادثة المرتبطة بالبلاغ.');
+  }
+
+  const rawMessages = Array.isArray(data.messages)
+    ? data.messages.map((item: any) => ({
+        ...item,
+        id: String(item.id || ''),
+        content: item.content || item.text || '',
+        text: item.text || item.content || '',
+        timestamp: Number(item.timestamp || item.createdAt) || Date.now(),
+        createdAt: Number(item.createdAt || item.timestamp) || Date.now(),
+      } as Message)).filter((item: Message) => Boolean(item.id))
+    : [];
+  const decrypted = await decryptMessageList(rawMessages, `dm:${data.conversationId}`);
+  return { conversationId: data.conversationId, messages: decrypted.messages };
+}
+
 export type OwnerModerationActionType =
   | 'set_role'
   | 'set_ban'
@@ -16799,11 +16367,12 @@ export async function callOwnerModerationApi(params: {
   updates?: Record<string, unknown>;
   error?: string;
 }> {
-  if (!auth?.currentUser) {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
     return { success: false, error: 'يجب تسجيل الدخول بحساب المالك الموثق عبر Google أولاً' };
   }
-  const callerEmail = (auth.currentUser.email || '').toLowerCase().trim();
-  if (callerEmail !== PRIMARY_OWNER_EMAIL.toLowerCase() || auth.currentUser.emailVerified === false) {
+  const callerEmail = (currentUser.email || '').toLowerCase().trim();
+  if (callerEmail !== PRIMARY_OWNER_EMAIL.toLowerCase() || currentUser.emailVerified === false) {
     return { success: false, error: 'غير مصرح — هذه الصلاحية محصورة لحساب المالك الموثق فقط' };
   }
 
@@ -16825,7 +16394,7 @@ export async function callOwnerModerationApi(params: {
   };
 
   try {
-    const idToken = await auth.currentUser.getIdToken(true);
+    const idToken = await currentUser.getIdToken(true);
     let endpointRes: { res: Response; data: any } | null = null;
     try {
       endpointRes = await postJsonEndpoint('/api/owner/moderation', idToken, params);
@@ -16839,7 +16408,7 @@ export async function callOwnerModerationApi(params: {
         if (params.action === 'adjust_coins') {
           const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
           const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
-          await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser.displayName || 'المالك').catch(() => {});
+          await adminAdjustUserCoins(params.targetUserId, amt, mode, currentUser.displayName || 'المالك').catch(() => {});
         } else {
           await adminUpdateUser(params.targetUserId, data.updates as Partial<User>).catch(() => {});
         }
@@ -16859,7 +16428,7 @@ export async function callOwnerModerationApi(params: {
       if (params.action === 'adjust_coins') {
         const amt = Math.max(0, Math.floor(Number(params.payload?.amount) || 0));
         const mode = (params.payload?.mode as 'add' | 'deduct' | 'set') || 'add';
-        const res = await adminAdjustUserCoins(params.targetUserId, amt, mode, auth.currentUser?.displayName || 'المالك');
+        const res = await adminAdjustUserCoins(params.targetUserId, amt, mode, currentUser.displayName || 'المالك');
         return { success: res.success, updates: { coins: res.newCoins } };
       }
       if (params.action === 'set_role') Object.assign(updates, params.payload);
@@ -16891,7 +16460,8 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
   nextCoins?: number;
   error?: string;
 }> {
-  if (!auth?.currentUser) {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
     return { success: false, error: 'يتطلب توثيق حساب Google لاستلام كوينز الفوز من السيرفر' };
   }
   const postLudoJson = async (url: string, idToken: string) => {
@@ -16901,7 +16471,7 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({ ...params, userId: auth!.currentUser!.uid }),
+      body: JSON.stringify({ ...params, userId: currentUser.uid }),
     });
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (!ct.includes('application/json')) {
@@ -16911,7 +16481,7 @@ export async function claimVerifiedLudoWinCoinsApi(params: {
     return { res, data };
   };
   try {
-    const idToken = await auth.currentUser.getIdToken(true);
+    const idToken = await currentUser.getIdToken(true);
     let result: { res: Response; data: any } | null = null;
     try {
       result = await postLudoJson('/api/ludo/award-coins', idToken);

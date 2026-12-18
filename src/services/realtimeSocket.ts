@@ -117,6 +117,9 @@ class RealtimeSocketManager {
   private latestGlobalUsers: User[] = [];
   private latestRoomPresence: Map<string, { count: number; users: User[] }> = new Map();
   private pendingQueue: Array<{ type: string; payload: any }> = [];
+  // Prevent the same server event from being handled twice when it arrives through
+  // overlapping delivery paths (for example direct-send plus room/global broadcast).
+  private processedRealtimeEvents = new Map<string, number>();
 
   setTokenProvider(provider: (forceRefresh?: boolean) => Promise<string | null>) {
     this.tokenProvider = provider;
@@ -468,7 +471,94 @@ class RealtimeSocketManager {
     }
   }
 
+  private shouldProcessRealtimeEvent(action: { type: string; [key: string]: any }): boolean {
+    const { type } = action;
+    const message = action.message;
+    const request = action.request;
+    const notification = action.notification;
+    const invite = action.invite;
+    const accept = action.accept;
+    const post = action.post;
+    const story = action.story;
+    const event = action.event;
+
+    let identity = '';
+    switch (type) {
+      case 'NEW_MESSAGE':
+      case 'NEW_DIRECT_MESSAGE':
+      case 'DIRECT_CHATS_UPDATED':
+      case 'WHATSAPP_GROUP_MESSAGE':
+        identity = message?.id || message?.clientId || '';
+        break;
+      case 'NEW_FRIEND_REQUEST':
+        identity = request?.id || '';
+        break;
+      case 'FRIEND_REQUEST_RESOLVED':
+      case 'FRIEND_ACCEPTED': {
+        const outcome = action.status || (type === 'FRIEND_ACCEPTED' ? 'accepted' : 'resolved');
+        identity = action.requestId ? `${action.requestId}:${outcome}` : '';
+        break;
+      }
+      case 'NEW_USER_NOTIFICATION':
+        identity = notification?.id || '';
+        break;
+      case 'LUDO_INVITE':
+        identity = invite?.id || invite?.matchId || '';
+        break;
+      case 'LUDO_ACCEPT':
+        identity = accept?.id || (accept?.matchId && accept?.userId ? `${accept.matchId}:${accept.userId}` : '');
+        break;
+      case 'LUDO_MATCHED':
+        identity = action.matchId || '';
+        break;
+      case 'LUDO_SYNC':
+        identity = event?.eventId || event?.id || (action.matchId && event ? `${action.matchId}:${JSON.stringify(event)}` : '');
+        break;
+      case 'GLOBAL_USER_JOINED':
+        identity = action.eventId || '';
+        break;
+      case 'ROOM_USER_JOINED':
+        identity = action.eventId || '';
+        break;
+      case 'FORUM_UPDATED':
+        identity = post?.id ? `${post.id}:${post.updatedAt || post.updatedAtMs || JSON.stringify(post)}` : '';
+        break;
+      case 'STORIES_UPDATED':
+        identity = story?.id ? `${story.id}:${story.updatedAt || story.updatedAtMs || JSON.stringify(story)}` : '';
+        break;
+      case 'ADMIN_EVENT':
+        identity = action.targetUserId && action.updates
+          ? `${action.targetUserId}:${JSON.stringify(action.updates)}`
+          : '';
+        break;
+      default:
+        break;
+    }
+
+    if (!identity) return true;
+
+    const now = Date.now();
+    // Deduplicate repeats of the same event type without suppressing distinct
+    // companion events (e.g. NEW_DIRECT_MESSAGE and DIRECT_CHATS_UPDATED).
+    const key = `${type}:${identity}`;
+    const previousAt = this.processedRealtimeEvents.get(key);
+    if (previousAt && now - previousAt < 60000) return false;
+
+    this.processedRealtimeEvents.set(key, now);
+    if (this.processedRealtimeEvents.size > 1500) {
+      for (const [oldKey, timestamp] of this.processedRealtimeEvents) {
+        if (now - timestamp >= 60000 || this.processedRealtimeEvents.size > 1200) {
+          this.processedRealtimeEvents.delete(oldKey);
+        } else {
+          break;
+        }
+      }
+    }
+    return true;
+  }
+
   private handleIncoming(action: { type: string; [key: string]: any }) {
+    if (!this.shouldProcessRealtimeEvent(action)) return;
     const { type } = action;
 
     switch (type) {

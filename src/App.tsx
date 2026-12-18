@@ -2795,16 +2795,17 @@ export default function App() {
       friendId: string,
       friendName: string,
       friendAvatar: string,
-      dedupBaseTs: number
+      dedupBaseTs: number,
+      requestId?: string
     ) => {
       if (!friendId || friendId === currentUser.id) return;
       const bucket = Math.floor((dedupBaseTs || Date.now()) / 8000);
-      const dedupKey = `${friendId}_${bucket}`;
+      const dedupKey = requestId ? `acc_${requestId}` : `${friendId}_${bucket}`;
       if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
       seenFriendAcceptKeysRef.current.add(dedupKey);
       sounds.playFriendAccept();
       pushLiveAlertBanner({
-        id: `friend-acc-${friendId}-${bucket}`,
+        id: `friend-acc-${requestId || friendId}-${bucket}`,
         senderId: friendId,
         senderName: friendName || 'صديق جديد',
         senderAvatar: friendAvatar || '',
@@ -2842,7 +2843,8 @@ export default function App() {
           String(detail.friendId),
           String(detail.friendName || 'صديق جديد'),
           String(detail.friendAvatar || ''),
-          Date.now()
+          Date.now(),
+          detail.requestId ? String(detail.requestId) : undefined
         );
       } else {
         sounds.playFriendAccept();
@@ -2857,7 +2859,8 @@ export default function App() {
           String(ev.friendId),
           String(ev.friendName || 'صديق جديد'),
           String(ev.friendAvatar || ''),
-          Date.now()
+          Date.now(),
+          ev.requestId ? String(ev.requestId) : undefined
         );
       }
     });
@@ -2867,12 +2870,13 @@ export default function App() {
           ev.targetId,
           ev.targetName,
           ev.targetAvatar || '',
-          ev.timestamp
+          ev.timestamp,
+          ev.requestId ? String(ev.requestId) : undefined
         );
       },
       onRejected: (ev) => {
         const bucket = Math.floor((ev.timestamp || Date.now()) / 8000);
-        const dedupKey = `rej_${ev.targetId}_${bucket}`;
+        const dedupKey = ev.requestId ? `rej_${ev.requestId}` : `rej_${ev.targetId}_${bucket}`;
         if (seenFriendAcceptKeysRef.current.has(dedupKey)) return;
         seenFriendAcceptKeysRef.current.add(dedupKey);
         sounds.playNotificationChime();
@@ -5518,7 +5522,7 @@ export default function App() {
       {/* Live Floating Top Notification Banners (Global Join, DM Notice, Friend Request, App Update) */}
       <div
         dir="rtl"
-        className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[calc(100%-1.5rem)] max-w-md flex flex-col gap-2 pointer-events-none"
+        className="fixed top-3 left-1/2 -translate-x-1/2 z-[300] w-[calc(100%-1.5rem)] max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain flex flex-col gap-2 pointer-events-none [scrollbar-width:none]"
       >
         <AnimatePresence initial={false}>
           {/* Silent Firestore App Version Update Banner (non-blocking unless forceUpdate; once per version) */}
@@ -5921,7 +5925,8 @@ export default function App() {
       </div>
 
       {/* 0. Global Admin Animated News Ticker Bar (scrolls left-to-right above header) */}
-      {activeAdminTicker &&
+      {!isAdminOpen &&
+        activeAdminTicker &&
         activeAdminTicker.active &&
         activeAdminTicker.text &&
         activeAdminTicker.id !== dismissedTickerId &&

@@ -41,6 +41,28 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-:.@]+$');
     }
 
+    function isChatParticipant(chatId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/privateChats/$(chatId))
+        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
+        && get(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
+    }
+
+    function isChatParticipantAfter(chatId) {
+      return isSignedIn()
+        && existsAfter(/databases/$(database)/documents/privateChats/$(chatId))
+        && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants is list
+        && getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants.hasAny([request.auth.uid]);
+    }
+
+    function hasValidChatParticipants(data) {
+      return isSignedIn()
+        && ('participants' in data)
+        && data.participants is list
+        && data.participants.size() == 2
+        && data.participants.hasAny([request.auth.uid]);
+    }
+
     function isValidBoundedText(data, key, maxLen) {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -533,35 +555,44 @@ service cloud.firestore {
     }
 
     // 7. Direct & Private Chats
+    // Legacy direct_chats is not used by the current client. Deny access until migrated
+    // to the participant-checked privateChats schema.
     match /direct_chats/{chatId} {
-      allow get: if isValidId(chatId);
-      allow list: if isActiveRequest();
-      allow create, update: if isValidId(chatId)
-        && incoming().size() <= 32
-        && isValidBoundedText(incoming(), 'lastMessage', 2000);
-      allow delete: if isVerifiedOwner();
+      allow read, write: if false;
 
       match /messages/{messageId} {
-        allow get: if isValidId(chatId) && isValidId(messageId);
-        allow list: if isValidId(chatId);
-        allow create, update: if isValidId(chatId) && isValidId(messageId) && isValidChatMessage(incoming());
-        allow delete: if isValidId(chatId) && isValidId(messageId);
+        allow read, write: if false;
       }
     }
 
     match /privateChats/{chatId} {
-      allow get: if isValidId(chatId);
-      allow list: if isActiveRequest();
-      allow create, update: if isValidId(chatId)
+      // A private conversation is visible only to the two authenticated participants.
+      allow get: if isValidId(chatId) && isChatParticipant(chatId);
+      allow list: if isValidId(chatId) && isSignedIn()
+        && resource.data.participants is list
+        && resource.data.participants.hasAny([request.auth.uid]);
+      allow create: if isValidId(chatId)
+        && incoming().size() <= 44
+        && hasValidChatParticipants(incoming())
+        && isValidBoundedText(incoming(), 'lastMessage', 2000);
+      allow update: if isValidId(chatId)
+        && isChatParticipant(chatId)
+        && incoming().participants == existing().participants
         && incoming().size() <= 44
         && isValidBoundedText(incoming(), 'lastMessage', 2000);
       allow delete: if isVerifiedOwner();
 
       match /messages/{messageId} {
-        allow get: if isValidId(chatId) && isValidId(messageId);
-        allow list: if isValidId(chatId);
-        allow create, update: if isValidId(chatId) && isValidId(messageId) && isValidChatMessage(incoming());
-        allow delete: if isValidId(chatId) && isValidId(messageId);
+        allow get, list: if isValidId(chatId) && isChatParticipant(chatId);
+        allow create: if isValidId(chatId) && isValidId(messageId)
+          && isChatParticipantAfter(chatId)
+          && isValidChatMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && incoming().recipientId in getAfter(/databases/$(database)/documents/privateChats/$(chatId)).data.participants;
+        allow update: if isValidId(chatId) && isValidId(messageId)
+          && isChatParticipant(chatId)
+          && isValidChatMessage(incoming());
+        allow delete: if isValidId(chatId) && isChatParticipant(chatId);
       }
     }
 
@@ -718,12 +749,16 @@ service cloud.firestore {
     }
 
     match /user_reports/{reportId} {
-      allow get: if isValidId(reportId);
-      allow list: if isVerifiedOwner() || isSignedIn();
-      allow create, update: if isValidId(reportId)
+      // Abuse reports contain sensitive details and are readable only by the verified owner.
+      allow get, list: if isVerifiedOwner();
+      allow create: if isSignedIn()
+        && isValidId(reportId)
         && incoming().size() <= 24
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'pending'
         && isValidBoundedText(incoming(), 'reason', 200)
         && isValidBoundedText(incoming(), 'details', 1200);
+      allow update: if isVerifiedOwner();
       allow delete: if isVerifiedOwner();
     }
 
