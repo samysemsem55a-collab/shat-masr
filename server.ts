@@ -1484,7 +1484,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'CONSENT_SIGNAL': {
           const { targetUserId, kind, payload: consentPayload } = payload || {};
           if (targetUserId && kind && consentPayload) {
-            const delivered = sendToUser(targetUserId, {
+            sendToUser(targetUserId, {
               type: 'CONSENT_SIGNAL',
               kind,
               payload: consentPayload
