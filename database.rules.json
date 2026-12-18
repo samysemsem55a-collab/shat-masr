@@ -15,6 +15,19 @@
         }
       }
     },
+    "privateMessages": {
+      "$convId": {
+        ".read": "auth != null && ($convId.beginsWith(auth.uid + '_') || $convId.endsWith('_' + auth.uid))",
+        ".write": "auth != null && ($convId.beginsWith(auth.uid + '_') || $convId.endsWith('_' + auth.uid))",
+        ".indexOn": [
+          "createdAt",
+          "timestamp"
+        ],
+        "$messageId": {
+          ".validate": "newData.val() === null || (newData.hasChildren(['id', 'senderId']) && newData.child('id').isString() && newData.child('senderId').isString() && (newData.child('senderId').val() === auth.uid || (newData.hasChild('recipientId') && newData.child('recipientId').val() === auth.uid) || (newData.hasChild('receiverId') && newData.child('receiverId').val() === auth.uid)) && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 4000)) && (!newData.hasChild('content') || (newData.child('content').isString() && newData.child('content').val().length <= 4000)) && (!newData.hasChild('timestamp') || newData.child('timestamp').isNumber()) && (!newData.hasChild('createdAt') || newData.child('createdAt').isNumber()))"
+        }
+      }
+    },
     "privateChats": {
       "$chatId": {
         ".read": false,
