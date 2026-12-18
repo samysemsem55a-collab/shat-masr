@@ -558,10 +558,16 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isValidId(chatId)
           && isChatParticipant(get(/databases/$(database)/documents/direct_chats/$(chatId)).data);
-        allow create, update: if isValidId(chatId) && isValidId(messageId)
+        allow create: if isValidId(chatId) && isValidId(messageId)
           && isChatParticipant(get(/databases/$(database)/documents/direct_chats/$(chatId)).data)
           && isValidChatMessage(incoming())
           && incoming().senderId == request.auth.uid;
+        allow update: if isValidId(chatId) && isValidId(messageId)
+          && isChatParticipant(get(/databases/$(database)/documents/direct_chats/$(chatId)).data)
+          && isValidChatMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().recipientId == existing().recipientId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'read', 'isRead', 'reactions', 'userReactions', 'reactionUsers', 'hiddenFor', 'expiresAt']);
         allow delete: if isValidId(chatId)
           && isChatParticipant(get(/databases/$(database)/documents/direct_chats/$(chatId)).data)
           && (resource.data.senderId == request.auth.uid || isVerifiedOwner());
@@ -585,10 +591,16 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get, list: if isValidId(chatId)
           && isChatParticipant(get(/databases/$(database)/documents/privateChats/$(chatId)).data);
-        allow create, update: if isValidId(chatId) && isValidId(messageId)
+        allow create: if isValidId(chatId) && isValidId(messageId)
           && isChatParticipant(get(/databases/$(database)/documents/privateChats/$(chatId)).data)
           && isValidChatMessage(incoming())
           && incoming().senderId == request.auth.uid;
+        allow update: if isValidId(chatId) && isValidId(messageId)
+          && isChatParticipant(get(/databases/$(database)/documents/privateChats/$(chatId)).data)
+          && isValidChatMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().recipientId == existing().recipientId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'read', 'isRead', 'reactions', 'userReactions', 'reactionUsers', 'hiddenFor', 'expiresAt']);
         allow delete: if isValidId(chatId)
           && isChatParticipant(get(/databases/$(database)/documents/privateChats/$(chatId)).data)
           && (resource.data.senderId == request.auth.uid || isVerifiedOwner());
