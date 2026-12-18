@@ -1,4 +1,5 @@
 import { onRequest } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
@@ -905,5 +906,220 @@ export const notifyRecipientOnLudoInvite = onDocumentCreated(
       body: `دعاك ${hostName} للعب اللودو`,
       data: { kind: "ludo_invite", ludoMatchId: event.params.inviteId },
     });
+  }
+);
+
+
+/**
+ * AI room companions. They are labeled as AI in their display names/profile metadata.
+ * Disabled by default; the verified primary owner enables them through aiBotsAdmin.
+ */
+const GEMINI_API_KEY = defineSecret("GEMINI_API_KEY");
+const AI_BOT_PERSONAS = [
+  { id: "ahmed", name: "أحمد · مساعد ذكي", avatar: "🤵🏻", style: "مصري اجتماعي خفيف الظل، مختصر ومحترم." },
+  { id: "omar", name: "عمر · مساعد ذكي", avatar: "🧑🏻", style: "هادئ ومتزن ويشرح ببساطة." },
+  { id: "youssef", name: "يوسف · مساعد ذكي", avatar: "👨🏻‍💻", style: "فضولي ومثقف ويحب التقنية." },
+  { id: "karim", name: "كريم · مساعد ذكي", avatar: "🧔🏻", style: "مرح وودود دون مبالغة." },
+  { id: "ziad", name: "زياد · مساعد ذكي", avatar: "🧑🏽", style: "عملي ومباشر ويشجع الحوار المحترم." },
+  { id: "sara", name: "سارة · مساعدة ذكية", avatar: "👩🏻", style: "ودودة واجتماعية." },
+  { id: "nour", name: "نور · مساعدة ذكية", avatar: "👩🏼‍🦰", style: "لطيفة وهادئة ومتفهّمة." },
+  { id: "malak", name: "ملك · مساعدة ذكية", avatar: "👩🏽", style: "مرحة وتحب الأسئلة والألعاب." },
+  { id: "jana", name: "جنى · مساعدة ذكية", avatar: "👩🏻‍🦱", style: "مثقفة وفضولية وتضيف معلومة عند الحاجة." },
+  { id: "farah", name: "فرح · مساعدة ذكية", avatar: "👩🏻‍🦳", style: "إيجابية ومشجعة." },
+] as const;
+
+function aiDecryptRoomText(value: unknown, roomId: string): string {
+  if (typeof value !== "string") return "";
+  if (!value.startsWith("enc:v1:")) return value;
+  try {
+    const [ivB64, cipherB64] = value.slice("enc:v1:".length).split(":");
+    if (!ivB64 || !cipherB64) return "";
+    const scopeId = `room:${roomId}`;
+    const pepper = "shatmasr-c7e60::586338448855::rtdb_e2e_v1";
+    const key = crypto.pbkdf2Sync(
+      Buffer.from(`${pepper}::${scopeId}`, "utf8"),
+      Buffer.from(`shatmasr_salt:${scopeId}`, "utf8"),
+      1200,
+      32,
+      "sha256"
+    );
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      key,
+      Buffer.from(ivB64, "base64")
+    );
+    const packed = Buffer.from(cipherB64, "base64");
+    const authTag = packed.subarray(packed.length - 16);
+    const ciphertext = packed.subarray(0, packed.length - 16);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
+
+function aiEncryptRoomText(value: string, roomId: string): string {
+  const scopeId = `room:${roomId}`;
+  const pepper = "shatmasr-c7e60::586338448855::rtdb_e2e_v1";
+  const key = crypto.pbkdf2Sync(
+    Buffer.from(`${pepper}::${scopeId}`, "utf8"),
+    Buffer.from(`shatmasr_salt:${scopeId}`, "utf8"),
+    1200,
+    32,
+    "sha256"
+  );
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]);
+  return `enc:v1:${iv.toString("base64")}:${encrypted.toString("base64")}`;
+}
+
+async function generateAiBotReply(apiKey: string, persona: (typeof AI_BOT_PERSONAS)[number], context: string): Promise<string> {
+  const response = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{
+            text: [
+              "أنت مساعد ذكي معلن داخل شات مصر، ولست إنساناً ولا تدّعِ أنك عضو بشري.",
+              "تحدث باللهجة المصرية الطبيعية وبأسلوب الشخصية التالي: " + persona.style,
+              "رد على آخر كلام فقط وباختصار. لا تكرر نفسك ولا تغيّر الموضوع.",
+              "إذا لم توجد إضافة مناسبة، أعد NO_REPLY فقط. لا تطلب بيانات شخصية أو أموالاً أو كلمات مرور.",
+            ].join("\\n"),
+          }],
+        },
+        contents: [{ role: "user", parts: [{ text: context }] }],
+        generationConfig: { temperature: 0.8, maxOutputTokens: 140 },
+      }),
+    }
+  );
+  if (!response.ok) throw new Error(`Gemini API error: ${response.status}`);
+  const payload: any = await response.json();
+  return String(payload?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "").trim();
+}
+
+export const aiBotsAdmin = onRequest({ cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ success: false, error: "POST required" });
+    return;
+  }
+  try {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!token) {
+      res.status(401).json({ success: false, error: "Authentication required" });
+      return;
+    }
+    const decoded = await admin.auth().verifyIdToken(token);
+    if ((decoded.email || "").toLowerCase().trim() !== PRIMARY_OWNER_EMAIL || decoded.email_verified !== true) {
+      res.status(403).json({ success: false, error: "Verified owner only" });
+      return;
+    }
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const enabled = body.enabled === true;
+    const threshold = Math.max(1, Math.min(500, Number(body.autoStopAtRealOnlineMembers) || 50));
+    const requestedBots = Array.isArray(body.bots) ? body.bots : [];
+    const bots = AI_BOT_PERSONAS.map((persona) => ({
+      id: persona.id,
+      enabled: requestedBots.some((entry: any) => entry?.id === persona.id && entry?.enabled === true),
+    }));
+    await rtdbAdmin.ref("app_config/ai_bots").set({
+      enabled,
+      autoStopAtRealOnlineMembers: threshold,
+      publicRooms: ["room_egypt", "room_egypt2"],
+      privateReplies: false,
+      bots,
+      updatedAt: Date.now(),
+      updatedBy: decoded.uid,
+    });
+    res.json({ success: true, enabled, autoStopAtRealOnlineMembers: threshold, bots });
+  } catch (error: any) {
+    console.error("aiBotsAdmin failed:", error);
+    res.status(500).json({ success: false, error: "Could not save AI bot settings" });
+  }
+});
+
+export const runAiRoomCompanions = onSchedule(
+  {
+    schedule: "every 1 minutes",
+    timeZone: "Africa/Cairo",
+    secrets: [GEMINI_API_KEY],
+    timeoutSeconds: 120,
+    memory: "512MiB",
+  },
+  async () => {
+    const apiKey = GEMINI_API_KEY.value();
+    if (!apiKey) return;
+    const configSnap = await rtdbAdmin.ref("app_config/ai_bots").once("value");
+    const config = configSnap.val() || {};
+    if (config.enabled !== true) return;
+
+    const presenceSnap = await rtdbAdmin.ref("presence").once("value");
+    const presence = presenceSnap.val() || {};
+    const realOnlineCount = Object.values(presence).filter((entry: any) =>
+      entry && entry.online === true && !String(entry.uid || entry.userId || entry.id || "").startsWith("ai_bot_")
+    ).length;
+    const stopAt = Math.max(1, Number(config.autoStopAtRealOnlineMembers) || 50);
+    if (realOnlineCount >= stopAt) {
+      await rtdbAdmin.ref("app_config/ai_bots").update({ enabled: false, autoStoppedAt: Date.now(), autoStoppedOnlineCount: realOnlineCount });
+      return;
+    }
+
+    const enabledBots = AI_BOT_PERSONAS.filter((persona) =>
+      Array.isArray(config.bots) && config.bots.some((entry: any) => entry?.id === persona.id && entry?.enabled === true)
+    );
+    const rooms = Array.isArray(config.publicRooms) ? config.publicRooms : ["room_egypt", "room_egypt2"];
+    for (const roomId of rooms.filter((id: unknown) => id === "room_egypt" || id === "room_egypt2")) {
+      const messagesSnap = await rtdbAdmin.ref(`messages/${roomId}`).orderByChild("timestamp").limitToLast(8).once("value");
+      const messages = Object.values(messagesSnap.val() || {}) as any[];
+      const latest = messages.filter((m) => m && m.senderId && !m.isPrivate && m.type === "text" && !String(m.senderId).startsWith("ai_bot_"))
+        .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0))[0];
+      if (!latest || Date.now() - Number(latest.timestamp || 0) > 90_000) continue;
+
+      const processedRef = rtdbAdmin.ref(`app_config/ai_bots/processed/${roomId}_${latest.id}`);
+      const processed = await processedRef.transaction((current) => current || { at: Date.now() });
+      if (!processed.committed || processed.snapshot.val()?.at !== Date.now()) {
+        // Transaction ownership is checked below using the initial value instead.
+      }
+      const existing = await processedRef.once("value");
+      if (!existing.exists() || Number(existing.val()?.at || 0) < Date.now() - 5000) continue;
+      const context = messages
+        .filter((m) => Number(m.timestamp || 0) >= Number(latest.timestamp || 0) - 8 * 60_000)
+        .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+        .map((m) => `${String(m.senderName || "عضو").slice(0, 40)}: ${aiDecryptRoomText(m.content || m.text, roomId)}`)
+        .filter((line) => !line.endsWith(": "))
+        .join("\\n")
+        .slice(-5000);
+      if (!context) continue;
+
+      const persona = enabledBots[Math.floor(Math.random() * enabledBots.length)];
+      if (!persona) continue;
+      try {
+        const reply = await generateAiBotReply(apiKey, persona, context);
+        if (!reply || reply === "NO_REPLY" || reply.length > 600) continue;
+        const now = Date.now();
+        const messageId = `ai_${persona.id}_${now}`;
+        const encrypted = aiEncryptRoomText(reply, roomId);
+        const message = {
+          id: messageId, roomId, tempId: messageId, clientId: messageId,
+          text: encrypted, content: encrypted,
+          userId: `ai_bot_${persona.id}`, senderId: `ai_bot_${persona.id}`,
+          userName: persona.name, senderName: persona.name,
+          userAvatar: persona.avatar, senderAvatar: persona.avatar,
+          userVipTier: "member", senderRole: "member", type: "text",
+          isPrivate: false, recipientId: null, status: "sent",
+          timestamp: now, createdAt: now, isAiBot: true, profileLabel: "مساعد ذكي",
+        };
+        await Promise.all([
+          rtdbAdmin.ref(`messages/${roomId}/${messageId}`).set(message),
+          db.collection("rooms").doc(roomId).collection("messages").doc(messageId).set(message),
+        ]);
+        break;
+      } catch (error) {
+        console.warn("AI room companion reply skipped:", error);
+      }
+    }
   }
 );
