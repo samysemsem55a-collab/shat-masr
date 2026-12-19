@@ -85,7 +85,7 @@ import {
   setServerTimeOffsetMs,
   getServerNowMs
 } from '../utils/presenceStatus';
-import { isPaidMembershipRole, isStrictPaidVipRole } from '../utils/userRanks';
+import { isPaidMembershipRole } from '../utils/userRanks';
 import {
   encryptChatText,
   decryptChatText,
@@ -10819,7 +10819,7 @@ export function subscribeToRegisteredUsersCount(
       }
       u.role = effectiveRole as User['role'];
 
-      return isStrictPaidVipRole(effectiveRole);
+      return isPaidMembershipRole(effectiveRole);
     });
 
     const registeredUsers = allUsers.filter((u) => {
@@ -10835,7 +10835,7 @@ export function subscribeToRegisteredUsersCount(
       return;
     }
     // Firestore's server-confirmed users directory is the authoritative source
-    // when RTDB /users is private to each account. Count only active paid VIP roles.
+    // when RTDB /users is private to each account. Count active VIP, admin, and owner roles.
     const nextCount = hasFirestoreDirectory ? upgradedUsers.length : 0;
     lastCount = nextCount;
     console.info('[Counters] source=/users paidVipCount=' + nextCount + ' rawUsers=' + rtdbRawUsersCount);
