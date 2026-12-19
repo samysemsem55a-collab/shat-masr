@@ -125,9 +125,14 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
           </div>
         </div>
       ) : (
-        /* Plain clean avatar for guest / standard Google member (no luxury shimmering frame) */
-        <div className="relative w-full h-full rounded-full p-[1.5px] bg-slate-200 dark:bg-slate-700">
-          <div className="w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 flex items-center justify-center font-bold text-slate-700 dark:text-slate-200">
+        {/* Refined member / guest bezel: understated, but visually distinct. */}
+        <div
+          className={`relative w-full h-full rounded-full p-[2px] ${rankMeta.tierKey === 'member'
+            ? 'bg-gradient-to-br from-emerald-300 via-teal-500 to-emerald-700 shadow-[0_0_7px_rgba(16,185,129,0.22)]'
+            : 'bg-gradient-to-br from-slate-200 via-slate-400 to-slate-600 dark:from-slate-500 dark:via-slate-600 dark:to-slate-800'}`}
+        >
+          <div className="w-full h-full rounded-full overflow-hidden bg-white dark:bg-slate-900 flex items-center justify-center font-bold text-slate-700 dark:text-slate-200"
+            style={{ boxShadow: `inset 0 0 0 1px ${rankMeta.tierKey === 'member' ? '#a7f3d0' : '#cbd5e1'}` }}>
             {effectiveAvatar ? (
               <img
                 src={effectiveAvatar}
