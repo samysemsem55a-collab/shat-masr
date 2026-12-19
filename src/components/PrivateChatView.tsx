@@ -1046,6 +1046,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !activeContact) return;
+    if (currentUser.isMuted || currentUser.isBanned || (typeof currentUser.bannedUntil === 'number' && currentUser.bannedUntil > Date.now())) {
+      toast.warning('لا يمكنك إرسال وسائط أثناء الكتم أو الحظر');
+      return;
+    }
 
     const isVideo = file.type.startsWith('video/');
     const isImage = file.type.startsWith('image/');
@@ -1279,6 +1283,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
       toast.error('تم حظر حسابك من إرسال الرسائل 🚫');
       return;
     }
+    if (currentUser.isMuted) {
+      toast.warning('تم كتمك بواسطة الإدارة ولا يمكنك إرسال رسائل خاصة حالياً 🔇');
+      return;
+    }
     if (!inputText.trim() || !activeContact) return;
     const text = inputText.trim();
     const now = Date.now();
@@ -1396,6 +1404,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
   const startVoiceRecording = async () => {
     if (!activeContact) return;
+    if (currentUser.isMuted || currentUser.isBanned || (typeof currentUser.bannedUntil === 'number' && currentUser.bannedUntil > Date.now())) {
+      toast.warning('لا يمكنك تسجيل أو إرسال صوت أثناء الكتم أو الحظر');
+      return;
+    }
     try {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         throw new Error('المتصفح لا يدعم تسجيل الصوت المباشر');
@@ -1476,6 +1488,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
   const sendVoiceMessagePayload = async (audioDataUrl: string, durationSec: number) => {
     if (!activeContact) return;
+    if (currentUser.isMuted || currentUser.isBanned || (typeof currentUser.bannedUntil === 'number' && currentUser.bannedUntil > Date.now())) {
+      toast.warning('تم منع إرسال الرسالة الصوتية بسبب الكتم أو الحظر');
+      return;
+    }
     sounds.playMessageSent();
     const now = Date.now();
     const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1528,6 +1544,10 @@ export const PrivateChatView: React.FC<PrivateChatViewProps> = ({
 
   const handleSendVoiceFallback = async () => {
     if (!activeContact) return;
+    if (currentUser.isMuted || currentUser.isBanned || (typeof currentUser.bannedUntil === 'number' && currentUser.bannedUntil > Date.now())) {
+      toast.warning('تم منع إرسال الرسالة الصوتية بسبب الكتم أو الحظر');
+      return;
+    }
     sounds.playMessageSent();
     const now = Date.now();
     const tempId = `dm_voice_${now}_${Math.random().toString(36).slice(2, 7)}`;
