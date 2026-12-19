@@ -341,7 +341,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
   const senderStyle = getSenderChatStyle(msg.senderId, msg.senderRole, msg.senderVipBadge, isDarkRoomBg);
   const nameOrnaments = getUsernameOrnaments(msg.senderRole);
   const senderNameClass = senderStyle.isPrivileged
-    ? `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline-block font-black max-w-full`
+    ? `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} ${nameOrnaments.wrapperClass} inline-block font-black max-w-full`
     : `${senderStyle.rankMeta.nameFontClass} ${senderStyle.name} inline font-bold`;
   const msgTextOutlineClass = isDarkRoomBg ? 'chat-text-outline-strong-dark' : 'chat-text-outline-strong';
 
