@@ -564,12 +564,12 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               </span>
             ) : (
               <span
-                className={`inline align-middle text-[13.5px] sm:text-sm whitespace-pre-wrap break-words ${
+                className={`inline align-middle text-[14px] sm:text-[15px] leading-[1.65] whitespace-pre-wrap break-words rounded-md px-1 py-[1px] ${
                   msg.senderRole === 'owner'
-                    ? 'font-extrabold owner-chat-text-shimmer'
+                    ? 'font-extrabold owner-chat-text-shimmer room-message-owner-text'
                     : isDarkRoomBg
-                    ? 'font-bold text-white chat-text-outline-dark'
-                    : 'font-bold text-slate-950 chat-text-outline-light'
+                    ? 'font-semibold text-white room-message-text-dark'
+                    : 'font-semibold text-slate-950 room-message-text-light'
                 }`}
               >
                 <InlineRichText text={filterInappropriateText(msg.content || msg.text || '')} />
