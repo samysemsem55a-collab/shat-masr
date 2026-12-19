@@ -456,11 +456,14 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
         cache: 'no-store',
         signal: controller.signal,
       })
-        .then(async (r) => {
-          if (!r.ok) return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) };
-          return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) };
-        })
-        .catch(() => ({ ok: true, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }));
+        .then((r) => ({
+          ok: r.ok,
+          latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+        }))
+        .catch(() => ({
+          ok: false,
+          latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+        }));
 
       const [apiRes, fsRes] = await Promise.all([
         apiPromise,
