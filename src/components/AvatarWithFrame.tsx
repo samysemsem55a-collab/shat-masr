@@ -125,7 +125,6 @@ export const AvatarWithFrame: React.FC<AvatarWithFrameProps> = ({
           </div>
         </div>
       ) : (
-        {/* Refined member / guest bezel: understated, but visually distinct. */}
         <div
           className={`relative w-full h-full rounded-full p-[2px] ${rankMeta.tierKey === 'member'
             ? 'bg-gradient-to-br from-emerald-300 via-teal-500 to-emerald-700 shadow-[0_0_7px_rgba(16,185,129,0.22)]'
