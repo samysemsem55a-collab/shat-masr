@@ -807,6 +807,39 @@ export const scheduledRetentionCleanup = onSchedule(
       return totalDeleted;
     };
 
+    // Clean up the Realtime Database mirrors as well as Firestore.
+    // RTDB message writers store a numeric timestamp on every public/DM message.
+    const deleteExpiredRtdbChildren = async (rootPath: string, cutoff: number) => {
+      let totalDeleted = 0;
+      try {
+        while (true) {
+          const expiredSnap = await rtdbAdmin
+            .ref(rootPath)
+            .orderByChild("timestamp")
+            .endAt(cutoff)
+            .limitToFirst(200)
+            .once("value");
+          if (!expiredSnap.exists()) break;
+
+          const updates: Record<string, null> = {};
+          expiredSnap.forEach((child) => {
+            if (child.key) updates[`${rootPath}/${child.key}`] = null;
+          });
+          const deletedCount = Object.keys(updates).length;
+          if (!deletedCount) break;
+          await rtdbAdmin.ref().update(updates);
+          totalDeleted += deletedCount;
+          if (deletedCount < 200) break;
+        }
+      } catch (err) {
+        console.warn(`RTDB retention cleanup warning (${rootPath}):`, err);
+      }
+      return totalDeleted;
+    };
+
+    await deleteExpiredRtdbChildren("messages", cutoff7d);
+    await deleteExpiredRtdbChildren("privateMessages", cutoff30d);
+
     // 1. Expired 24h stories
     await deleteQueryBatch(db.collection("stories").where("expiresAt", "<", now));
     await deleteQueryBatch(db.collection("stories").where("createdAt", "<", cutoff24h));
