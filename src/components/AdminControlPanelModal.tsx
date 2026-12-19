@@ -1323,6 +1323,11 @@ export const AdminControlPanelModal: React.FC<AdminControlPanelModalProps> = ({
     [nowServerMs]
   );
 
+  const privilegedMembersCount = useMemo(
+    () => usersList.filter((u) => isPrivilegedAccount(u)).length,
+    [usersList, isPrivilegedAccount]
+  );
+
   const restrictedMembersCount = useMemo(
     () => usersList.filter((u) => isMemberBannedNow(u) || Boolean(u.isMuted)).length,
     [usersList]
