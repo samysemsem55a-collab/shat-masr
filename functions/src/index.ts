@@ -786,17 +786,25 @@ export const scheduledRetentionCleanup = onSchedule(
     const cutoff90d = now - 90 * 24 * 60 * 60 * 1000;
 
     const deleteQueryBatch = async (q: FirebaseFirestore.Query) => {
+      let totalDeleted = 0;
+      let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
       try {
-        const snap = await q.limit(200).get();
-        if (snap.empty) return 0;
-        const batch = db.batch();
-        snap.docs.forEach((d) => batch.delete(d.ref));
-        await batch.commit();
-        return snap.size;
+        while (true) {
+          const pageQuery = cursor ? q.startAfter(cursor).limit(200) : q.limit(200);
+          const snap = await pageQuery.get();
+          if (snap.empty) break;
+
+          const batch = db.batch();
+          snap.docs.forEach((doc) => batch.delete(doc.ref));
+          await batch.commit();
+          totalDeleted += snap.size;
+          cursor = snap.docs[snap.docs.length - 1];
+          if (snap.size < 200) break;
+        }
       } catch (err) {
         console.warn("Retention batch delete warning:", err);
-        return 0;
       }
+      return totalDeleted;
     };
 
     // 1. Expired 24h stories
@@ -806,33 +814,57 @@ export const scheduledRetentionCleanup = onSchedule(
     // 2. Old forum posts (> 7 days)
     await deleteQueryBatch(db.collection("forum_posts").where("createdAtMs", "<", cutoff7d));
 
-    // 3. Old public room messages (> 7 days) across rooms
+    // 3. Old public room messages (> 7 days) across every room.
+    // Support the timestamp field names used by current and legacy message writers.
     try {
-      const roomsSnap = await db.collection("rooms").limit(50).get();
-      for (const roomDoc of roomsSnap.docs) {
-        await deleteQueryBatch(
-          db
-            .collection("rooms")
-            .doc(roomDoc.id)
-            .collection("messages")
-            .where("createdAtMs", "<", cutoff7d)
-        );
+      let roomCursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+      while (true) {
+        const roomsQuery: FirebaseFirestore.Query = roomCursor
+          ? db.collection("rooms").startAfter(roomCursor).limit(100)
+          : db.collection("rooms").limit(100);
+        const roomsSnap = await roomsQuery.get();
+        if (roomsSnap.empty) break;
+
+        for (const roomDoc of roomsSnap.docs) {
+          const messages = db.collection("rooms").doc(roomDoc.id).collection("messages");
+          await Promise.all([
+            deleteQueryBatch(messages.where("createdAtMs", "<", cutoff7d)),
+            deleteQueryBatch(messages.where("createdAt", "<", cutoff7d)),
+            deleteQueryBatch(messages.where("timestamp", "<", cutoff7d)),
+            deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff7d))),
+          ]);
+        }
+
+        roomCursor = roomsSnap.docs[roomsSnap.docs.length - 1];
+        if (roomsSnap.size < 100) break;
       }
     } catch (err) {
       console.warn("Rooms retention cleanup warning:", err);
     }
 
-    // 4. Old private chat messages (> 30 days)
+    // 4. Old private chat messages (> 30 days) across every conversation.
+    // Most current direct-message writers use createdAt/timestamp rather than createdAtMs.
     try {
-      const chatsSnap = await db.collection("privateChats").limit(100).get();
-      for (const chatDoc of chatsSnap.docs) {
-        await deleteQueryBatch(
-          db
-            .collection("privateChats")
-            .doc(chatDoc.id)
-            .collection("messages")
-            .where("createdAtMs", "<", cutoff30d)
-        );
+      let chatCursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+      while (true) {
+        const chatsQuery: FirebaseFirestore.Query = chatCursor
+          ? db.collection("privateChats").startAfter(chatCursor).limit(100)
+          : db.collection("privateChats").limit(100);
+        const chatsSnap = await chatsQuery.get();
+        if (chatsSnap.empty) break;
+
+        for (const chatDoc of chatsSnap.docs) {
+          const messages = db.collection("privateChats").doc(chatDoc.id).collection("messages");
+          await Promise.all([
+            deleteQueryBatch(messages.where("createdAtMs", "<", cutoff30d)),
+            deleteQueryBatch(messages.where("createdAt", "<", cutoff30d)),
+            deleteQueryBatch(messages.where("timestamp", "<", cutoff30d)),
+            deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff30d))),
+          ]);
+        }
+
+        chatCursor = chatsSnap.docs[chatsSnap.docs.length - 1];
+        if (chatsSnap.size < 100) break;
       }
     } catch (err) {
       console.warn("Private chats retention cleanup warning:", err);
