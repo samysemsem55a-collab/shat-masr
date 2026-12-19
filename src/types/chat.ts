@@ -62,6 +62,7 @@ export interface User {
   xp?: number;
   vipStartedAt?: number;
   vipExpiresAt?: number;
+  vipActiveUntil?: number;
   vipDurationDays?: number;
   notificationPrefs?: {
     directMessages: boolean;
