@@ -807,14 +807,16 @@ export const scheduledRetentionCleanup = onSchedule(
       return totalDeleted;
     };
 
-    // Clean up the Realtime Database mirrors as well as Firestore.
-    // RTDB message writers store a numeric timestamp on every public/DM message.
-    const deleteExpiredRtdbChildren = async (rootPath: string, cutoff: number) => {
+    // Delete expired RTDB message children within each room/conversation node.
+    // Message trees are nested as messages/{roomId}/{messageId} and
+    // privateMessages/{convId}/{messageId}; querying the collection root would
+    // miss them because timestamps live on the message leaves.
+    const deleteExpiredRtdbMessages = async (messagePath: string, cutoff: number) => {
       let totalDeleted = 0;
       try {
         while (true) {
           const expiredSnap = await rtdbAdmin
-            .ref(rootPath)
+            .ref(messagePath)
             .orderByChild("timestamp")
             .endAt(cutoff)
             .limitToFirst(200)
@@ -823,7 +825,7 @@ export const scheduledRetentionCleanup = onSchedule(
 
           const updates: Record<string, null> = {};
           expiredSnap.forEach((child) => {
-            if (child.key) updates[`${rootPath}/${child.key}`] = null;
+            if (child.key) updates[`${messagePath}/${child.key}`] = null;
           });
           const deletedCount = Object.keys(updates).length;
           if (!deletedCount) break;
@@ -832,13 +834,10 @@ export const scheduledRetentionCleanup = onSchedule(
           if (deletedCount < 200) break;
         }
       } catch (err) {
-        console.warn(`RTDB retention cleanup warning (${rootPath}):`, err);
+        console.warn(`RTDB retention cleanup warning (${messagePath}):`, err);
       }
       return totalDeleted;
     };
-
-    await deleteExpiredRtdbChildren("messages", cutoff7d);
-    await deleteExpiredRtdbChildren("privateMessages", cutoff30d);
 
     // 1. Expired 24h stories
     await deleteQueryBatch(db.collection("stories").where("expiresAt", "<", now));
@@ -864,6 +863,7 @@ export const scheduledRetentionCleanup = onSchedule(
           await deleteQueryBatch(messages.where("createdAt", "<", cutoff7d));
           await deleteQueryBatch(messages.where("timestamp", "<", cutoff7d));
           await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff7d)));
+          await deleteExpiredRtdbMessages(`messages/${roomDoc.id}`, cutoff7d);
         }
 
         roomCursor = roomsSnap.docs[roomsSnap.docs.length - 1];
@@ -890,6 +890,7 @@ export const scheduledRetentionCleanup = onSchedule(
           await deleteQueryBatch(messages.where("createdAt", "<", cutoff30d));
           await deleteQueryBatch(messages.where("timestamp", "<", cutoff30d));
           await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff30d)));
+          await deleteExpiredRtdbMessages(`privateMessages/${chatDoc.id}`, cutoff30d);
         }
 
         chatCursor = chatsSnap.docs[chatsSnap.docs.length - 1];
