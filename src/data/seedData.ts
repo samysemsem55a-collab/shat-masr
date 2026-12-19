@@ -262,7 +262,7 @@ export function getOrCreateUser(): User {
 export const INITIAL_ROOMS: Room[] = [
   {
     id: 'room_egypt',
-    title: 'غرفة مصر 1 🇪🇬',
+    title: 'روم مصر',
     description: 'ملتقى شباب وبنات مصر - إسكندرية، القاهرة، الصعيد والقناة',
     subtext: 'دردشة كتابية، ضحك وفرفشة، ونقاشات ممتعة مع ولاد البلد وأحلى صحبة',
     category: 'egypt',
