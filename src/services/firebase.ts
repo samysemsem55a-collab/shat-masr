@@ -10574,98 +10574,63 @@ export function syncCumulativeVisitorsRealtime(
 ): () => void {
   void localBaseline; // Legacy argument retained for existing callers.
   let lastEmittedVal = -1;
-  let hasSeenVisitorsNode = false;
   let visitorRegistrationStarted = false;
+  let disposed = false;
 
-  const readPersistedFallback = (): number => {
-    try {
-      const values = [
-        localStorage.getItem('shat_masr_cumulative_visitors_v1'),
-        localStorage.getItem('shat_masr_cumulative_visitors')
-      ].map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0);
-      return values.length ? Math.floor(Math.max(...values)) : 0;
-    } catch {
-      return 0;
-    }
-  };
-
-  const emitCount = (count: number, source: string) => {
+  const emitCount = (count: number) => {
     const safeCount = Math.max(0, Math.floor(Number(count) || 0));
-    console.info('[Counters] source=' + source + ' rawCount=' + safeCount);
     if (safeCount === lastEmittedVal) return;
     lastEmittedVal = safeCount;
-    try {
-      localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount));
-      localStorage.setItem('shat_masr_cumulative_visitors', String(safeCount));
-    } catch {}
     onCountUpdate(safeCount);
   };
 
   if (!rtdb) {
-    emitCount(readPersistedFallback(), 'localStorage:fallback (RTDB unavailable)');
+    emitCount(0);
+    console.warn('[Counters] Realtime Database is unavailable; visitor total cannot be confirmed.');
     return () => {};
   }
+
+  const registerFirstVisit = () => {
+    if (!shouldIncrementThisSession || !visitToken || visitorRegistrationStarted || disposed) return;
+    visitorRegistrationStarted = true;
+    const ownVisitorRef = ref(rtdb!, 'visitors/' + visitToken);
+    rtdbRunTransaction(ownVisitorRef, (current) => {
+      if (current !== null && current !== undefined) return;
+      return {
+        visitorId: visitToken,
+        firstSeenAt: rtdbServerTimestamp(),
+        firstSeenAtMs: getServerNowMs()
+      };
+    }).catch((error) => {
+      visitorRegistrationStarted = false;
+      console.warn('[Counters] First-time visitor registration failed.', error);
+    });
+  };
 
   const visitorsRef = ref(rtdb, 'visitors');
   const unsubVisitors = onValue(
     visitorsRef,
     (snapshot) => {
       const raw = snapshot.val();
-      const nodeExists = snapshot.exists() && raw && typeof raw === 'object';
-      if (!nodeExists) {
-        // Preserve the cached display while the first device creates the shared
-        // visitors collection through its own atomic child transaction.
-        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors awaiting first record)');
-        if (shouldIncrementThisSession && visitToken && !visitorRegistrationStarted) {
-          visitorRegistrationStarted = true;
-          const ownVisitorRef = ref(rtdb, 'visitors/' + visitToken);
-          rtdbRunTransaction(ownVisitorRef, (current) => {
-            if (current !== null && current !== undefined) return;
-            return {
-              visitorId: visitToken,
-              firstSeenAt: rtdbServerTimestamp(),
-              firstSeenAtMs: getServerNowMs()
-            };
-          }).catch((error) => {
-            visitorRegistrationStarted = false;
-            console.warn('[Counters] first-visit registration failed at /visitors/' + visitToken, error);
-          });
-        }
-        return;
-      }
-
-      hasSeenVisitorsNode = true;
-      const entries = Object.entries(raw as Record<string, unknown>)
-        .filter(([, entry]) => entry !== null && entry !== undefined);
-      emitCount(entries.length, '/visitors');
-
-      // A persistent device token is written exactly once, including when the
-      // visitors collection is initially empty or missing. Reopens do not count again.
-      if (shouldIncrementThisSession && visitToken && !visitorRegistrationStarted) {
-        visitorRegistrationStarted = true;
-        const ownVisitorRef = ref(rtdb, 'visitors/' + visitToken);
-        rtdbRunTransaction(ownVisitorRef, (current) => {
-          if (current !== null && current !== undefined) return;
-          return {
-            visitorId: visitToken,
-            firstSeenAt: rtdbServerTimestamp(),
-            firstSeenAtMs: getServerNowMs()
-          };
-        }).catch((error) => {
-          visitorRegistrationStarted = false;
-          console.warn('[Counters] first-visit registration failed at /visitors/' + visitToken, error);
-        });
-      }
+      const entries = raw && typeof raw === 'object'
+        ? Object.entries(raw as Record<string, unknown>).filter(([visitorId, entry]) => {
+            if (!entry || typeof entry !== 'object') return false;
+            const record = entry as Record<string, unknown>;
+            return record.visitorId === visitorId && typeof record.firstSeenAtMs === 'number';
+          })
+        : [];
+      emitCount(entries.length);
+      // The stable device token is registered only if it has never been recorded.
+      // The RTDB transaction prevents duplicate counts across tabs and reconnects.
+      registerFirstVisit();
     },
     (error) => {
-      console.warn('[Counters] unable to read /visitors; using persisted fallback', error);
-      if (!hasSeenVisitorsNode) {
-        emitCount(readPersistedFallback(), 'localStorage:fallback (/visitors read error)');
-      }
+      console.warn('[Counters] Unable to read the authoritative /visitors total.', error);
     }
   );
 
   return () => {
+    disposed = true;
     unsubVisitors();
   };
 }
