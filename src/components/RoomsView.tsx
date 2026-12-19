@@ -1345,7 +1345,7 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                 onClick={() => {
                   onSelectRoom(room);
                 }}
-                className={`group relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${gradientTheme} border p-3 min-h-[104px] text-white shadow-sm hover:shadow-lg hover:brightness-105 active:scale-[0.99] transition-all flex flex-col justify-between gap-1.5 ${
+                className={`group relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${gradientTheme} border p-3 min-h-[124px] text-white shadow-sm hover:shadow-lg hover:brightness-105 active:scale-[0.99] transition-all flex flex-col justify-between gap-1.5 ${
                   isRoomPulsing ? 'ring-2 ring-amber-300/75 shadow-[0_6px_22px_rgba(251,191,36,0.28)]' : ''
                 }`}
               >
@@ -1362,6 +1362,14 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
                   aria-hidden="true"
                   className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/15 to-transparent pointer-events-none"
                 />
+                {isEgypt1 && (
+                  <motion.div
+                    aria-hidden="true"
+                    className="absolute inset-y-0 left-0 z-[1] w-[38%] -skew-x-12 bg-gradient-to-r from-transparent via-white/35 to-transparent pointer-events-none"
+                    animate={{ x: ['-160%', '420%'] }}
+                    transition={{ duration: 3.2, repeat: Infinity, repeatDelay: 1.1, ease: 'easeInOut' }}
+                  />
+                )}
 
                 <div className="relative z-10 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1393,8 +1401,8 @@ export const RoomsView: React.FC<RoomsViewProps> = React.memo(({
 
                   {/* Centered Enlarged & Raised Room Title + Live Typing */}
                   <div className="text-center px-1 pt-0 pb-1 -mt-1 sm:-mt-1.5 space-y-0.5">
-                    <h3 className="text-2xl sm:text-[28px] md:text-[32px] font-black leading-snug tracking-tight text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.65)] truncate">
-                      روم مصر 1
+                    <h3 className="text-[30px] sm:text-[34px] md:text-[38px] font-black leading-tight tracking-tight text-white drop-shadow-[0_3px_14px_rgba(0,0,0,0.75)] whitespace-nowrap">
+                      روم مصر
                     </h3>
                     <AnimatePresence mode="wait" initial={false}>
                       {roomTypingUsers.length > 0 ? (
