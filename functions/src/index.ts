@@ -827,12 +827,10 @@ export const scheduledRetentionCleanup = onSchedule(
 
         for (const roomDoc of roomsSnap.docs) {
           const messages = db.collection("rooms").doc(roomDoc.id).collection("messages");
-          await Promise.all([
-            deleteQueryBatch(messages.where("createdAtMs", "<", cutoff7d)),
-            deleteQueryBatch(messages.where("createdAt", "<", cutoff7d)),
-            deleteQueryBatch(messages.where("timestamp", "<", cutoff7d)),
-            deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff7d))),
-          ]);
+          await deleteQueryBatch(messages.where("createdAtMs", "<", cutoff7d));
+          await deleteQueryBatch(messages.where("createdAt", "<", cutoff7d));
+          await deleteQueryBatch(messages.where("timestamp", "<", cutoff7d));
+          await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff7d)));
         }
 
         roomCursor = roomsSnap.docs[roomsSnap.docs.length - 1];
@@ -855,12 +853,10 @@ export const scheduledRetentionCleanup = onSchedule(
 
         for (const chatDoc of chatsSnap.docs) {
           const messages = db.collection("privateChats").doc(chatDoc.id).collection("messages");
-          await Promise.all([
-            deleteQueryBatch(messages.where("createdAtMs", "<", cutoff30d)),
-            deleteQueryBatch(messages.where("createdAt", "<", cutoff30d)),
-            deleteQueryBatch(messages.where("timestamp", "<", cutoff30d)),
-            deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff30d))),
-          ]);
+          await deleteQueryBatch(messages.where("createdAtMs", "<", cutoff30d));
+          await deleteQueryBatch(messages.where("createdAt", "<", cutoff30d));
+          await deleteQueryBatch(messages.where("timestamp", "<", cutoff30d));
+          await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff30d)));
         }
 
         chatCursor = chatsSnap.docs[chatsSnap.docs.length - 1];
