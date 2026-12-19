@@ -441,6 +441,20 @@ export default function App() {
   // server-confirmed Firestore counter, never by a device-local cached value.
   const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(0);
 
+  // Count first-time visitors independently of profile onboarding and live presence.
+  // Paid members still subscribe to the shared total but do not add a visitor record.
+  useEffect(() => {
+    const countThisDevice = !isPaidMembershipRole(currentUser.role);
+    return syncCumulativeVisitorsRealtime(
+      deviceId,
+      countThisDevice,
+      0,
+      (count) => {
+        setCumulativeVisitorsCount(Math.max(0, Math.floor(Number(count) || 0)));
+      }
+    );
+  }, [deviceId, currentUser.role]);
+
   const [rooms, setRooms] = useState<Room[]>(() => {
     const hydrateRoomBg = (list: Room[]) =>
       list.map(r => {
@@ -1657,19 +1671,6 @@ export default function App() {
       syncMergedGlobalPresence();
     });
 
-    // Durable unique-visitor counting: Firestore transaction creates one device record
-    // and increments the shared total exactly once, across tabs, reconnects and server restarts.
-    const unsubVisitorsCount = syncCumulativeVisitorsRealtime(
-      deviceId,
-      true,
-      cumulativeVisitorsCount,
-      (count) => {
-        const safeCount = Math.max(0, Math.floor(Number(count) || 0));
-        setCumulativeVisitorsCount(safeCount);
-        try { localStorage.setItem('shat_masr_cumulative_visitors_v1', String(safeCount)); } catch {}
-      }
-    );
-
     // Automatically re-register user, room, and Firestore/RTDB presence on socket reconnect
     const unsubReconnect = realtimeSocket.subscribeToReconnectSuccess(() => {
       const me = currentUserRef.current;
@@ -2064,7 +2065,6 @@ export default function App() {
       clearTimeout(usersDirSafetyTimer);
       unsubFirestorePresence();
       unsubWsGlobalPresence();
-      unsubVisitorsCount();
       unsubRegisteredUsers();
       unsubRoomOnlineCounts();
       unsubCreatedRooms();
