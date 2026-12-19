@@ -807,36 +807,41 @@ export const scheduledRetentionCleanup = onSchedule(
       return totalDeleted;
     };
 
-    // Delete expired RTDB message children within each room/conversation node.
-    // Message trees are nested as messages/{roomId}/{messageId} and
-    // privateMessages/{convId}/{messageId}; querying the collection root would
-    // miss them because timestamps live on the message leaves.
+    // Walk every RTDB room/conversation key independently of Firestore parent docs.
+    // This also cleans legacy RTDB-only chats that no longer have a Firestore parent.
     const deleteExpiredRtdbMessages = async (messagePath: string, cutoff: number) => {
       let totalDeleted = 0;
       try {
         while (true) {
-          const expiredSnap = await rtdbAdmin
-            .ref(messagePath)
-            .orderByChild("timestamp")
-            .endAt(cutoff)
-            .limitToFirst(200)
-            .once("value");
+          const expiredSnap = await rtdbAdmin.ref(messagePath).orderByChild("timestamp").endAt(cutoff).limitToFirst(200).once("value");
           if (!expiredSnap.exists()) break;
-
           const updates: Record<string, null> = {};
-          expiredSnap.forEach((child) => {
-            if (child.key) updates[`${messagePath}/${child.key}`] = null;
-          });
+          expiredSnap.forEach((child) => { if (child.key) updates[`${messagePath}/${child.key}`] = null; });
           const deletedCount = Object.keys(updates).length;
           if (!deletedCount) break;
           await rtdbAdmin.ref().update(updates);
           totalDeleted += deletedCount;
           if (deletedCount < 200) break;
         }
-      } catch (err) {
-        console.warn(`RTDB retention cleanup warning (${messagePath}):`, err);
-      }
+      } catch (err) { console.warn(`RTDB retention cleanup warning (${messagePath}):`, err); }
       return totalDeleted;
+    };
+
+    const cleanupRtdbMessageTree = async (rootPath: string, cutoff: number) => {
+      let cursor: string | undefined;
+      try {
+        while (true) {
+          let query = rtdbAdmin.ref(rootPath).orderByKey();
+          if (cursor) query = query.startAfter(cursor);
+          const page = await query.limitToFirst(100).once("value");
+          if (!page.exists()) break;
+          const keys: string[] = [];
+          page.forEach((child) => { if (child.key) keys.push(child.key); });
+          for (const key of keys) await deleteExpiredRtdbMessages(`${rootPath}/${key}`, cutoff);
+          if (keys.length < 100) break;
+          cursor = keys[keys.length - 1];
+        }
+      } catch (err) { console.warn(`RTDB retention tree warning (${rootPath}):`, err); }
     };
 
     // 1. Expired 24h stories
@@ -863,7 +868,6 @@ export const scheduledRetentionCleanup = onSchedule(
           await deleteQueryBatch(messages.where("createdAt", "<", cutoff7d));
           await deleteQueryBatch(messages.where("timestamp", "<", cutoff7d));
           await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff7d)));
-          await deleteExpiredRtdbMessages(`messages/${roomDoc.id}`, cutoff7d);
         }
 
         roomCursor = roomsSnap.docs[roomsSnap.docs.length - 1];
@@ -890,7 +894,6 @@ export const scheduledRetentionCleanup = onSchedule(
           await deleteQueryBatch(messages.where("createdAt", "<", cutoff30d));
           await deleteQueryBatch(messages.where("timestamp", "<", cutoff30d));
           await deleteQueryBatch(messages.where("createdAt", "<", admin.firestore.Timestamp.fromMillis(cutoff30d)));
-          await deleteExpiredRtdbMessages(`privateMessages/${chatDoc.id}`, cutoff30d);
         }
 
         chatCursor = chatsSnap.docs[chatsSnap.docs.length - 1];
@@ -899,6 +902,10 @@ export const scheduledRetentionCleanup = onSchedule(
     } catch (err) {
       console.warn("Private chats retention cleanup warning:", err);
     }
+
+    // 5. RTDB message trees, including records without Firestore parent documents.
+    await cleanupRtdbMessageTree("messages", cutoff7d);
+    await cleanupRtdbMessageTree("privateMessages", cutoff30d);
 
     // 5. Old transaction logs (> 90 days)
     await deleteQueryBatch(db.collection("transactions").where("createdAt", "<", cutoff90d));
