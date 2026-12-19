@@ -663,9 +663,14 @@ export const paymobWebhook = onRequest(async (req, res) => {
     return;
   }
 
-  const hmacSecret = process.env.PAYMOB_HMAC_SECRET || "PAYMOB_HMAC_SECRET_SAMPLE";
-  const body = req.body;
-  const obj = body.obj || body;
+  const hmacSecret = String(process.env.PAYMOB_HMAC_SECRET || "").trim();
+  if (!hmacSecret || hmacSecret.toLowerCase().includes("sample")) {
+    console.error("Paymob webhook rejected: PAYMOB_HMAC_SECRET is not configured with a real secret.");
+    res.status(503).send("Payment webhook is not configured");
+    return;
+  }
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const obj = body.obj && typeof body.obj === "object" ? body.obj : body;
 
   try {
     const hmacKeys = [
@@ -706,59 +711,78 @@ export const paymobWebhook = onRequest(async (req, res) => {
       .update(concatenatedString)
       .digest("hex");
 
-    const providedHmac = req.query.hmac as string;
+    const providedHmac = typeof req.query.hmac === "string" ? req.query.hmac.trim().toLowerCase() : "";
+    const expectedHmacBuffer = Buffer.from(calculatedHmac, "hex");
+    const providedHmacBuffer = /^[a-f0-9]{128}$/.test(providedHmac)
+      ? Buffer.from(providedHmac, "hex")
+      : Buffer.alloc(0);
 
-    if (providedHmac && calculatedHmac !== providedHmac) {
-      console.warn("HMAC verification failed for Paymob transaction");
+    if (
+      providedHmacBuffer.length !== expectedHmacBuffer.length ||
+      !crypto.timingSafeEqual(expectedHmacBuffer, providedHmacBuffer)
+    ) {
+      console.warn("HMAC verification failed or was missing for Paymob transaction");
       res.status(400).send("Invalid HMAC Signature");
       return;
     }
 
     const isSuccess = obj.success === true || obj.success === "true";
     const orderData = obj.order || {};
-    const userId = orderData.shipping_data?.extra_description || obj.merchant_order_id;
-    const amountEgp = (obj.amount_cents || 0) / 100;
+    const userId = String(orderData.shipping_data?.extra_description || obj.merchant_order_id || "").trim();
+    const paymentId = String(obj.id || "").trim();
+    const amountEgp = Number(obj.amount_cents || 0) / 100;
 
     if (isSuccess && userId) {
+      if (!paymentId || !Number.isFinite(amountEgp) || amountEgp <= 0) {
+        res.status(400).send("Invalid payment reference or amount");
+        return;
+      }
+
       const userRef = db.collection("users").doc(userId);
+      const transactionRef = db.collection("transactions").doc(`paymob_${paymentId}`);
+      const now = Date.now();
+      const userUpdates: Record<string, unknown> = {};
 
       if (amountEgp >= 350) {
-        await userRef.update({
-          coins: admin.firestore.FieldValue.increment(10000),
-          earningsEgp: admin.firestore.FieldValue.increment(0),
-        });
+        userUpdates.coins = admin.firestore.FieldValue.increment(10000);
+        userUpdates.earningsEgp = admin.firestore.FieldValue.increment(0);
       } else if (amountEgp >= 200) {
-        await userRef.update({
-          coins: admin.firestore.FieldValue.increment(5000),
-        });
+        userUpdates.coins = admin.firestore.FieldValue.increment(5000);
       } else if (amountEgp >= 50) {
-        await userRef.update({
-          coins: admin.firestore.FieldValue.increment(1000),
-        });
+        userUpdates.coins = admin.firestore.FieldValue.increment(1000);
       }
 
       if (amountEgp === 300) {
-        await userRef.update({
-          role: "vip_diamond",
-          vipBadge: "Super VIP سوبر ملكي",
-          vipActiveUntil: Date.now() + 30 * 24 * 60 * 60 * 1000,
-        });
+        userUpdates.role = "vip_diamond";
+        userUpdates.vipBadge = "Super VIP سوبر ملكي";
+        userUpdates.vipActiveUntil = now + 30 * 24 * 60 * 60 * 1000;
       } else if (amountEgp === 150) {
-        await userRef.update({
-          role: "vip_silver",
-          vipBadge: "VIP فضي",
-          vipActiveUntil: Date.now() + 30 * 24 * 60 * 60 * 1000,
-        });
+        userUpdates.role = "vip_silver";
+        userUpdates.vipBadge = "VIP فضي";
+        userUpdates.vipActiveUntil = now + 30 * 24 * 60 * 60 * 1000;
       }
 
-      await db.collection("transactions").add({
+      const transactionData = {
         userId,
         amountEgp,
-        transactionId: obj.id,
+        transactionId: paymentId,
         status: "success",
         paymentMethod: obj.source_data?.type || "paymob",
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+
+      const processed = await db.runTransaction(async (tx) => {
+        const existingPayment = await tx.get(transactionRef);
+        if (existingPayment.exists) return false;
+        const userSnap = await tx.get(userRef);
+        if (!userSnap.exists) throw new Error("Paymob payment references an unknown user");
+        if (Object.keys(userUpdates).length > 0) tx.update(userRef, userUpdates);
+        tx.set(transactionRef, transactionData);
+        return true;
       });
+
+      res.status(200).json({ success: true, received: true, duplicate: !processed });
+      return;
     }
 
     res.status(200).json({ success: true, received: true });
