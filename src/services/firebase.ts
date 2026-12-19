@@ -85,7 +85,7 @@ import {
   setServerTimeOffsetMs,
   getServerNowMs
 } from '../utils/presenceStatus';
-import { isPaidMembershipRole } from '../utils/userRanks';
+import { isStrictPaidVipRole } from '../utils/userRanks';
 import {
   encryptChatText,
   decryptChatText,
@@ -10573,16 +10573,31 @@ export function syncCumulativeVisitorsRealtime(
   onCountUpdate: (highestCount: number) => void
 ): () => void {
   void localBaseline; // Legacy argument retained for existing callers.
-  let lastEmittedVal = -1;
+  const VISITOR_COUNT_CACHE_KEY = 'shat_masr_cumulative_visitors_count';
+  let lastEmittedVal = 0;
   let visitorRegistrationStarted = false;
   let disposed = false;
 
+  // Keep the last confirmed cumulative value through temporary empty snapshots,
+  // reconnects, and permission/read interruptions. This cache never increments
+  // the authoritative count; it only prevents a previously confirmed total
+  // from being visually reset on this device.
+  try {
+    const cached = Number(localStorage.getItem(VISITOR_COUNT_CACHE_KEY));
+    if (Number.isFinite(cached) && cached > 0) lastEmittedVal = Math.floor(cached);
+  } catch {}
+
   const emitCount = (count: number) => {
-    const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+    const candidate = Math.max(0, Math.floor(Number(count) || 0));
+    const safeCount = Math.max(lastEmittedVal, candidate);
     if (safeCount === lastEmittedVal) return;
     lastEmittedVal = safeCount;
+    try { localStorage.setItem(VISITOR_COUNT_CACHE_KEY, String(safeCount)); } catch {}
     onCountUpdate(safeCount);
   };
+
+  // Hydrate the UI from the last confirmed value before the server listener responds.
+  onCountUpdate(lastEmittedVal);
 
   if (!rtdb) {
     emitCount(0);
@@ -10796,14 +10811,14 @@ export function subscribeToRegisteredUsersCount(
     const allUsers = Array.from(combined.values());
     const hasFirestoreDirectory = fsHasServer || rtdbHasServer;
     const normalizedOwnerEmail = PRIMARY_OWNER_EMAIL.toLowerCase().trim();
-    const upgradedUsers = allUsers.filter((u) => {
-      if (!u || !u.id) return false;
+    const upgradedUsers = allUsers.flatMap((u) => {
+      if (!u || !u.id) return [];
       const isGuestRec =
         u.role === 'guest' ||
         Boolean(u.isGuest) ||
         u.authProvider === 'guest' ||
         String(u.id).startsWith('guest_');
-      if (isGuestRec) return false;
+      if (isGuestRec) return [];
 
       const userEmail = String((u as any).email || '').toLowerCase().trim();
       let effectiveRole =
@@ -10817,9 +10832,12 @@ export function subscribeToRegisteredUsersCount(
       if (String(effectiveRole || '').startsWith('vip_') && exp > 0 && exp <= nowMs) {
         effectiveRole = 'member';
       }
-      u.role = effectiveRole as User['role'];
 
-      return isPaidMembershipRole(effectiveRole);
+      // The header's members counter is strictly paid VIP memberships.
+      // Owner/admin privileges are not paid memberships and must not inflate it.
+      return isStrictPaidVipRole(effectiveRole)
+        ? [{ ...u, role: effectiveRole as User['role'] }]
+        : [];
     });
 
     const registeredUsers = allUsers.filter((u) => {
