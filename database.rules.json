@@ -182,7 +182,7 @@
     "visitors": {
       ".read": true,
       "$visitorId": {
-        ".write": "auth != null && !data.exists()",
+        ".write": "!data.exists()",
         ".validate": "newData.hasChildren(['visitorId', 'firstSeenAtMs']) && newData.child('visitorId').isString() && newData.child('visitorId').val() === $visitorId && newData.child('firstSeenAtMs').isNumber()"
       }
     },
