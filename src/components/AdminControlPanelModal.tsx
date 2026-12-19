@@ -87,12 +87,8 @@ import { toast } from '../utils/appToast';
 
 const ROLE_OPTIONS: Array<{ value: UserRole; label: string; badge: string }> = [
   { value: 'guest', label: 'زائر', badge: '' },
-  { value: 'member', label: 'عضو (جوجل)', badge: '' },
-  { value: 'vip_bronze', label: '🥉 برونزي VIP', badge: '🥉 برونزي VIP' },
-  { value: 'vip_silver', label: '🥈 فضي VIP', badge: '🥈 فضي VIP' },
-  { value: 'vip_gold', label: '👑 ذهبي VIP', badge: '👑 ذهبي VIP' },
-  { value: 'vip_diamond', label: '💎 ماسي VIP', badge: '💎 ماسي VIP' },
-  { value: 'admin', label: 'مشرف عام 🛡️', badge: 'مشرف عام 🛡️' },
+  { value: 'member', label: 'عضو', badge: '' },
+  { value: 'admin', label: 'مشرف 🛡️', badge: 'مشرف' },
 ];
 
 export type AdminPanelTab =
