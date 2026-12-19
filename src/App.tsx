@@ -441,10 +441,10 @@ export default function App() {
   // server-confirmed Firestore counter, never by a device-local cached value.
   const [cumulativeVisitorsCount, setCumulativeVisitorsCount] = useState<number>(0);
 
-  // Count first-time visitors independently of profile onboarding and live presence.
-  // Paid members still subscribe to the shared total but do not add a visitor record.
+  // Every first-time app visitor is counted once, including paid members and staff.
+  // The stable device token and RTDB transaction prevent repeat counts on later visits.
   useEffect(() => {
-    const countThisDevice = !isPaidMembershipRole(currentUser.role);
+    const countThisDevice = true;
     return syncCumulativeVisitorsRealtime(
       deviceId,
       countThisDevice,
