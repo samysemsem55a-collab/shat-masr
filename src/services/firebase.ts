@@ -10839,7 +10839,7 @@ export function subscribeToRegisteredUsersCount(
     const nextCount = hasFirestoreDirectory ? upgradedUsers.length : 0;
     lastCount = nextCount;
     console.info('[Counters] source=/users paidVipCount=' + nextCount + ' rawUsers=' + rtdbRawUsersCount);
-    onUpdate(nextCount, upgradedUsers, allUsers, rtdbHasServer);
+    onUpdate(nextCount, upgradedUsers, allUsers, hasFirestoreDirectory);
   };
 
   const unsubFs = subscribeSharedFirestoreUsers((usersMap, meta) => {
