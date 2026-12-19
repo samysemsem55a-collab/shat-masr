@@ -277,8 +277,8 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   }
 }
 
-export const PUBLIC_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-export const DM_MESSAGE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+export const PUBLIC_MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const DM_MESSAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const FORUM_POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const STORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const ATTACHMENT_MEDIA_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
