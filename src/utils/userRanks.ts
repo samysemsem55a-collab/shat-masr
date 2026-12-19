@@ -63,49 +63,49 @@ export interface RankFrameTheme {
 
 export const RANK_FRAME_THEMES: Record<RankTierKey, RankFrameTheme> = {
   owner: {
-    gradient: 'conic-gradient(from 0deg, #09090b, #d97706, #ffd700, #fff7cc, #b45309, #09090b)',
+    gradient: 'conic-gradient(from 0deg, #09090b 0%, #7c2d12 9%, #f59e0b 18%, #fff1a8 27%, #b45309 39%, #ffdf70 50%, #713f12 62%, #fbbf24 76%, #fff7cc 88%, #09090b 100%)',
     innerRing: '#ffd700',
-    glowRgba: 'rgba(255, 215, 0, 0.72)',
+    glowRgba: 'rgba(255, 190, 45, 0.88)',
     badgeIcon: '👑',
     badgeBgClass: 'bg-gradient-to-br from-amber-300 via-yellow-500 to-amber-700 text-slate-950 border-amber-100',
     animatedShimmer: true,
   },
   admin: {
-    gradient: 'conic-gradient(from 0deg, #0d47a1, #42a5f5, #ffffff, #1976d2, #0d47a1)',
+    gradient: 'conic-gradient(from 0deg, #071a3d 0%, #075985 13%, #7dd3fc 25%, #ffffff 34%, #2563eb 47%, #0c4a6e 61%, #93c5fd 76%, #1e3a8a 89%, #071a3d 100%)',
     innerRing: '#42a5f5',
-    glowRgba: 'rgba(66, 165, 245, 0.58)',
+    glowRgba: 'rgba(56, 189, 248, 0.78)',
     badgeIcon: '🛡️',
     badgeBgClass: 'bg-gradient-to-br from-blue-900 via-sky-500 to-indigo-700 text-white border-sky-200',
     animatedShimmer: true,
   },
   vip_diamond: {
-    gradient: 'conic-gradient(from 0deg, #00e5ff, #ffffff, #b3e5fc, #00b8d4, #00e5ff)',
+    gradient: 'conic-gradient(from 0deg, #083344 0%, #22d3ee 14%, #ffffff 25%, #a5f3fc 38%, #0891b2 50%, #ecfeff 63%, #67e8f9 77%, #155e75 89%, #083344 100%)',
     innerRing: '#00e5ff',
-    glowRgba: 'rgba(0, 229, 255, 0.62)',
+    glowRgba: 'rgba(34, 211, 238, 0.82)',
     badgeIcon: '💎',
     badgeBgClass: 'bg-gradient-to-br from-cyan-400 via-sky-200 to-cyan-600 text-slate-950 border-white',
     animatedShimmer: true,
   },
   vip_gold: {
-    gradient: 'conic-gradient(from 0deg, #ffd700, #fff8dc, #b8860b, #facc15, #ffd700)',
+    gradient: 'conic-gradient(from 0deg, #713f12 0%, #facc15 13%, #fff7cc 25%, #d97706 38%, #fef08a 50%, #a16207 64%, #fde68a 78%, #92400e 90%, #713f12 100%)',
     innerRing: '#ffd700',
-    glowRgba: 'rgba(255, 215, 0, 0.56)',
+    glowRgba: 'rgba(245, 158, 11, 0.76)',
     badgeIcon: '⭐',
     badgeBgClass: 'bg-gradient-to-br from-yellow-300 via-amber-500 to-yellow-700 text-slate-950 border-amber-100',
     animatedShimmer: true,
   },
   vip_silver: {
-    gradient: 'conic-gradient(from 0deg, #94a3b8, #ffffff, #64748b, #e2e8f0, #94a3b8)',
+    gradient: 'conic-gradient(from 0deg, #334155 0%, #f8fafc 15%, #94a3b8 28%, #ffffff 40%, #64748b 53%, #e2e8f0 66%, #475569 79%, #f8fafc 91%, #334155 100%)',
     innerRing: '#e2e8f0',
-    glowRgba: 'rgba(203, 213, 225, 0.56)',
+    glowRgba: 'rgba(226, 232, 240, 0.78)',
     badgeIcon: '🥈',
     badgeBgClass: 'bg-gradient-to-br from-slate-200 via-white to-slate-400 text-slate-900 border-white',
     animatedShimmer: true,
   },
   vip_bronze: {
-    gradient: 'conic-gradient(from 0deg, #8c5a2b, #ffd194, #cd7f32, #fb923c, #8c5a2b)',
+    gradient: 'conic-gradient(from 0deg, #431407 0%, #fdba74 14%, #9a3412 27%, #ffedd5 39%, #c2410c 52%, #7c2d12 65%, #fed7aa 78%, #b45309 90%, #431407 100%)',
     innerRing: '#cd7f32',
-    glowRgba: 'rgba(205, 127, 50, 0.55)',
+    glowRgba: 'rgba(217, 119, 6, 0.76)',
     badgeIcon: '🥉',
     badgeBgClass: 'bg-gradient-to-br from-amber-700 via-orange-400 to-amber-900 text-white border-amber-200',
     animatedShimmer: true,
@@ -137,17 +137,17 @@ export interface UsernameOrnaments {
 export function getUsernameOrnaments(role?: UserRole | string): UsernameOrnaments {
   switch (role) {
     case 'owner':
-      return { prefix: '👑 ', suffix: ' ✦', wrapperClass: 'font-black tracking-tight' };
+      return { prefix: '♛ ', suffix: ' ✦', wrapperClass: 'font-black tracking-tight owner-chat-text-shimmer' };
     case 'admin':
-      return { prefix: '🛡️ ', suffix: ' ✧', wrapperClass: 'font-black' };
+      return { prefix: '✦ ', suffix: ' 🛡', wrapperClass: 'font-black featured-name-shimmer featured-shimmer-admin' };
     case 'vip_diamond':
-      return { prefix: '💎 ', suffix: ' ❄️', wrapperClass: 'font-black' };
+      return { prefix: '◆ ', suffix: ' ❄', wrapperClass: 'font-black featured-name-shimmer featured-shimmer-diamond' };
     case 'vip_gold':
-      return { prefix: '⭐ ', suffix: ' ✨', wrapperClass: 'font-black' };
+      return { prefix: '✧ ', suffix: ' ✨', wrapperClass: 'font-black featured-name-shimmer featured-shimmer-gold' };
     case 'vip_silver':
-      return { prefix: '🥈 ', suffix: '', wrapperClass: 'font-extrabold' };
+      return { prefix: '◇ ', suffix: '', wrapperClass: 'font-extrabold featured-name-shimmer featured-shimmer-silver' };
     case 'vip_bronze':
-      return { prefix: '🥉 ', suffix: '', wrapperClass: 'font-extrabold' };
+      return { prefix: '◈ ', suffix: '', wrapperClass: 'font-extrabold featured-name-shimmer featured-shimmer-bronze' };
     case 'member':
       return { prefix: '', suffix: '', wrapperClass: 'font-bold' };
     default:
