@@ -2044,6 +2044,10 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
   // Start voice record with cross-browser MIME detection (iOS Safari + Android Chrome)
   const handleStartVoiceRecord = async () => {
+    if (isUserBannedNow || currentUser.isMuted) {
+      toast.warning('غير مسموح بإرسال رسائل صوتية أثناء الكتم أو الحظر');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioStreamRef.current = stream;
@@ -2082,6 +2086,19 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
 
   // Stop voice record & send
   const handleStopVoiceRecordAndSend = () => {
+    if (isUserBannedNow || currentUser.isMuted) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach((track) => track.stop());
+        audioStreamRef.current = null;
+      }
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+      toast.warning('تم إيقاف التسجيل — لا يمكن إرسال رسائل صوتية أثناء الكتم أو الحظر');
+      return;
+    }
     const recorder = mediaRecorderRef.current;
     const duration = recordingSeconds || 3;
 
