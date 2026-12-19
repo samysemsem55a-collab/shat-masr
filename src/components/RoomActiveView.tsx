@@ -1504,7 +1504,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     const loadedPublicCount =
       uniqueMessages.filter(
         (m) => m.type !== 'system_welcome' && m.type !== 'join' && !m.id?.startsWith('room_img_')
-      ).length + optimisticRoomImages.length;
+      ).length;
     if (trueRoomPublicMsgCount !== null) {
       return Math.max(trueRoomPublicMsgCount + optimisticRoomImages.length, loadedPublicCount);
     }
