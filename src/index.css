@@ -1988,3 +1988,92 @@ html.dark .owner-chat-text-shimmer {
   .public-room-sender-name { font-size: 15px; }
   .public-room-message-copy { font-size: 15.5px; line-height: 1.78; }
 }
+
+/* Shat Masr public room: crisp premium beach-chat presentation */
+.public-room-header {
+  min-height: 82px;
+  padding-top: max(env(safe-area-inset-top, 0px), 8px) !important;
+  padding-bottom: 10px !important;
+  background: linear-gradient(110deg, rgba(237, 226, 255, .98), rgba(247, 240, 255, .97) 52%, rgba(255, 244, 219, .98)) !important;
+  border-bottom: 1px solid rgba(124, 91, 190, .22);
+  box-shadow: 0 4px 18px rgba(46, 35, 92, .12);
+}
+.public-room-title {
+  font-family: 'Cairo', 'Tajawal', sans-serif;
+  font-size: clamp(19px, 4.8vw, 23px) !important;
+  line-height: 1.35 !important;
+  font-weight: 1000 !important;
+  color: #171044 !important;
+  text-shadow: 0 1px 0 rgba(255,255,255,.95), 0 2px 5px rgba(36, 24, 83, .16) !important;
+  overflow: visible;
+  white-space: normal;
+}
+.public-room-header button,
+.public-room-header span {
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-msg-row {
+  background: rgba(255, 255, 255, .80) !important;
+  border: 1px solid rgba(255, 255, 255, .88);
+  border-radius: 18px !important;
+  padding: 7px 7px 7px 9px !important;
+  margin-top: 6px !important;
+  box-shadow: 0 2px 9px rgba(15, 23, 42, .10);
+  backdrop-filter: blur(5px) saturate(1.08);
+  -webkit-backdrop-filter: blur(5px) saturate(1.08);
+}
+.chat-msg-row .public-room-name-button {
+  font-size: 17px !important;
+  line-height: 1.55 !important;
+  font-weight: 1000 !important;
+  color: inherit;
+  text-shadow: 0 1px 0 rgba(255,255,255,.98), 0 2px 4px rgba(15,23,42,.20) !important;
+}
+.chat-msg-row .public-room-sender-name {
+  font-family: 'Cairo', 'Tajawal', sans-serif !important;
+  font-size: 17px !important;
+  line-height: 1.55 !important;
+  font-weight: 1000 !important;
+  -webkit-text-stroke: .22px currentColor;
+  text-shadow: 0 1px 0 rgba(255,255,255,.98), 0 2px 4px rgba(15,23,42,.22) !important;
+  filter: none !important;
+}
+.chat-msg-row .public-room-message-copy {
+  display: inline;
+  font-family: 'Cairo', 'Tajawal', sans-serif !important;
+  font-size: 17px !important;
+  line-height: 1.8 !important;
+  font-weight: 800 !important;
+  color: #101827 !important;
+  background: rgba(255,255,255,.94) !important;
+  border: 1px solid rgba(226,232,240,.82);
+  border-radius: 11px !important;
+  padding: 2px 7px !important;
+  text-shadow: none !important;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.chat-msg-row .room-message-owner-text.public-room-message-copy {
+  color: #172554 !important;
+}
+.chat-msg-row .room-message-text-dark.public-room-message-copy {
+  color: #fff !important;
+  background: rgba(15,23,42,.88) !important;
+  border-color: rgba(255,255,255,.20);
+}
+.chat-msg-row.chat-dark-bg {
+  background: rgba(15,23,42,.78) !important;
+  border-color: rgba(255,255,255,.18);
+}
+.chat-msg-row.chat-dark-bg .public-room-name-button,
+.chat-msg-row.chat-dark-bg .public-room-sender-name {
+  text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.85) !important;
+}
+@media (max-width: 640px) {
+  .public-room-header { min-height: 82px; }
+  .public-room-title { font-size: 20px !important; }
+  .chat-msg-row .public-room-name-button,
+  .chat-msg-row .public-room-sender-name { font-size: 17px !important; }
+  .chat-msg-row .public-room-message-copy { font-size: 17px !important; line-height: 1.8 !important; }
+}
+
