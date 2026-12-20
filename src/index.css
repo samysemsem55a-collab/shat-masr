@@ -2079,355 +2079,153 @@ html.dark .owner-chat-text-shimmer {
 
 
 
-/* Final public-room contrast correction: keep premium gold readable on light cards. */
-.public-room-sender-name {
-  font-size: 16px;
-  -webkit-text-stroke: .28px currentColor;
-  text-shadow: 0 1px 1px rgba(255,255,255,.98), 0 1px 2px rgba(15,23,42,.42);
-  filter: none;
-}
-.owner-chat-text-shimmer {
-  background-image: linear-gradient(100deg, #78350f 0%, #b45309 24%, #f59e0b 50%, #92400e 76%, #78350f 100%);
-  text-shadow: 0 1px 1px rgba(255,255,255,.9), 0 1px 2px rgba(15,23,42,.35);
-}
-html.dark .owner-chat-text-shimmer {
-  background-image: linear-gradient(100deg, #fbbf24 0%, #fff7cc 24%, #f59e0b 50%, #ffffff 76%, #fbbf24 100%);
-}
 
 
-/* Compact, text-first public room: remove message cards and improve legibility. */
-.public-room-header {
-  min-height: 58px !important;
-  padding-top: max(env(safe-area-inset-top, 0px), 4px) !important;
-  padding-bottom: 5px !important;
-  box-shadow: 0 2px 10px rgba(46,35,92,.09) !important;
-}
-.public-room-title {
-  font-size: clamp(17px, 4.2vw, 20px) !important;
-  line-height: 1.2 !important;
-}
-.chat-msg-row,
-.chat-msg-row.chat-dark-bg {
-  background: transparent !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  padding: 3px 4px !important;
-  margin-top: 3px !important;
-}
-.chat-msg-row .public-room-name-button,
-.chat-msg-row .public-room-sender-name {
-  font-size: 14px !important;
-  line-height: 1.4 !important;
-  font-weight: 900 !important;
-}
-.chat-msg-row .public-room-message-copy,
-.chat-msg-row .public-room-message-copy.room-message-text-light,
-.chat-msg-row .public-room-message-copy.room-message-text-dark,
-.chat-msg-row .public-room-message-copy.room-message-owner-text {
-  display: inline;
-  font-size: 14px !important;
-  line-height: 1.55 !important;
-  font-weight: 700 !important;
-  background: transparent !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  text-shadow: 0 1px 2px rgba(255,255,255,.95), 0 0 1px rgba(255,255,255,.9) !important;
-  -webkit-text-fill-color: currentColor;
-}
-.chat-msg-row .room-message-text-dark.public-room-message-copy {
-  color: #fff !important;
-  text-shadow: 0 1px 2px rgba(0,0,0,.98) !important;
-}
-.chat-msg-row .room-message-owner-text.public-room-message-copy {
-  color: #78350f !important;
-  text-shadow: 0 1px 2px rgba(255,255,255,.95) !important;
-}
-@media (max-width: 640px) {
-  .public-room-header { min-height: 58px !important; }
-  .public-room-title { font-size: 18px !important; }
-  .chat-msg-row .public-room-name-button,
-  .chat-msg-row .public-room-sender-name { font-size: 14px !important; }
-  .chat-msg-row .public-room-message-copy { font-size: 14px !important; line-height: 1.55 !important; }
-}
-
-
-/* Stable one-line compact mobile room header */
+/* Single source of truth for the public-room mobile layout. */
 .public-room-header {
   box-sizing: border-box !important;
-  min-height: 0 !important;
-  height: 68px !important;
-  max-height: 68px !important;
-  padding: 6px 8px !important;
-  gap: 8px !important;
-  align-items: center !important;
-  overflow: hidden !important;
-}
-.public-room-header > div:first-child {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  gap: 6px !important;
-  overflow: hidden !important;
-}
-.public-room-header > div:first-child > div {
-  min-width: 0 !important;
-}
-.public-room-header .public-room-title {
-  display: block !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  font-size: 17px !important;
-  line-height: 1.2 !important;
-  max-width: 100% !important;
-}
-.public-room-header > div:last-child {
-  flex: 0 0 auto !important;
-  margin-right: 0 !important;
-  gap: 4px !important;
-}
-.public-room-header > div:last-child button {
-  width: 30px !important;
-  height: 30px !important;
-  min-width: 30px !important;
-  border-radius: 10px !important;
-}
-.public-room-header > div:first-child button,
-.public-room-header > div:first-child span {
-  flex-shrink: 0 !important;
-}
-@media (max-width: 640px) {
-  .public-room-header {
-    height: 64px !important;
-    max-height: 64px !important;
-    padding: 5px 7px !important;
-  }
-  .public-room-header .public-room-title { font-size: 16px !important; }
-  .public-room-header > div:first-child > div > div:last-child { margin-top: 2px !important; }
-}
-
-
-/* Final mobile header balance: title and online count share one compact row. */
-.public-room-header {
-  height: 54px !important;
-  min-height: 54px !important;
-  max-height: 54px !important;
-  padding: 3px 6px !important;
-  gap: 5px !important;
-}
-.public-room-header > div:first-child {
-  gap: 4px !important;
-  flex: 1 1 0% !important;
-  min-width: 0 !important;
-}
-.public-room-header > div:first-child > div.min-w-0.flex-1 {
-  display: flex !important;
-  flex-direction: row !important;
-  align-items: center !important;
-  justify-content: flex-start !important;
-  gap: 6px !important;
-  min-width: 0 !important;
-  overflow: hidden !important;
-}
-.public-room-header > div:first-child > div.min-w-0.flex-1 > div:first-child {
-  min-width: 0 !important;
-  flex: 1 1 auto !important;
-  gap: 2px !important;
-}
-.public-room-header .public-room-title {
-  font-size: 13px !important;
-  line-height: 1.2 !important;
-  font-weight: 900 !important;
-  white-space: nowrap !important;
-}
-.public-room-header > div:first-child > div.min-w-0.flex-1 > div:last-child {
-  margin-top: 0 !important;
-  flex: 0 0 auto !important;
-  align-items: center !important;
-  gap: 0 !important;
-}
-.public-room-header > div:first-child > div.min-w-0.flex-1 > div:last-child > button {
-  min-height: 23px !important;
-  height: 23px !important;
-  padding: 1px 6px !important;
-  border-radius: 8px !important;
-  font-size: 13px !important;
-  line-height: 1 !important;
-  gap: 3px !important;
-}
-.public-room-header > div:first-child > div.min-w-0.flex-1 > div:last-child > button span {
-  font-size: 13px !important;
-  line-height: 1 !important;
-}
-.public-room-header > div:last-child button {
-  width: 27px !important;
-  height: 27px !important;
-  min-width: 27px !important;
-}
-@media (max-width: 640px) {
-  .public-room-header {
-    height: 52px !important;
-    min-height: 52px !important;
-    max-height: 52px !important;
-    padding: 3px 5px !important;
-  }
-  .public-room-header .public-room-title { font-size: 12px !important; }
-  .public-room-header > div:first-child > div.min-w-0.flex-1 > div:last-child > button,
-  .public-room-header > div:first-child > div.min-w-0.flex-1 > div:last-child > button span { font-size: 12px !important; }
-}
-
-
-/* Clear readable member names over every public-room wallpaper. */
-.chat-msg-row .public-room-name-button,
-.chat-msg-row .public-room-sender-name {
-  font-family: 'Cairo', 'Tajawal', sans-serif !important;
-  font-size: 14px !important;
-  line-height: 1.45 !important;
-  font-weight: 900 !important;
-  letter-spacing: 0 !important;
-  -webkit-text-stroke: .38px rgba(255,255,255,.98) !important;
-  text-shadow:
-    0 1px 0 rgba(255,255,255,.98),
-    0 -1px 0 rgba(255,255,255,.9),
-    1px 0 0 rgba(255,255,255,.9),
-    -1px 0 0 rgba(255,255,255,.9),
-    0 2px 3px rgba(15,23,42,.78),
-    0 0 5px rgba(255,255,255,.72) !important;
-  filter: none !important;
-}
-.chat-msg-row.chat-dark-bg .public-room-name-button,
-.chat-msg-row.chat-dark-bg .public-room-sender-name {
-  -webkit-text-stroke: .3px rgba(15,23,42,.98) !important;
-  text-shadow:
-    0 1px 1px rgba(0,0,0,.98),
-    0 0 3px rgba(0,0,0,.95),
-    0 0 1px rgba(255,255,255,.45) !important;
-}
-@media (max-width: 640px) {
-  .chat-msg-row .public-room-name-button,
-  .chat-msg-row .public-room-sender-name {
-    font-size: 14px !important;
-    line-height: 1.45 !important;
-  }
-}
-
-
-/* Reference-matched public room skin (mobile): blue compact header, title capsule, two-line messages. */
-.public-room-header {
-  height: 86px !important;
-  min-height: 86px !important;
-  max-height: 86px !important;
+  width: 100% !important;
+  height: 82px !important;
+  min-height: 82px !important;
+  max-height: 82px !important;
   padding: 7px 8px !important;
-  background: linear-gradient(105deg, #d8edff 0%, #c9e5ff 48%, #e2f1ff 100%) !important;
-  border-color: rgba(96,165,250,.35) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  overflow: hidden !important;
+  background: linear-gradient(105deg,#d8edff 0%,#c9e5ff 52%,#e5f3ff 100%) !important;
+  border-bottom: 1px solid rgba(96,165,250,.38) !important;
   color: #102a56 !important;
-  gap: 8px !important;
 }
 .public-room-header > div:first-child {
-  flex: 0 1 auto !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
   min-width: 0 !important;
-  gap: 6px !important;
+  max-width: 58% !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 5px !important;
   overflow: visible !important;
 }
 .public-room-header .public-room-title-wrap {
-  flex: 0 1 auto !important;
-  width: 142px !important;
-  max-width: 142px !important;
+  flex: 0 1 132px !important;
+  width: 132px !important;
   min-width: 112px !important;
+  max-width: 132px !important;
   min-height: 58px !important;
-  box-sizing: border-box !important;
-  background: rgba(239,248,255,.92) !important;
-  border: 1px solid rgba(147,197,253,.48) !important;
-  border-radius: 18px !important;
-  padding: 5px 9px !important;
+  padding: 5px 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: center !important;
   gap: 2px !important;
+  overflow: hidden !important;
+  border-radius: 18px !important;
+  background: rgba(239,248,255,.92) !important;
+  border: 1px solid rgba(147,197,253,.55) !important;
+  box-shadow: 0 2px 5px rgba(30,64,110,.10) !important;
+}
+.public-room-header .public-room-title-wrap > div:first-child,
+.public-room-header .public-room-title-wrap > div:last-child {
+  width: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 4px !important;
+  margin: 0 !important;
 }
 .public-room-header .public-room-title {
+  display: block !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
   color: #102a56 !important;
-  font-size: 16px !important;
-  line-height: 1.25 !important;
+  font-family: 'Cairo','Tajawal',sans-serif !important;
+  font-size: 15px !important;
   font-weight: 950 !important;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+  text-overflow: ellipsis !important;
   text-align: right !important;
 }
 .public-room-header .public-room-title-wrap > div:last-child > button {
-  min-height: 22px !important;
   height: 22px !important;
-  padding: 1px 0 !important;
-  background: transparent !important;
+  min-height: 22px !important;
+  padding: 0 2px !important;
   border: 0 !important;
+  border-radius: 7px !important;
+  background: transparent !important;
   box-shadow: none !important;
   color: #176b55 !important;
-  font-size: 14px !important;
+  font-size: 13px !important;
   font-weight: 900 !important;
+  white-space: nowrap !important;
 }
-.public-room-header .public-room-title-wrap > div:last-child > button span {
-  font-size: 14px !important;
-}
+.public-room-header .public-room-title-wrap > div:last-child > button span { font-size: 13px !important; }
 .public-room-header > div:last-child {
   flex: 1 1 auto !important;
   min-width: 0 !important;
+  width: auto !important;
+  margin: 0 auto 0 0 !important;
+  display: flex !important;
+  align-items: center !important;
   justify-content: flex-start !important;
-  margin-right: auto !important;
   gap: 5px !important;
+  overflow: hidden !important;
 }
 .public-room-header > div:last-child button {
-  width: 43px !important;
-  height: 43px !important;
-  min-width: 43px !important;
-  border-radius: 15px !important;
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  border-radius: 13px !important;
 }
 .chat-msg-row {
+  display: flex !important;
   align-items: flex-start !important;
-  padding: 5px 5px 4px !important;
-  margin-top: 5px !important;
-  border-radius: 14px !important;
+  gap: 7px !important;
+  margin-top: 3px !important;
+  padding: 3px 5px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
-.chat-msg-row .public-room-name-button {
-  display: inline-flex !important;
-  font-size: 15px !important;
+.chat-msg-row .public-room-name-button,
+.chat-msg-row .public-room-sender-name {
+  font-family: 'Cairo','Tajawal',sans-serif !important;
+  font-size: 14px !important;
   line-height: 1.4 !important;
-  max-width: 100% !important;
-  margin-left: 3px !important;
+  font-weight: 900 !important;
 }
 .chat-msg-row .public-room-message-copy {
-  display: block !important;
-  width: fit-content !important;
-  max-width: 100% !important;
-  margin-top: 2px !important;
-  font-size: 15px !important;
+  display: inline !important;
+  font-family: 'Cairo','Tajawal',sans-serif !important;
+  font-size: 14px !important;
   line-height: 1.5 !important;
   font-weight: 800 !important;
   padding: 0 !important;
-  background: transparent !important;
   border: 0 !important;
   border-radius: 0 !important;
+  background: transparent !important;
   box-shadow: none !important;
+  text-shadow: 0 1px 2px rgba(255,255,255,.95),0 1px 2px rgba(15,23,42,.35) !important;
 }
 @media (max-width: 640px) {
-  .public-room-header {
-    height: 86px !important;
-    min-height: 86px !important;
-    max-height: 86px !important;
-    padding: 7px 6px !important;
-  }
-  .public-room-header .public-room-title-wrap {
-    width: 132px !important;
-    max-width: 132px !important;
-    min-width: 106px !important;
-    min-height: 56px !important;
-    padding: 4px 7px !important;
-  }
-  .public-room-header .public-room-title { font-size: 15px !important; }
-  .public-room-header > div:last-child button {
-    width: 39px !important;
-    height: 39px !important;
-    min-width: 39px !important;
-  }
+  .public-room-header { height: 78px !important; min-height: 78px !important; max-height: 78px !important; padding: 6px 5px !important; gap: 4px !important; }
+  .public-room-header > div:first-child { gap: 3px !important; max-width: 56% !important; }
+  .public-room-header .public-room-title-wrap { flex-basis: 118px !important; width: 118px !important; min-width: 104px !important; max-width: 118px !important; min-height: 54px !important; padding: 4px 6px !important; }
+  .public-room-header .public-room-title { font-size: 14px !important; }
+  .public-room-header .public-room-title-wrap > div:last-child > button,
+  .public-room-header .public-room-title-wrap > div:last-child > button span { font-size: 12px !important; }
+  .public-room-header > div:last-child { gap: 3px !important; }
+  .public-room-header > div:last-child button { flex-basis: 32px !important; width: 32px !important; min-width: 32px !important; height: 32px !important; min-height: 32px !important; border-radius: 11px !important; }
+  .chat-msg-row { margin-top: 2px !important; padding: 2px 4px !important; }
   .chat-msg-row .public-room-name-button,
-  .chat-msg-row .public-room-message-copy { font-size: 14.5px !important; }
+  .chat-msg-row .public-room-sender-name,
+  .chat-msg-row .public-room-message-copy { font-size: 14px !important; }
 }
