@@ -2535,7 +2535,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         </div>
 
         {/* Left (RTL): Compact Toolbar Shifted Left Without Overlapping Title */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 whitespace-nowrap mr-auto">
+        <div className="public-room-toolbar flex items-center gap-0.5 sm:gap-1 shrink-0 whitespace-nowrap mr-auto">
           {/* Desktop Inline Secondary Controls */}
           <div className="hidden md:flex items-center gap-1">
             <button
