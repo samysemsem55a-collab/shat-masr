@@ -6548,29 +6548,51 @@ export async function updateNotificationPreferences(
   userId: string,
   prefs: { directMessages: boolean; gifts: boolean }
 ): Promise<boolean> {
-  try {
-    localStorage.setItem(`user_notification_prefs_${userId}`, JSON.stringify(prefs));
-  } catch {}
+  const cleanUserId = String(userId || '').trim();
+  if (!cleanUserId || cleanUserId.includes('/')) {
+    throw new Error('معرّف المستخدم غير صالح لحفظ تفضيلات الإشعارات');
+  }
 
-  if (db && userId) {
+  const errors: unknown[] = [];
+  let firestoreSaved = false;
+  let realtimeSaved = false;
+
+  // Firestore is the canonical profile store and is observed by the app's user-profile listener.
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      await updateDoc(doc(db, 'users', userId), {
-        notificationPrefs: prefs,
-        updatedAt: serverTimestamp()
+      await setDoc(
+        doc(db, 'users', cleanUserId),
+        { notificationPrefs: prefs, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      firestoreSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore notification prefs update failed:', error);
+    }
+  }
+
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `users/${cleanUserId}/notificationPrefs`), {
+        ...prefs,
+        updatedAt: Date.now()
       });
-    } catch (e) {
-      console.warn('Firestore notification prefs update notice:', e);
+      realtimeSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB notification prefs update failed:', error);
     }
   }
 
-  if (rtdb && userId) {
-    try {
-      await set(ref(rtdb, `users/${userId}/notificationPrefs`), prefs);
-    } catch (e) {
-      console.warn('RTDB notification prefs update notice:', e);
-    }
+  if (!firestoreSaved && !realtimeSaved) {
+    throw errors[0] || new Error('تعذر الاتصال بقاعدة البيانات لحفظ تفضيلات الإشعارات');
   }
 
+  // Local storage is only a cache; never report success before a remote write succeeds.
+  try {
+    localStorage.setItem(`user_notification_prefs_${cleanUserId}`, JSON.stringify(prefs));
+  } catch {}
   return true;
 }
 
@@ -10975,36 +10997,82 @@ export interface UserThemeSettings {
 }
 
 export async function saveUserThemeSettings(uid: string, settings: UserThemeSettings): Promise<void> {
-  if (!uid) return;
-  try {
-    localStorage.setItem(`shat_masr_theme_settings_${uid}`, JSON.stringify(settings));
-  } catch {}
-  if (db) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || cleanUid.includes('/')) {
+    throw new Error('معرّف المستخدم غير صالح لحفظ الإعدادات');
+  }
+
+  const errors: unknown[] = [];
+  let firestoreSaved = false;
+  let realtimeSaved = false;
+  const payload = { ...settings, updatedAt: Date.now() };
+
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(
-        doc(db, 'users', uid, 'settings', 'theme'),
-        {
-          ...settings,
-          updatedAt: serverTimestamp()
-        },
+        doc(db, 'users', cleanUid, 'settings', 'theme'),
+        { ...settings, updatedAt: serverTimestamp() },
         { merge: true }
       );
-    } catch {}
+      firestoreSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore theme settings save failed:', error);
+    }
   }
+
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `users/${cleanUid}/settings/theme`), payload);
+      realtimeSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB theme settings save failed:', error);
+    }
+  }
+
+  if (!firestoreSaved && !realtimeSaved) {
+    throw errors[0] || new Error('تعذر حفظ الإعدادات على Firebase');
+  }
+
+  // Keep the local copy strictly as a cache after the server confirms a write.
+  try {
+    localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(settings));
+  } catch {}
 }
 
 export async function loadUserThemeSettings(uid: string): Promise<UserThemeSettings | null> {
-  if (!uid) return null;
-  if (db) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return null;
+
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const snap = await getDoc(doc(db, 'users', uid, 'settings', 'theme'));
-      if (snap.exists()) {
-        return snap.data() as UserThemeSettings;
-      }
-    } catch {}
+      const snap = await getDoc(doc(db, 'users', cleanUid, 'settings', 'theme'));
+      if (snap.exists()) return snap.data() as UserThemeSettings;
+    } catch (error) {
+      console.warn('Firestore theme settings read failed:', error);
+    }
   }
+
+  if (rtdb) {
+    try {
+      const snap = await get(ref(rtdb, `users/${cleanUid}/settings/theme`));
+      const value = snap.val();
+      if (value && typeof value === 'object') {
+        const { updatedAt: _updatedAt, ...settings } = value;
+        try {
+          localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(settings));
+        } catch {}
+        return settings as UserThemeSettings;
+      }
+    } catch (error) {
+      console.warn('RTDB theme settings read failed:', error);
+    }
+  }
+
+  // Last-resort offline cache; it is never treated as a successful remote save.
   try {
-    const raw = localStorage.getItem(`shat_masr_theme_settings_${uid}`);
+    const raw = localStorage.getItem(`shat_masr_theme_settings_${cleanUid}`);
     return raw ? (JSON.parse(raw) as UserThemeSettings) : null;
   } catch {
     return null;
@@ -12243,42 +12311,41 @@ export async function setRoomBackgroundTheme(
   roomId: string,
   backgroundTheme: string
 ): Promise<void> {
-  if (!roomId) return;
-  const localKey = `room_bg_theme_${roomId}`;
+  const cleanRoomId = String(roomId || '').trim();
+  if (!cleanRoomId || cleanRoomId.includes('/')) {
+    throw new Error('معرّف الغرفة غير صالح');
+  }
+  if (!rtdb) {
+    throw new Error('قاعدة بيانات Firebase Realtime غير متاحة؛ لم يتم حفظ خلفية الغرفة');
+  }
+
   const normalized =
     typeof backgroundTheme === 'string' && backgroundTheme.trim() && backgroundTheme !== 'default'
       ? backgroundTheme.trim()
       : 'default';
+  const bgRef = ref(rtdb, `rooms_background/${cleanRoomId}`);
+
+  // Persist first. Broadcast and cache only after Firebase confirms the write.
+  if (normalized === 'default') {
+    await remove(bgRef);
+  } else {
+    await set(bgRef, {
+      backgroundTheme: normalized,
+      updatedAt: Date.now()
+    });
+  }
 
   try {
-    if (normalized === 'default') {
-      localStorage.removeItem(localKey);
-    } else {
-      localStorage.setItem(localKey, normalized);
-    }
+    if (normalized === 'default') localStorage.removeItem(`room_bg_theme_${cleanRoomId}`);
+    else localStorage.setItem(`room_bg_theme_${cleanRoomId}`, normalized);
   } catch {}
 
-  realtimeSocket.updateRoomBackground(roomId, normalized);
-
+  realtimeSocket.updateRoomBackground(cleanRoomId, normalized);
   liveChatBus?.postMessage({
     type: 'ROOM_BACKGROUND_UPDATE',
-    roomId,
+    roomId: cleanRoomId,
     backgroundTheme: normalized
   });
-
-  if (rtdb) {
-    try {
-      const bgRef = ref(rtdb, `rooms_background/${roomId}`);
-      if (normalized === 'default') {
-        await remove(bgRef);
-      } else {
-        await set(bgRef, {
-          backgroundTheme: normalized,
-          updatedAt: Date.now()
-        });
-      }
-    } catch {}
-  }
 }
 
 export function subscribeToRoomBackgroundTheme(
@@ -14341,57 +14408,62 @@ export async function setRoomLockState(
   isLocked: boolean,
   updatedBy?: string
 ): Promise<void> {
-  if (!roomId) return;
+  const cleanRoomId = String(roomId || '').trim();
+  if (!cleanRoomId || cleanRoomId.includes('/')) {
+    throw new Error('معرّف الغرفة غير صالح');
+  }
   const nextLocked = Boolean(isLocked);
-  const localKey = `room_lock_${roomId}`;
-
-  try {
-    if (nextLocked) {
-      localStorage.setItem(localKey, 'true');
-    } else {
-      localStorage.removeItem(localKey);
-    }
-  } catch {}
-
-  realtimeSocket.updateRoomLock(roomId, nextLocked);
-
-  liveChatBus?.postMessage({
-    type: 'ROOM_LOCK_UPDATE',
-    roomId,
-    isLocked: nextLocked
-  });
+  const payload = {
+    isLocked: nextLocked,
+    updatedBy: updatedBy || 'admin',
+    updatedAt: Date.now()
+  };
+  const errors: unknown[] = [];
+  let realtimeSaved = false;
+  let firestoreSaved = false;
 
   if (rtdb) {
     try {
-      const lockRef = ref(rtdb, `rooms_lock/${roomId}`);
-      if (nextLocked) {
-        await set(lockRef, {
-          isLocked: true,
-          updatedBy: updatedBy || 'admin',
-          updatedAt: Date.now()
-        });
-      } else {
-        await remove(lockRef);
-      }
-    } catch {}
-  }
-
-  if (db) {
-    try {
-      await setDoc(
-        doc(db, 'rooms', roomId),
-        {
-          roomId,
-          isLocked: nextLocked,
-          updatedBy: updatedBy || 'admin',
-          updatedAt: Date.now()
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `rooms/${roomId}`);
+      const lockRef = ref(rtdb, `rooms_lock/${cleanRoomId}`);
+      if (nextLocked) await set(lockRef, payload);
+      else await remove(lockRef);
+      realtimeSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB room lock save failed:', error);
     }
   }
+
+  if (db && !isFirestoreQuotaExceeded) {
+    try {
+      await setDoc(
+        doc(db, 'rooms', cleanRoomId),
+        { roomId: cleanRoomId, ...payload },
+        { merge: true }
+      );
+      firestoreSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore room lock save failed:', error);
+    }
+  }
+
+  if (!realtimeSaved && !firestoreSaved) {
+    throw errors[0] || new Error('تعذر حفظ حالة قفل الغرفة على Firebase');
+  }
+
+  // Cache and notify other clients only after at least one server write succeeds.
+  try {
+    if (nextLocked) localStorage.setItem(`room_lock_${cleanRoomId}`, 'true');
+    else localStorage.removeItem(`room_lock_${cleanRoomId}`);
+  } catch {}
+
+  realtimeSocket.updateRoomLock(cleanRoomId, nextLocked);
+  liveChatBus?.postMessage({
+    type: 'ROOM_LOCK_UPDATE',
+    roomId: cleanRoomId,
+    isLocked: nextLocked
+  });
 }
 
 export function subscribeToRoomLockState(
