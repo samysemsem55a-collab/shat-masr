@@ -2463,7 +2463,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     <div style={getRoomContainerStyle(room.id, currentUser.chatWallpaper, effectiveRoomBackground, effectiveDarkMode)} className={`relative flex flex-col h-full w-full bg-[#f6f8fc] dark:bg-slate-950 overflow-hidden overscroll-none select-none transition-all duration-500 ${isDarkRoomBg ? 'text-white' : 'text-slate-900'}`}>
       
       {/* 1. COMPACT HARMONIZED PINNED PUBLIC ROOM HEADER */}
-      <header className="public-room-header relative border-b px-2 sm:px-3 py-2 pt-[calc(env(safe-area-inset-top,0px)+0.35rem)] flex items-center justify-between gap-1 shrink-0 shadow-sm z-30 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-purple-200/70 dark:border-amber-700/35 text-[#2A1747] dark:text-amber-50">
+      <header className="public-room-header relative border-b px-2 sm:px-3 py-1 flex items-center justify-between gap-1 shrink-0 shadow-sm z-30 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-purple-200/70 dark:border-amber-700/35 text-[#2A1747] dark:text-amber-50">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
         <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
           <button
@@ -2485,7 +2485,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             {room.icon}
           </span>
 
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 flex flex-row items-center gap-1.5 overflow-hidden">
             <div className="flex items-center gap-1 min-w-0">
               <h2 className="text-[15px] sm:text-[17px] font-black text-[#2A1747] dark:text-amber-50 truncate leading-tight public-room-title">
                 {room.title}
@@ -2504,7 +2504,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             </div>
 
-            <div className="flex items-center gap-1.5 mt-0.5">
+            <div className="flex items-center gap-1 shrink-0 mt-0">
               <button
                 type="button"
                 onClick={onOpenOnlineUsers}
@@ -2524,7 +2524,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               </span>
 
               <span
-                className="inline-flex px-1.5 py-0.2 rounded bg-white/95 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-purple-900 dark:text-amber-100 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums shadow-2xs"
+                className="hidden sm:inline-flex px-1.5 py-0.2 rounded bg-white/95 dark:bg-white/15 border border-purple-200/70 dark:border-white/20 text-purple-900 dark:text-amber-100 text-[9px] font-black items-center gap-0.5 shrink-0 tabular-nums shadow-2xs"
                 title={`رسائل ${room.title}`}
               >
                 <MessageCircle className="w-2.5 h-2.5 text-purple-700 dark:text-amber-300" />
