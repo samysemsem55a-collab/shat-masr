@@ -11018,8 +11018,10 @@ export async function saveUserThemeSettings(uid: string, settings: UserThemeSett
   }
 
   const errors: unknown[] = [];
-  let firestoreSaved = false;
-  let realtimeSaved = false;
+  let firestoreSettingsSaved = false;
+  let firestoreProfileSaved = false;
+  let realtimeSettingsSaved = false;
+  let realtimeProfileSaved = false;
   const payload = { ...settings, updatedAt: Date.now() };
 
   if (db && !isFirestoreQuotaExceeded) {
@@ -11029,24 +11031,39 @@ export async function saveUserThemeSettings(uid: string, settings: UserThemeSett
         { ...settings, updatedAt: serverTimestamp() },
         { merge: true }
       );
-      firestoreSaved = true;
+      firestoreSettingsSaved = true;
     } catch (error) {
       errors.push(error);
       console.warn('Firestore theme settings save failed:', error);
+    }
+    try {
+      // The main user document is observed by subscribeToUserProfile across active app sessions.
+      await setDoc(doc(db, 'users', cleanUid), payload, { merge: true });
+      firestoreProfileSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore live profile theme mirror failed:', error);
     }
   }
 
   if (rtdb) {
     try {
       await set(ref(rtdb, `users/${cleanUid}/settings/theme`), payload);
-      realtimeSaved = true;
+      realtimeSettingsSaved = true;
     } catch (error) {
       errors.push(error);
       console.warn('RTDB theme settings save failed:', error);
     }
+    try {
+      await update(ref(rtdb, `users/${cleanUid}/live_profile`), payload);
+      realtimeProfileSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB live profile theme mirror failed:', error);
+    }
   }
 
-  if (!firestoreSaved && !realtimeSaved) {
+  if (!firestoreSettingsSaved && !firestoreProfileSaved && !realtimeSettingsSaved && !realtimeProfileSaved) {
     throw errors[0] || new Error('تعذر حفظ الإعدادات على Firebase');
   }
 
