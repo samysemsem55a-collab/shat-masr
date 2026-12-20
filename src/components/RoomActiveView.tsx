@@ -506,7 +506,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
         )}
 
         {/* Sender Name Strictly Level with Avatar + Message Content Inline Beside Name + Compact Flag Anchored Directly at Far-Left End */}
-        <div className="min-h-[34px] flex items-end justify-between gap-1.5">
+        <div className="min-h-[34px] flex items-start justify-between gap-1.5">
           <div className="flex-1 min-w-0 text-right leading-[1.42] self-center">
             <button
               type="button"
@@ -2485,8 +2485,8 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             {room.icon}
           </span>
 
-          <div className="min-w-0 flex-1 flex flex-row items-center gap-1.5 overflow-hidden">
-            <div className="flex items-center gap-1 min-w-0">
+          <div className="public-room-title-wrap min-w-0 flex-1 flex flex-col items-end justify-center gap-0 overflow-hidden rounded-2xl bg-sky-50/85 border border-sky-100/90 px-2.5 py-1 shadow-sm">
+            <div className="flex items-center justify-end gap-1 min-w-0 w-full">
               <h2 className="text-[15px] sm:text-[17px] font-black text-[#2A1747] dark:text-amber-50 truncate leading-tight public-room-title">
                 {room.title}
               </h2>
@@ -2504,7 +2504,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             </div>
 
-            <div className="flex items-center gap-1 shrink-0 mt-0">
+            <div className="flex items-center justify-end gap-1 shrink-0 mt-0 w-full">
               <button
                 type="button"
                 onClick={onOpenOnlineUsers}
