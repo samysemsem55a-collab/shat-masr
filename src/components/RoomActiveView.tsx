@@ -1060,7 +1060,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     sounds.playCoinsReward();
     const shareUrl = `${window.location.origin}?room=${room.id}`;
     const shareData = {
-      title: `شات مصر — ${room.title}`,
+      title: `شات مصر — ${room.id === 'room_egypt' ? room.title.replace(/🇪🇬/gu, '').trim() : room.title}`,
       text: `انضم إلينا الآن في ${room.title} على شات مصر 🌸`,
       url: shareUrl,
     };
@@ -2475,15 +2475,17 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
 
-          <span className={`w-6.5 h-6.5 sm:w-7.5 sm:h-7.5 rounded-full bg-gradient-to-br ${
-            room.id === 'room_egypt'
-              ? 'from-purple-600 via-rose-500 to-amber-500'
-              : room.id === 'room_egypt2'
-              ? 'from-indigo-600 via-purple-600 to-amber-500'
-              : room.iconBg || 'from-purple-600 to-amber-600'
-          } border-2 border-white shadow-sm flex items-center justify-center text-xs sm:text-sm shrink-0 text-white`}>
-            {room.icon}
-          </span>
+          {room.id === 'room_egypt' ? null : (
+            <span className={`w-6.5 h-6.5 sm:w-7.5 sm:h-7.5 rounded-full bg-gradient-to-br ${
+              room.id === 'room_egypt'
+                ? 'from-purple-600 via-rose-500 to-amber-500'
+                : room.id === 'room_egypt2'
+                ? 'from-indigo-600 via-purple-600 to-amber-500'
+                : room.iconBg || 'from-purple-600 to-amber-600'
+            } border-2 border-white shadow-sm flex items-center justify-center text-xs sm:text-sm shrink-0 text-white`}>
+              {room.icon}
+            </span>
+          )}
 
           <div className="public-room-title-wrap min-w-0 flex flex-col items-end justify-center gap-0 overflow-hidden rounded-2xl bg-sky-50/85 border border-sky-100/90 px-2.5 py-1 shadow-sm">
             <div className="flex items-center justify-end gap-1 min-w-0 w-full">
