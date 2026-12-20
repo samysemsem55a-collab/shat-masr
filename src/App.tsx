@@ -906,7 +906,7 @@ export default function App() {
       const newCoins = currentUser.coins + target.rewardCoins;
       const updatedUser = { ...currentUser, coins: newCoins };
       setCurrentUser(updatedUser);
-      syncUserProfileToFirebase(updatedUser);
+      syncUserProfileToFirebase(updatedUser).catch((error) => console.warn('Profile sync failed:', error));
       toast.coins(`تم استلام مكافأة المهمة (+${target.rewardCoins} كوينز) 🪙`);
 
       return updated;
@@ -4387,7 +4387,7 @@ export default function App() {
           const updatedUser = { ...currentUser, badges: updated };
           setCurrentUser(updatedUser);
           realtimeSocket.updateProfile(updatedUser);
-          syncUserProfileToFirebase(updatedUser);
+          syncUserProfileToFirebase(updatedUser).catch((error) => console.warn('Profile sync failed:', error));
         }
       }
     } catch (e) {
@@ -4445,7 +4445,7 @@ export default function App() {
       badges: currentUser.badges?.includes('أكثر الهدايا') ? currentUser.badges : [...(currentUser.badges || []), 'أكثر الهدايا']
     };
     setCurrentUser(updatedUser);
-    syncUserProfileToFirebase(updatedUser);
+    syncUserProfileToFirebase(updatedUser).catch((error) => console.warn('Profile sync failed:', error));
 
     const resolvedRecipientId = recipientId || activeRoom?.hostId || activeRoom?.ownerId;
     distributeGiftCoinsAtomic({
@@ -4799,7 +4799,7 @@ export default function App() {
       earningsUsd: Number((newEarningsEgp / 47.5).toFixed(2)),
     };
     try {
-      await syncUserProfileToFirebase(updatedUser);
+      await syncUserProfileToFirebase(updatedUser).catch((error) => console.warn('Profile sync failed:', error));
       setCurrentUser(updatedUser);
       applyUserPatchGlobally(updatedUser.id, {
         coins: updatedUser.coins,
@@ -5167,7 +5167,7 @@ export default function App() {
   const handleClaimSharedRewardCoins = useCallback((coins: number, label?: string) => {
     const updated = { ...currentUserRef.current, coins: currentUserRef.current.coins + coins };
     setCurrentUser(updated);
-    syncUserProfileToFirebase(updated);
+    syncUserProfileToFirebase(updated).catch((error) => console.warn('Profile sync failed:', error));
     toast.coins(`مبروك! تم استلام +${coins} كوينز من ${label} 🎉`);
   }, []);
   const handleShareForumPostToPrivateChat = useCallback((post: ForumPost) => {
@@ -5512,7 +5512,7 @@ export default function App() {
     } catch {}
     saveCompactUserToStorage(enriched);
     setCurrentUser(enriched);
-    syncUserProfileToFirebase(enriched);
+    syncUserProfileToFirebase(enriched).catch((error) => console.warn('Profile sync failed:', error));
     realtimeSocket.connect(enriched);
   };
 
