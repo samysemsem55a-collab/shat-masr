@@ -2314,3 +2314,120 @@ html.dark .owner-chat-text-shimmer {
     line-height: 1.45 !important;
   }
 }
+
+
+/* Reference-matched public room skin (mobile): blue compact header, title capsule, two-line messages. */
+.public-room-header {
+  height: 86px !important;
+  min-height: 86px !important;
+  max-height: 86px !important;
+  padding: 7px 8px !important;
+  background: linear-gradient(105deg, #d8edff 0%, #c9e5ff 48%, #e2f1ff 100%) !important;
+  border-color: rgba(96,165,250,.35) !important;
+  color: #102a56 !important;
+  gap: 8px !important;
+}
+.public-room-header > div:first-child {
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+  gap: 6px !important;
+  overflow: visible !important;
+}
+.public-room-header .public-room-title-wrap {
+  flex: 0 1 auto !important;
+  width: 142px !important;
+  max-width: 142px !important;
+  min-width: 112px !important;
+  min-height: 58px !important;
+  box-sizing: border-box !important;
+  background: rgba(239,248,255,.92) !important;
+  border: 1px solid rgba(147,197,253,.48) !important;
+  border-radius: 18px !important;
+  padding: 5px 9px !important;
+  gap: 2px !important;
+}
+.public-room-header .public-room-title {
+  color: #102a56 !important;
+  font-size: 16px !important;
+  line-height: 1.25 !important;
+  font-weight: 950 !important;
+  text-align: right !important;
+}
+.public-room-header .public-room-title-wrap > div:last-child > button {
+  min-height: 22px !important;
+  height: 22px !important;
+  padding: 1px 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #176b55 !important;
+  font-size: 14px !important;
+  font-weight: 900 !important;
+}
+.public-room-header .public-room-title-wrap > div:last-child > button span {
+  font-size: 14px !important;
+}
+.public-room-header > div:last-child {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  justify-content: flex-start !important;
+  margin-right: auto !important;
+  gap: 5px !important;
+}
+.public-room-header > div:last-child button {
+  width: 43px !important;
+  height: 43px !important;
+  min-width: 43px !important;
+  border-radius: 15px !important;
+}
+.chat-msg-row {
+  align-items: flex-start !important;
+  padding: 5px 5px 4px !important;
+  margin-top: 5px !important;
+  border-radius: 14px !important;
+  background: transparent !important;
+}
+.chat-msg-row .public-room-name-button {
+  display: inline-flex !important;
+  font-size: 15px !important;
+  line-height: 1.4 !important;
+  max-width: 100% !important;
+  margin-left: 3px !important;
+}
+.chat-msg-row .public-room-message-copy {
+  display: block !important;
+  width: fit-content !important;
+  max-width: 100% !important;
+  margin-top: 2px !important;
+  font-size: 15px !important;
+  line-height: 1.5 !important;
+  font-weight: 800 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+@media (max-width: 640px) {
+  .public-room-header {
+    height: 86px !important;
+    min-height: 86px !important;
+    max-height: 86px !important;
+    padding: 7px 6px !important;
+  }
+  .public-room-header .public-room-title-wrap {
+    width: 132px !important;
+    max-width: 132px !important;
+    min-width: 106px !important;
+    min-height: 56px !important;
+    padding: 4px 7px !important;
+  }
+  .public-room-header .public-room-title { font-size: 15px !important; }
+  .public-room-header > div:last-child button {
+    width: 39px !important;
+    height: 39px !important;
+    min-width: 39px !important;
+  }
+  .chat-msg-row .public-room-name-button,
+  .chat-msg-row .public-room-message-copy { font-size: 14.5px !important; }
+}
