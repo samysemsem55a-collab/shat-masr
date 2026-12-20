@@ -34,7 +34,7 @@ interface ChatWallpapersModalProps {
   isModerator?: boolean;
   roomTitle?: string;
   activeRoomBackground?: string;
-  onSelectRoomBackground?: (themeId: string) => void;
+  onSelectRoomBackground?: (themeId: string) => void | boolean | Promise<void | boolean>;
   initialMode?: 'personal' | 'room' | 'notifications';
 }
 
@@ -165,7 +165,8 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     if (!onSelectRoomBackground) return;
     sounds.playMessageSent();
     try {
-      await onSelectRoomBackground(themeId);
+      const saved = await onSelectRoomBackground(themeId);
+      if (saved === false) return;
       const chosen = ROOM_BACKGROUND_THEMES.find((t) => t.id === themeId);
       toast.success(
         isModerator
