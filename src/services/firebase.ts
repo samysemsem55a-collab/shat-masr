@@ -2227,7 +2227,6 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     updatedAt: nowTs
   };
 
-  const remoteWrites: Promise<unknown>[] = [];
   let firestoreSaved = false;
   let realtimeProfileSaved = false;
 
