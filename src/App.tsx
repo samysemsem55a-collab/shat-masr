@@ -4750,9 +4750,11 @@ export default function App() {
         prev && prev.id === roomId ? { ...prev, backgroundTheme: normalized } : prev
       );
       toast.success('تم حفظ خلفية الغرفة ومزامنتها');
+      return true;
     } catch (error) {
       console.warn('Room background save failed:', error);
       toast.warning('تعذر حفظ خلفية الغرفة على Firebase. لم يتم اعتماد التغيير.');
+      return false;
     }
   };
 
