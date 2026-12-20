@@ -4739,31 +4739,39 @@ export default function App() {
 
   // Apply the owner's selected wallpaper to both official public rooms.
   // Custom rooms continue to keep their own independent background.
-  const handleUpdateRoomBackground = (roomId: string, backgroundTheme: string) => {
+  const handleUpdateRoomBackground = async (roomId: string, backgroundTheme: string) => {
     const normalized = backgroundTheme && backgroundTheme !== 'default' ? backgroundTheme : undefined;
-    const targetRoomIds = [roomId];
-    const targetIds = new Set(targetRoomIds);
-    setRooms((prev) =>
-      prev.map((r) => (targetIds.has(r.id) ? { ...r, backgroundTheme: normalized } : r))
-    );
-    setActiveRoom((prev) =>
-      prev && targetIds.has(prev.id) ? { ...prev, backgroundTheme: normalized } : prev
-    );
-    targetRoomIds.forEach((targetId) => {
-      setRoomBackgroundTheme(targetId, normalized || 'default').catch(() => {});
-    });
+    try {
+      await setRoomBackgroundTheme(roomId, normalized || 'default');
+      setRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? { ...r, backgroundTheme: normalized } : r))
+      );
+      setActiveRoom((prev) =>
+        prev && prev.id === roomId ? { ...prev, backgroundTheme: normalized } : prev
+      );
+      toast.success('تم حفظ خلفية الغرفة ومزامنتها');
+    } catch (error) {
+      console.warn('Room background save failed:', error);
+      toast.warning('تعذر حفظ خلفية الغرفة على Firebase. لم يتم اعتماد التغيير.');
+    }
   };
 
   // Toggle Room Lock State (Room Managers)
-  const handleUpdateRoomLock = (roomId: string, isLocked: boolean) => {
+  const handleUpdateRoomLock = async (roomId: string, isLocked: boolean) => {
     const nextLocked = Boolean(isLocked);
-    setRooms((prev) =>
-      prev.map((r) => (r.id === roomId ? { ...r, isLocked: nextLocked } : r))
-    );
-    setActiveRoom((prev) =>
-      prev && prev.id === roomId ? { ...prev, isLocked: nextLocked } : prev
-    );
-    setRoomLockState(roomId, nextLocked, currentUser.id);
+    try {
+      await setRoomLockState(roomId, nextLocked, currentUserRef.current.id);
+      setRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? { ...r, isLocked: nextLocked } : r))
+      );
+      setActiveRoom((prev) =>
+        prev && prev.id === roomId ? { ...prev, isLocked: nextLocked } : prev
+      );
+      toast.success(nextLocked ? 'تم حفظ قفل الغرفة ومزامنته' : 'تم حفظ فتح الغرفة ومزامنته');
+    } catch (error) {
+      console.warn('Room lock save failed:', error);
+      toast.warning('تعذر حفظ حالة الغرفة على Firebase. لم يتم اعتماد التغيير.');
+    }
   };
 
   // Upgrade VIP Tier
@@ -4782,13 +4790,26 @@ export default function App() {
   };
 
   // Update Balance
-  const handleUpdateUserBalance = (newCoins: number, newEarningsEgp: number) => {
-    setCurrentUser((prev) => ({
-      ...prev,
+  const handleUpdateUserBalance = async (newCoins: number, newEarningsEgp: number) => {
+    const baseUser = currentUserRef.current;
+    const updatedUser: User = {
+      ...baseUser,
       coins: newCoins,
       earningsEgp: newEarningsEgp,
       earningsUsd: Number((newEarningsEgp / 47.5).toFixed(2)),
-    }));
+    };
+    try {
+      await syncUserProfileToFirebase(updatedUser);
+      setCurrentUser(updatedUser);
+      applyUserPatchGlobally(updatedUser.id, {
+        coins: updatedUser.coins,
+        earningsEgp: updatedUser.earningsEgp,
+        earningsUsd: updatedUser.earningsUsd,
+      });
+    } catch (error) {
+      console.warn('User balance persistence failed:', error);
+      toast.warning('تعذر حفظ الرصيد على Firebase. لم يتم تأكيد تحديث الرصيد.');
+    }
   };
 
   // Host Invite to Mic removed cleanly (text-first experience)
