@@ -2227,29 +2227,9 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     updatedAt: nowTs
   };
 
-  saveCustomProfileOverrides({
-    id: user.id,
-    name: user.name,
-    avatar: user.avatar,
-    hasCustomName: inferredCustomName,
-    hasCustomAvatar: inferredCustomAvatar,
-    googleDisplayName: user.googleDisplayName,
-    googlePhotoURL: user.googlePhotoURL,
-  });
-
-  saveCompactUserToStorage({
-    ...user,
-    role: resolvedRole,
-    authProvider: resolvedAuthProvider,
-    isGuest: !isGoogleAuthed,
-    hasCustomName: inferredCustomName,
-    hasCustomAvatar: inferredCustomAvatar,
-  });
-  liveChatBus?.postMessage({
-    type: 'USER_PROFILE_SYNC',
-    userId: user.id,
-    user: profilePayload
-  });
+  const remoteWrites: Promise<unknown>[] = [];
+  let firestoreSaved = false;
+  let realtimeProfileSaved = false;
 
   if (rtdb && user.id) {
     const safeName = sanitizeTextPayload(profilePayload.name || profilePayload.username || 'عضو شات مصر', 120) || 'عضو شات مصر';
@@ -2273,56 +2253,92 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
       lastSeenMs: nowTs,
     });
 
-    update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile).catch(() => {});
+    const rtdbWrites: Promise<unknown>[] = [
+      update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile),
+      update(ref(rtdb, `presence/${user.id}`), {
+        userId: user.id,
+        username: safeName,
+        name: safeName,
+        avatar: safeAvatar,
+        role: profilePayload.role,
+        vipBadge: profilePayload.vipBadge,
+        countryFlag: profilePayload.countryFlag,
+        status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
+        gender: profilePayload.gender,
+        isOnline: profilePayload.status !== 'offline',
+        isBanned: profilePayload.isBanned,
+        isMuted: profilePayload.isMuted,
+        coins: profilePayload.coins,
+        lastSeen: rtdbServerTimestamp(),
+        lastSeenMs: nowTs
+      }),
+      update(ref(rtdb, `global_presence/${user.id}`), {
+        uid: user.id,
+        id: user.id,
+        name: safeName,
+        username: safeName,
+        avatar: safeAvatar,
+        role: profilePayload.role,
+        vipBadge: profilePayload.vipBadge,
+        frameStyle: profilePayload.frameStyle || '',
+        countryFlag: profilePayload.countryFlag || '',
+        status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
+        isOnline: profilePayload.status !== 'offline',
+        lastSeen: rtdbServerTimestamp(),
+        lastSeenMs: nowTs
+      })
+    ];
     if (currentAuthUid === user.id) {
-      update(ref(rtdb, `users/${user.id}`), safeRtdbProfile).catch(() => {});
+      rtdbWrites.push(update(ref(rtdb, `users/${user.id}`), safeRtdbProfile));
     }
-
-    update(ref(rtdb, `presence/${user.id}`), {
-      userId: user.id,
-      username: safeName,
-      name: safeName,
-      avatar: safeAvatar,
-      role: profilePayload.role,
-      vipBadge: profilePayload.vipBadge,
-      countryFlag: profilePayload.countryFlag,
-      status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
-      gender: profilePayload.gender,
-      isOnline: profilePayload.status !== 'offline',
-      isBanned: profilePayload.isBanned,
-      isMuted: profilePayload.isMuted,
-      coins: profilePayload.coins,
-      lastSeen: rtdbServerTimestamp(),
-      lastSeenMs: nowTs
-    }).catch(() => {});
-
-    update(ref(rtdb, `global_presence/${user.id}`), {
-      uid: user.id,
-      id: user.id,
-      name: safeName,
-      username: safeName,
-      avatar: safeAvatar,
-      role: profilePayload.role,
-      vipBadge: profilePayload.vipBadge,
-      frameStyle: profilePayload.frameStyle || '',
-      countryFlag: profilePayload.countryFlag || '',
-      status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
-      isOnline: profilePayload.status !== 'offline',
-      lastSeen: rtdbServerTimestamp(),
-      lastSeenMs: nowTs
-    }).catch(() => {});
+    const rtdbResults = await Promise.allSettled(rtdbWrites);
+    realtimeProfileSaved = rtdbResults[0]?.status === 'fulfilled';
+    rtdbResults.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        console.warn(`RTDB user profile mirror write ${index + 1} failed:`, result.reason);
+      }
+    });
   }
 
-  if (db && user.id) {
+  if (db && user.id && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(doc(db, 'users', user.id), profilePayload, { merge: true });
+      firestoreSaved = true;
       if (user.email || user.phoneNumber) {
         await syncPrivateUserPII(user.id, { email: user.email, phoneNumber: user.phoneNumber });
       }
-    } catch (e) {
-      console.warn('Firestore user profile sync error:', e);
+    } catch (error) {
+      console.warn('Firestore user profile sync error:', error);
     }
   }
+
+  if (!firestoreSaved && !realtimeProfileSaved) {
+    throw new Error('تعذر حفظ الملف الشخصي على Firebase. لم يتم تأكيد المزامنة مع السيرفر.');
+  }
+
+  // Local cache and cross-tab notifications happen only after a remote write is confirmed.
+  saveCustomProfileOverrides({
+    id: user.id,
+    name: user.name,
+    avatar: user.avatar,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+    googleDisplayName: user.googleDisplayName,
+    googlePhotoURL: user.googlePhotoURL,
+  });
+  saveCompactUserToStorage({
+    ...user,
+    role: resolvedRole,
+    authProvider: resolvedAuthProvider,
+    isGuest: !isGoogleAuthed,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+  });
+  liveChatBus?.postMessage({
+    type: 'USER_PROFILE_SYNC',
+    userId: user.id,
+    user: profilePayload
+  });
 }
 
 export async function updateUserActivityStatus(
