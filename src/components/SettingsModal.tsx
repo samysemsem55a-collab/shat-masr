@@ -70,20 +70,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       : isDataSaverEnabled()
   );
   const [muteSendSound, setMuteSendSound] = useState<boolean>(() => sounds.isSendSoundMuted());
-  const [notifyDMs, setNotifyDMs] = useState<boolean>(() => {
-    try {
-      const raw = localStorage.getItem(`user_notification_prefs_${currentUser.id}`);
-      if (raw) return JSON.parse(raw).directMessages !== false;
-    } catch {}
-    return (currentUser as any).notificationPrefs?.directMessages !== false;
-  });
-  const [notifyGifts, setNotifyGifts] = useState<boolean>(() => {
-    try {
-      const raw = localStorage.getItem(`user_notification_prefs_${currentUser.id}`);
-      if (raw) return JSON.parse(raw).gifts !== false;
-    } catch {}
-    return (currentUser as any).notificationPrefs?.gifts !== false;
-  });
+  const [notifyDMs, setNotifyDMs] = useState<boolean>(
+    (currentUser as any).notificationPrefs?.directMessages !== false
+  );
+  const [notifyGifts, setNotifyGifts] = useState<boolean>(
+    (currentUser as any).notificationPrefs?.gifts !== false
+  );
 
   const [supportReason, setSupportReason] = useState<string>('مشكلة تقنية في التطبيق');
   const [supportMessage, setSupportMessage] = useState<string>('');
@@ -118,6 +110,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : isDataSaverEnabled()
     );
     setMuteSendSound(sounds.isSendSoundMuted());
+    setNotifyDMs((currentUser as any).notificationPrefs?.directMessages !== false);
+    setNotifyGifts((currentUser as any).notificationPrefs?.gifts !== false);
     if (initialSection === 'support') {
       requestAnimationFrame(() => {
         setTimeout(() => {
@@ -132,18 +126,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const persistThemeState = (overrides: {
+  const persistThemeState = async (overrides: {
     dark?: boolean;
     font?: 'cairo' | 'tajawal' | 'amiri';
     muteJoin?: boolean;
     dataSaver?: boolean;
-  }) => {
+  }): Promise<void> => {
     const nextFont = overrides.font ?? fontPreference;
     const nextMuteJoin = overrides.muteJoin ?? muteJoinNotices;
     const nextDataSaver = overrides.dataSaver ?? dataSaverMode;
     const nextDark = overrides.dark ?? isDarkMode;
 
-    saveUserThemeSettings(currentUser.id, {
+    await saveUserThemeSettings(currentUser.id, {
       isDarkMode: nextDark,
       chatWallpaper: currentUser.chatWallpaper,
       fontPreference: nextFont,
@@ -152,37 +146,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...(hasSavedCustomNotificationBgPreset(currentUser)
         ? { notificationBgPreset: readSavedNotificationBgPresetId(currentUser) }
         : {}),
-    }).catch(() => {});
+    });
   };
 
-  const handleSelectFont = (nextFont: 'cairo' | 'tajawal' | 'amiri') => {
-    setFontPreference(nextFont);
-    onUpdateUser({ fontPreference: nextFont });
-    persistThemeState({ font: nextFont });
-    toast.success('تم تغيير نوع خط الدردشة وحفظه ✨');
+  const handleSelectFont = async (nextFont: 'cairo' | 'tajawal' | 'amiri') => {
+    try {
+      await persistThemeState({ font: nextFont });
+      setFontPreference(nextFont);
+      onUpdateUser({ fontPreference: nextFont });
+      toast.success('تم تغيير نوع خط الدردشة وحفظه ✨');
+    } catch (error) {
+      console.warn('Font preference save failed:', error);
+      toast.warning('لم يتم حفظ نوع الخط على السيرفر. تحقق من اتصال Firebase وحاول مرة أخرى.');
+    }
   };
 
-  const handleToggleDark = () => {
+  const handleToggleDark = async () => {
     const nextDark = !isDarkMode;
-    onToggleDarkMode();
-    persistThemeState({ dark: nextDark });
+    try {
+      await persistThemeState({ dark: nextDark });
+      onToggleDarkMode();
+    } catch (error) {
+      console.warn('Dark mode save failed:', error);
+      toast.warning('لم يتم حفظ إعداد الوضع الليلي. لم يتم اعتماد التغيير.');
+    }
   };
 
-  const handleToggleMuteJoin = () => {
+  const handleToggleMuteJoin = async () => {
     const next = !muteJoinNotices;
-    setMuteJoinNotices(next);
-    onUpdateUser({ muteJoinNotices: next });
-    persistThemeState({ muteJoin: next });
-    toast.info(next ? 'تم كتم تنبيهات دخول الأعضاء للغرف 🔕' : 'تم تفعيل تنبيهات دخول الأعضاء 🔔');
+    try {
+      await persistThemeState({ muteJoin: next });
+      setMuteJoinNotices(next);
+      onUpdateUser({ muteJoinNotices: next });
+      toast.info(next ? 'تم حفظ كتم تنبيهات دخول الأعضاء 🔕' : 'تم حفظ تفعيل تنبيهات دخول الأعضاء 🔔');
+    } catch (error) {
+      console.warn('Mute join preference save failed:', error);
+      toast.warning('تعذر حفظ إعداد تنبيهات دخول الأعضاء. حاول مرة أخرى.');
+    }
   };
 
-  const handleToggleDataSaver = () => {
+  const handleToggleDataSaver = async () => {
     const next = !dataSaverMode;
-    setDataSaverMode(next);
-    setDataSaverEnabled(next);
-    onUpdateUser({ dataSaverMode: next });
-    persistThemeState({ dataSaver: next });
-    toast.info(next ? 'تم تفعيل وضع توفير البيانات 📶' : 'تم إيقاف وضع توفير البيانات');
+    try {
+      await persistThemeState({ dataSaver: next });
+      setDataSaverMode(next);
+      setDataSaverEnabled(next);
+      onUpdateUser({ dataSaverMode: next });
+      toast.info(next ? 'تم حفظ وضع توفير البيانات 📶' : 'تم حفظ إيقاف وضع توفير البيانات');
+    } catch (error) {
+      console.warn('Data saver preference save failed:', error);
+      toast.warning('تعذر حفظ وضع توفير البيانات. حاول مرة أخرى.');
+    }
   };
 
   const handleToggleSendSound = () => {
@@ -361,16 +375,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const next = !notifyDMs;
-                    setNotifyDMs(next);
-                    updateNotificationPreferences(currentUser.id, {
-                      directMessages: next,
-                      gifts: notifyGifts,
-                    });
-                    onUpdateUser({
-                      notificationPrefs: { directMessages: next, gifts: notifyGifts },
-                    } as any);
+                    try {
+                      await updateNotificationPreferences(currentUser.id, {
+                        directMessages: next,
+                        gifts: notifyGifts,
+                      });
+                      setNotifyDMs(next);
+                      onUpdateUser({
+                        notificationPrefs: { directMessages: next, gifts: notifyGifts },
+                      } as any);
+                      toast.success('تم حفظ تفضيلات إشعارات الرسائل الخاصة');
+                    } catch (error) {
+                      console.warn('Direct-message notification preference save failed:', error);
+                      toast.warning('تعذر حفظ تفضيل الإشعارات على Firebase. لم يتم اعتماد التغيير.');
+                    }
                   }}
                   className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 cursor-pointer shrink-0 ${
                     notifyDMs ? 'bg-emerald-500 justify-end' : 'bg-slate-300 dark:bg-slate-700 justify-start'
@@ -392,16 +412,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const next = !notifyGifts;
-                    setNotifyGifts(next);
-                    updateNotificationPreferences(currentUser.id, {
-                      directMessages: notifyDMs,
-                      gifts: next,
-                    });
-                    onUpdateUser({
-                      notificationPrefs: { directMessages: notifyDMs, gifts: next },
-                    } as any);
+                    try {
+                      await updateNotificationPreferences(currentUser.id, {
+                        directMessages: notifyDMs,
+                        gifts: next,
+                      });
+                      setNotifyGifts(next);
+                      onUpdateUser({
+                        notificationPrefs: { directMessages: notifyDMs, gifts: next },
+                      } as any);
+                      toast.success('تم حفظ تفضيلات إشعارات الهدايا');
+                    } catch (error) {
+                      console.warn('Gift notification preference save failed:', error);
+                      toast.warning('تعذر حفظ تفضيل إشعارات الهدايا على Firebase. لم يتم اعتماد التغيير.');
+                    }
                   }}
                   className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 cursor-pointer shrink-0 ${
                     notifyGifts ? 'bg-emerald-500 justify-end' : 'bg-slate-300 dark:bg-slate-700 justify-start'
