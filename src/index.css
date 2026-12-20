@@ -2093,3 +2093,64 @@ html.dark .owner-chat-text-shimmer {
 html.dark .owner-chat-text-shimmer {
   background-image: linear-gradient(100deg, #fbbf24 0%, #fff7cc 24%, #f59e0b 50%, #ffffff 76%, #fbbf24 100%);
 }
+
+
+/* Compact, text-first public room: remove message cards and improve legibility. */
+.public-room-header {
+  min-height: 58px !important;
+  padding-top: max(env(safe-area-inset-top, 0px), 4px) !important;
+  padding-bottom: 5px !important;
+  box-shadow: 0 2px 10px rgba(46,35,92,.09) !important;
+}
+.public-room-title {
+  font-size: clamp(17px, 4.2vw, 20px) !important;
+  line-height: 1.2 !important;
+}
+.chat-msg-row,
+.chat-msg-row.chat-dark-bg {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 3px 4px !important;
+  margin-top: 3px !important;
+}
+.chat-msg-row .public-room-name-button,
+.chat-msg-row .public-room-sender-name {
+  font-size: 14px !important;
+  line-height: 1.4 !important;
+  font-weight: 900 !important;
+}
+.chat-msg-row .public-room-message-copy,
+.chat-msg-row .public-room-message-copy.room-message-text-light,
+.chat-msg-row .public-room-message-copy.room-message-text-dark,
+.chat-msg-row .public-room-message-copy.room-message-owner-text {
+  display: inline;
+  font-size: 14px !important;
+  line-height: 1.55 !important;
+  font-weight: 700 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  text-shadow: 0 1px 2px rgba(255,255,255,.95), 0 0 1px rgba(255,255,255,.9) !important;
+  -webkit-text-fill-color: currentColor;
+}
+.chat-msg-row .room-message-text-dark.public-room-message-copy {
+  color: #fff !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,.98) !important;
+}
+.chat-msg-row .room-message-owner-text.public-room-message-copy {
+  color: #78350f !important;
+  text-shadow: 0 1px 2px rgba(255,255,255,.95) !important;
+}
+@media (max-width: 640px) {
+  .public-room-header { min-height: 58px !important; }
+  .public-room-title { font-size: 18px !important; }
+  .chat-msg-row .public-room-name-button,
+  .chat-msg-row .public-room-sender-name { font-size: 14px !important; }
+  .chat-msg-row .public-room-message-copy { font-size: 14px !important; line-height: 1.55 !important; }
+}
