@@ -11021,18 +11021,21 @@ export async function saveUserThemeSettings(uid: string, settings: UserThemeSett
     throw new Error('معرّف المستخدم غير صالح لحفظ الإعدادات');
   }
 
+  const cleanSettings = Object.fromEntries(
+    Object.entries(settings).filter(([, value]) => value !== undefined)
+  ) as UserThemeSettings;
   const errors: unknown[] = [];
   let firestoreSettingsSaved = false;
   let firestoreProfileSaved = false;
   let realtimeSettingsSaved = false;
   let realtimeProfileSaved = false;
-  const payload = { ...settings, updatedAt: Date.now() };
+  const payload = { ...cleanSettings, updatedAt: Date.now() };
 
   if (db && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(
         doc(db, 'users', cleanUid, 'settings', 'theme'),
-        { ...settings, updatedAt: serverTimestamp() },
+        { ...cleanSettings, updatedAt: serverTimestamp() },
         { merge: true }
       );
       firestoreSettingsSaved = true;
@@ -11073,7 +11076,7 @@ export async function saveUserThemeSettings(uid: string, settings: UserThemeSett
 
   // Keep the local copy strictly as a cache after the server confirms a write.
   try {
-    localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(settings));
+    localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(cleanSettings));
   } catch {}
 }
 
