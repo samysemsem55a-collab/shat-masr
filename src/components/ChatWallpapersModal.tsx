@@ -161,17 +161,22 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     }
   };
 
-  const handleApplyRoomBackground = (themeId: string) => {
+  const handleApplyRoomBackground = async (themeId: string) => {
     if (!onSelectRoomBackground) return;
     sounds.playMessageSent();
-    onSelectRoomBackground(themeId);
-    const chosen = ROOM_BACKGROUND_THEMES.find((t) => t.id === themeId);
-    toast.success(
-      isModerator
-        ? `تم تطبيق وحفظ خلفية الغرفة (${chosen?.name || 'الافتراضية'}) للجميع ✅`
-        : `تم تطبيق خلفية الغرفة (${chosen?.name || 'الافتراضية'}) لشات الغرفة ✅`
-    );
-    onClose();
+    try {
+      await onSelectRoomBackground(themeId);
+      const chosen = ROOM_BACKGROUND_THEMES.find((t) => t.id === themeId);
+      toast.success(
+        isModerator
+          ? `تم تطبيق وحفظ خلفية الغرفة (${chosen?.name || 'الافتراضية'}) للجميع ✅`
+          : `تم تطبيق خلفية الغرفة (${chosen?.name || 'الافتراضية'}) لشات الغرفة ✅`
+      );
+      onClose();
+    } catch (error) {
+      console.warn('Room background selection failed:', error);
+      // The parent handler reports the Firebase write failure; keep the picker open.
+    }
   };
 
   const filteredWallpapers = CHAT_WALLPAPERS.filter((wp) => {
