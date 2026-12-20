@@ -4769,10 +4769,11 @@ export default function App() {
       setActiveRoom((prev) =>
         prev && prev.id === roomId ? { ...prev, isLocked: nextLocked } : prev
       );
-      toast.success(nextLocked ? 'تم حفظ قفل الغرفة ومزامنته' : 'تم حفظ فتح الغرفة ومزامنته');
+      return true;
     } catch (error) {
       console.warn('Room lock save failed:', error);
       toast.warning('تعذر حفظ حالة الغرفة على Firebase. لم يتم اعتماد التغيير.');
+      return false;
     }
   };
 
