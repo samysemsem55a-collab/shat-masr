@@ -96,10 +96,9 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     ...(currentUser.unlockedWallpapers || [])
   ]);
 
-  const persistPersonalWallpaper = (updatedUser: User, wallpaperId: string) => {
-    if (onUpdateUser) onUpdateUser(updatedUser);
-    syncUserProfileToFirebase(updatedUser);
-    saveUserThemeSettings(currentUser.id, {
+  const persistPersonalWallpaper = async (updatedUser: User, wallpaperId: string): Promise<void> => {
+    await syncUserProfileToFirebase(updatedUser);
+    await saveUserThemeSettings(currentUser.id, {
       isDarkMode: document.documentElement.classList.contains('dark'),
       chatWallpaper: wallpaperId,
       fontPreference: currentUser.fontPreference,
@@ -108,21 +107,27 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
       ...(hasSavedCustomNotificationBgPreset(currentUser)
         ? { notificationBgPreset: readSavedNotificationBgPresetId(currentUser) }
         : {}),
-    }).catch(() => {});
+    });
+    if (onUpdateUser) onUpdateUser(updatedUser);
     try {
       localStorage.setItem('arab_chat_active_wallpaper', wallpaperId);
     } catch {}
   };
 
-  const handleApplyWallpaper = (wallpaper: ChatWallpaper) => {
+  const handleApplyWallpaper = async (wallpaper: ChatWallpaper) => {
     sounds.playMessageSent();
     const updatedUser: User = {
       ...currentUser,
       chatWallpaper: wallpaper.id
     };
-    persistPersonalWallpaper(updatedUser, wallpaper.id);
-    toast.success(`تم تطبيق وحفظ خلفية «${wallpaper.name}» بنجاح ✨`);
-    onClose();
+    try {
+      await persistPersonalWallpaper(updatedUser, wallpaper.id);
+      toast.success(`تم تطبيق وحفظ خلفية «${wallpaper.name}» بنجاح ✨`);
+      onClose();
+    } catch (error) {
+      console.warn('Personal wallpaper save failed:', error);
+      toast.warning('تعذر حفظ الخلفية على Firebase. لم يتم اعتماد التغيير.');
+    }
   };
 
   const handlePurchaseAndApply = async (wallpaper: ChatWallpaper) => {
@@ -144,11 +149,13 @@ export const ChatWallpapersModal: React.FC<ChatWallpapersModalProps> = ({
     };
 
     try {
-      persistPersonalWallpaper(updatedUser, wallpaper.id);
-      await syncUserProfileToFirebase(updatedUser);
+      await persistPersonalWallpaper(updatedUser, wallpaper.id);
       sounds.playMessageSent();
       toast.success(`تم تفعيل وحفظ خلفية «${wallpaper.name}» بنجاح ✨`);
       onClose();
+    } catch (error) {
+      console.warn('Wallpaper purchase persistence failed:', error);
+      toast.warning('تعذر حفظ شراء الخلفية والرصيد على Firebase. لم يتم تأكيد العملية.');
     } finally {
       setPurchasingId(null);
     }
