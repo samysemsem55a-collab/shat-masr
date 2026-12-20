@@ -85,7 +85,7 @@ import {
   setServerTimeOffsetMs,
   getServerNowMs
 } from '../utils/presenceStatus';
-import { isStrictPaidVipRole } from '../utils/userRanks';
+import { isPaidMembershipRole, isStrictPaidVipRole } from '../utils/userRanks';
 import {
   encryptChatText,
   decryptChatText,
