@@ -2465,7 +2465,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       {/* 1. COMPACT HARMONIZED PINNED PUBLIC ROOM HEADER */}
       <header className="public-room-header relative border-b px-2 sm:px-3 py-1 flex items-center justify-between gap-1 shrink-0 shadow-sm z-30 bg-gradient-to-l from-[#EDE3FF] via-[#F7F0FF] to-[#FEF0CE] dark:from-[#261B3F] dark:via-[#2E204A] dark:to-[#3A2B1D] border-purple-200/70 dark:border-amber-700/35 text-[#2A1747] dark:text-amber-50">
         {/* Right (RTL): Back + Room Avatar + Slightly Right-Aligned Title & Online Pill */}
-        <div className="flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 flex-1 overflow-hidden">
+        <div className="public-room-identity flex items-center gap-1 pr-0.5 pl-1 sm:pl-2 min-w-0 shrink-0 overflow-visible">
           <button
             type="button"
             onClick={onBack}
@@ -2485,7 +2485,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             {room.icon}
           </span>
 
-          <div className="public-room-title-wrap min-w-0 flex-1 flex flex-col items-end justify-center gap-0 overflow-hidden rounded-2xl bg-sky-50/85 border border-sky-100/90 px-2.5 py-1 shadow-sm">
+          <div className="public-room-title-wrap min-w-0 flex flex-col items-end justify-center gap-0 overflow-hidden rounded-2xl bg-sky-50/85 border border-sky-100/90 px-2.5 py-1 shadow-sm">
             <div className="flex items-center justify-end gap-1 min-w-0 w-full">
               <h2 className="text-[15px] sm:text-[17px] font-black text-[#2A1747] dark:text-amber-50 truncate leading-tight public-room-title">
                 {room.title}
