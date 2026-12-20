@@ -562,7 +562,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
                   {msg.audioDuration ? `0:${msg.audioDuration < 10 ? '0' : ''}${msg.audioDuration}` : '0:05'}
                 </span>
               </span>
-            ) : (
+            ) : (String(msg.content || msg.text || '').trim() ? (
               <span
                 className={`inline align-middle text-[15.5px] sm:text-base leading-[1.75] whitespace-pre-wrap break-words rounded-md px-1.5 py-0.5 public-room-message-copy ${
                   msg.senderRole === 'owner'
@@ -574,7 +574,7 @@ const RoomPublicMessageRow = React.memo<RoomPublicMessageRowProps>(({
               >
                 <InlineRichText text={filterInappropriateText(msg.content || msg.text || '')} />
               </span>
-            )}
+            ) : null)}
           </div>
 
           {/* Compact Report/Options Flag Anchored Directly at Far-Left End (Never Triggers Like) */}
