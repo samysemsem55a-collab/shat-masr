@@ -2490,7 +2490,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
           <div className="public-room-title-wrap min-w-0 flex flex-col items-end justify-center gap-0 overflow-hidden rounded-2xl bg-sky-50/85 border border-sky-100/90 px-2.5 py-1 shadow-sm">
             <div className="flex items-center justify-end gap-1 min-w-0 w-full">
               <h2 className="text-[15px] sm:text-[17px] font-black text-[#2A1747] dark:text-amber-50 truncate leading-tight public-room-title">
-                {room.title}
+                {room.id === 'room_egypt' ? room.title.replace(/🇪🇬/gu, '').trim() : room.title}
               </h2>
               {liveIsLocked ? (
                 <span
