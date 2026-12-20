@@ -1637,16 +1637,22 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
       hasInitialScrolledRef.current = true;
       isNearBottomRef.current = true;
       setUnreadBelowCount(0);
-      // Wait for React to paint the complete initial message list, then pin
-      // the viewport to the newest message (not the first cached batch).
+      // Every visitor entering a public room starts at the newest loaded message.
+      // Repeat after layout settles (mobile viewport, fonts and media can change
+      // scrollHeight just after the first paint). Stop retrying if the visitor
+      // deliberately scrolls upward during this short initial positioning window.
+      const pinToLatest = () => {
+        const el = messagesScrollRef.current;
+        if (!el || !isNearBottomRef.current) return;
+        el.scrollTop = el.scrollHeight;
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+        scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
+      };
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          const el = messagesScrollRef.current;
-          if (el) {
-            el.scrollTop = el.scrollHeight;
-            isNearBottomRef.current = true;
-            scrollBaselineMsgIdRef.current = uniqueMessages[uniqueMessages.length - 1]?.id || null;
-          }
+          pinToLatest();
+          window.setTimeout(pinToLatest, 120);
+          window.setTimeout(pinToLatest, 360);
         });
       });
     } else if (isNewTailMessage && isNearBottomRef.current) {
