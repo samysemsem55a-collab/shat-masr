@@ -116,8 +116,8 @@ interface RoomActiveViewProps {
   onSendMessage: (msg: Partial<Message>) => void;
   onOpenGiftModal: () => void;
   onUpdateSpeakers: (speakers: SpeakerSeat[]) => void;
-  onUpdateRoomBackground?: (backgroundTheme: string) => void;
-  onUpdateRoomLock?: (isLocked: boolean) => void;
+  onUpdateRoomBackground?: (backgroundTheme: string) => void | boolean | Promise<void | boolean>;
+  onUpdateRoomLock?: (isLocked: boolean) => void | boolean | Promise<void | boolean>;
   onOpenUserProfile: (user: User) => void;
   onOpenPrivateChatWith?: (user: User) => void;
   onOpenMessagesDrawer?: () => void;
@@ -2375,14 +2375,12 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
     setReactionUsersModal({ emoji, users });
   }, []);
 
-  const handleSelectRoomBackground = (themeId: string) => {
+  const handleSelectRoomBackground = async (themeId: string): Promise<boolean> => {
     const normalized = themeId && themeId !== 'default' ? themeId : 'default';
-    setLiveRoomBackgroundTheme(normalized);
-    if (isModerator) {
-      if (onUpdateRoomBackground) {
-        onUpdateRoomBackground(normalized);
-      }
-    } else {
+    if (isModerator && onUpdateRoomBackground) {
+      const saved = await onUpdateRoomBackground(normalized);
+      if (saved === false) return false;
+    } else if (!isModerator) {
       try {
         if (normalized === 'default') {
           localStorage.removeItem(`shat_masr_room_local_bg_${room.id}`);
@@ -2391,45 +2389,52 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
         }
       } catch {}
     }
+    setLiveRoomBackgroundTheme(normalized);
     const picked = getRoomBackgroundThemeById(normalized);
     if (picked) {
       toast.success(`تم تطبيق خلفية "${picked.name}" للغرفة 🎨`);
     } else {
       toast.info('تمت إعادة خلفية الغرفة إلى الوضع الافتراضي');
     }
+    return true;
   };
 
   const handleToggleRoomLock = async () => {
     if (!isModerator) return;
     const nextLocked = !liveIsLocked;
-    setLiveIsLocked(nextLocked);
+    try {
+      if (onUpdateRoomLock) {
+        const saved = await onUpdateRoomLock(nextLocked);
+        if (saved === false) return;
+      } else {
+        await setRoomLockState(room.id, nextLocked, currentUser.id);
+      }
+      setLiveIsLocked(nextLocked);
 
-    if (onUpdateRoomLock) {
-      onUpdateRoomLock(nextLocked);
-    } else {
-      await setRoomLockState(room.id, nextLocked, currentUser.id);
+      if (nextLocked) {
+        toast.warning('🔒 تم قفل الغرفة — لن يتمكن أي عضو جديد من الدخول');
+      } else {
+        toast.success('🔓 تم فتح الغرفة — يمكن للأعضاء الجدد الدخول الآن');
+      }
+
+      onSendMessage({
+        roomId: room.id,
+        senderId: currentUser.id,
+        senderName: 'إدارة الغرفة',
+        senderAvatar: currentUser.avatar,
+        senderRole: currentUser.role,
+        senderVipBadge: 'إعدادات الغرفة',
+        type: 'system_welcome',
+        content: nextLocked
+          ? `🔒 قام [${currentUser.name}] بقفل الغرفة — تم إيقاف دخول الأعضاء الجدد مؤقتاً.`
+          : `🔓 قام [${currentUser.name}] بفتح الغرفة — مرحباً بدخول الجميع!`,
+        timestamp: Date.now(),
+        status: 'read'
+      });
+    } catch (error) {
+      console.warn('Room lock toggle failed:', error);
+      toast.warning('تعذر حفظ حالة قفل الغرفة. لم يتم اعتماد التغيير.');
     }
-
-    if (nextLocked) {
-      toast.warning('🔒 تم قفل الغرفة — لن يتمكن أي عضو جديد من الدخول');
-    } else {
-      toast.success('🔓 تم فتح الغرفة — يمكن للأعضاء الجدد الدخول الآن');
-    }
-
-    onSendMessage({
-      roomId: room.id,
-      senderId: currentUser.id,
-      senderName: 'إدارة الغرفة',
-      senderAvatar: currentUser.avatar,
-      senderRole: currentUser.role,
-      senderVipBadge: 'إعدادات الغرفة',
-      type: 'system_welcome',
-      content: nextLocked
-        ? `🔒 قام [${currentUser.name}] بقفل الغرفة — تم إيقاف دخول الأعضاء الجدد مؤقتاً.`
-        : `🔓 قام [${currentUser.name}] بفتح الغرفة — مرحباً بدخول الجميع!`,
-      timestamp: Date.now(),
-      status: 'read'
-    });
   };
 
   // Strictly text-only room unless created explicitly as voice room with active voice

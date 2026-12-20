@@ -2205,6 +2205,10 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     level: Number(user.level) || 1,
     dataSaverMode: Boolean(user.dataSaverMode),
     muteJoinNotices: Boolean(user.muteJoinNotices),
+    fontPreference: user.fontPreference || 'cairo',
+    chatWallpaper: user.chatWallpaper || '',
+    unlockedWallpapers: Array.isArray(user.unlockedWallpapers) ? user.unlockedWallpapers : [],
+    ...(user.notificationPrefs ? { notificationPrefs: user.notificationPrefs } : {}),
     coins: user.coins,
     earningsEgp: user.earningsEgp,
     earningsUsd: user.earningsUsd,
@@ -2227,29 +2231,8 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
     updatedAt: nowTs
   };
 
-  saveCustomProfileOverrides({
-    id: user.id,
-    name: user.name,
-    avatar: user.avatar,
-    hasCustomName: inferredCustomName,
-    hasCustomAvatar: inferredCustomAvatar,
-    googleDisplayName: user.googleDisplayName,
-    googlePhotoURL: user.googlePhotoURL,
-  });
-
-  saveCompactUserToStorage({
-    ...user,
-    role: resolvedRole,
-    authProvider: resolvedAuthProvider,
-    isGuest: !isGoogleAuthed,
-    hasCustomName: inferredCustomName,
-    hasCustomAvatar: inferredCustomAvatar,
-  });
-  liveChatBus?.postMessage({
-    type: 'USER_PROFILE_SYNC',
-    userId: user.id,
-    user: profilePayload
-  });
+  let firestoreSaved = false;
+  let realtimeProfileSaved = false;
 
   if (rtdb && user.id) {
     const safeName = sanitizeTextPayload(profilePayload.name || profilePayload.username || 'عضو شات مصر', 120) || 'عضو شات مصر';
@@ -2273,56 +2256,92 @@ export async function syncUserProfileToFirebase(user: User): Promise<void> {
       lastSeenMs: nowTs,
     });
 
-    update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile).catch(() => {});
+    const rtdbWrites: Promise<unknown>[] = [
+      update(ref(rtdb, `users/${user.id}/live_profile`), safeRtdbProfile),
+      update(ref(rtdb, `presence/${user.id}`), {
+        userId: user.id,
+        username: safeName,
+        name: safeName,
+        avatar: safeAvatar,
+        role: profilePayload.role,
+        vipBadge: profilePayload.vipBadge,
+        countryFlag: profilePayload.countryFlag,
+        status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
+        gender: profilePayload.gender,
+        isOnline: profilePayload.status !== 'offline',
+        isBanned: profilePayload.isBanned,
+        isMuted: profilePayload.isMuted,
+        coins: profilePayload.coins,
+        lastSeen: rtdbServerTimestamp(),
+        lastSeenMs: nowTs
+      }),
+      update(ref(rtdb, `global_presence/${user.id}`), {
+        uid: user.id,
+        id: user.id,
+        name: safeName,
+        username: safeName,
+        avatar: safeAvatar,
+        role: profilePayload.role,
+        vipBadge: profilePayload.vipBadge,
+        frameStyle: profilePayload.frameStyle || '',
+        countryFlag: profilePayload.countryFlag || '',
+        status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
+        isOnline: profilePayload.status !== 'offline',
+        lastSeen: rtdbServerTimestamp(),
+        lastSeenMs: nowTs
+      })
+    ];
     if (currentAuthUid === user.id) {
-      update(ref(rtdb, `users/${user.id}`), safeRtdbProfile).catch(() => {});
+      rtdbWrites.push(update(ref(rtdb, `users/${user.id}`), safeRtdbProfile));
     }
-
-    update(ref(rtdb, `presence/${user.id}`), {
-      userId: user.id,
-      username: safeName,
-      name: safeName,
-      avatar: safeAvatar,
-      role: profilePayload.role,
-      vipBadge: profilePayload.vipBadge,
-      countryFlag: profilePayload.countryFlag,
-      status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
-      gender: profilePayload.gender,
-      isOnline: profilePayload.status !== 'offline',
-      isBanned: profilePayload.isBanned,
-      isMuted: profilePayload.isMuted,
-      coins: profilePayload.coins,
-      lastSeen: rtdbServerTimestamp(),
-      lastSeenMs: nowTs
-    }).catch(() => {});
-
-    update(ref(rtdb, `global_presence/${user.id}`), {
-      uid: user.id,
-      id: user.id,
-      name: safeName,
-      username: safeName,
-      avatar: safeAvatar,
-      role: profilePayload.role,
-      vipBadge: profilePayload.vipBadge,
-      frameStyle: profilePayload.frameStyle || '',
-      countryFlag: profilePayload.countryFlag || '',
-      status: profilePayload.status === 'offline' ? 'online' : profilePayload.status,
-      isOnline: profilePayload.status !== 'offline',
-      lastSeen: rtdbServerTimestamp(),
-      lastSeenMs: nowTs
-    }).catch(() => {});
+    const rtdbResults = await Promise.allSettled(rtdbWrites);
+    realtimeProfileSaved = rtdbResults[0]?.status === 'fulfilled';
+    rtdbResults.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        console.warn(`RTDB user profile mirror write ${index + 1} failed:`, result.reason);
+      }
+    });
   }
 
-  if (db && user.id) {
+  if (db && user.id && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(doc(db, 'users', user.id), profilePayload, { merge: true });
+      firestoreSaved = true;
       if (user.email || user.phoneNumber) {
         await syncPrivateUserPII(user.id, { email: user.email, phoneNumber: user.phoneNumber });
       }
-    } catch (e) {
-      console.warn('Firestore user profile sync error:', e);
+    } catch (error) {
+      console.warn('Firestore user profile sync error:', error);
     }
   }
+
+  if (!firestoreSaved && !realtimeProfileSaved) {
+    throw new Error('تعذر حفظ الملف الشخصي على Firebase. لم يتم تأكيد المزامنة مع السيرفر.');
+  }
+
+  // Local cache and cross-tab notifications happen only after a remote write is confirmed.
+  saveCustomProfileOverrides({
+    id: user.id,
+    name: user.name,
+    avatar: user.avatar,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+    googleDisplayName: user.googleDisplayName,
+    googlePhotoURL: user.googlePhotoURL,
+  });
+  saveCompactUserToStorage({
+    ...user,
+    role: resolvedRole,
+    authProvider: resolvedAuthProvider,
+    isGuest: !isGoogleAuthed,
+    hasCustomName: inferredCustomName,
+    hasCustomAvatar: inferredCustomAvatar,
+  });
+  liveChatBus?.postMessage({
+    type: 'USER_PROFILE_SYNC',
+    userId: user.id,
+    user: profilePayload
+  });
 }
 
 export async function updateUserActivityStatus(
@@ -6548,29 +6567,51 @@ export async function updateNotificationPreferences(
   userId: string,
   prefs: { directMessages: boolean; gifts: boolean }
 ): Promise<boolean> {
-  try {
-    localStorage.setItem(`user_notification_prefs_${userId}`, JSON.stringify(prefs));
-  } catch {}
+  const cleanUserId = String(userId || '').trim();
+  if (!cleanUserId || cleanUserId.includes('/')) {
+    throw new Error('معرّف المستخدم غير صالح لحفظ تفضيلات الإشعارات');
+  }
 
-  if (db && userId) {
+  const errors: unknown[] = [];
+  let firestoreSaved = false;
+  let realtimeSaved = false;
+
+  // Firestore is the canonical profile store and is observed by the app's user-profile listener.
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      await updateDoc(doc(db, 'users', userId), {
-        notificationPrefs: prefs,
-        updatedAt: serverTimestamp()
+      await setDoc(
+        doc(db, 'users', cleanUserId),
+        { notificationPrefs: prefs, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      firestoreSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore notification prefs update failed:', error);
+    }
+  }
+
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `users/${cleanUserId}/notificationPrefs`), {
+        ...prefs,
+        updatedAt: Date.now()
       });
-    } catch (e) {
-      console.warn('Firestore notification prefs update notice:', e);
+      realtimeSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB notification prefs update failed:', error);
     }
   }
 
-  if (rtdb && userId) {
-    try {
-      await set(ref(rtdb, `users/${userId}/notificationPrefs`), prefs);
-    } catch (e) {
-      console.warn('RTDB notification prefs update notice:', e);
-    }
+  if (!firestoreSaved && !realtimeSaved) {
+    throw errors[0] || new Error('تعذر الاتصال بقاعدة البيانات لحفظ تفضيلات الإشعارات');
   }
 
+  // Local storage is only a cache; never report success before a remote write succeeds.
+  try {
+    localStorage.setItem(`user_notification_prefs_${cleanUserId}`, JSON.stringify(prefs));
+  } catch {}
   return true;
 }
 
@@ -10975,36 +11016,102 @@ export interface UserThemeSettings {
 }
 
 export async function saveUserThemeSettings(uid: string, settings: UserThemeSettings): Promise<void> {
-  if (!uid) return;
-  try {
-    localStorage.setItem(`shat_masr_theme_settings_${uid}`, JSON.stringify(settings));
-  } catch {}
-  if (db) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || cleanUid.includes('/')) {
+    throw new Error('معرّف المستخدم غير صالح لحفظ الإعدادات');
+  }
+
+  const cleanSettings = Object.fromEntries(
+    Object.entries(settings).filter(([, value]) => value !== undefined)
+  ) as UserThemeSettings;
+  const errors: unknown[] = [];
+  let firestoreSettingsSaved = false;
+  let firestoreProfileSaved = false;
+  let realtimeSettingsSaved = false;
+  let realtimeProfileSaved = false;
+  const payload = { ...cleanSettings, updatedAt: Date.now() };
+
+  if (db && !isFirestoreQuotaExceeded) {
     try {
       await setDoc(
-        doc(db, 'users', uid, 'settings', 'theme'),
-        {
-          ...settings,
-          updatedAt: serverTimestamp()
-        },
+        doc(db, 'users', cleanUid, 'settings', 'theme'),
+        { ...cleanSettings, updatedAt: serverTimestamp() },
         { merge: true }
       );
-    } catch {}
+      firestoreSettingsSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore theme settings save failed:', error);
+    }
+    try {
+      // The main user document is observed by subscribeToUserProfile across active app sessions.
+      await setDoc(doc(db, 'users', cleanUid), payload, { merge: true });
+      firestoreProfileSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore live profile theme mirror failed:', error);
+    }
   }
+
+  if (rtdb) {
+    try {
+      await set(ref(rtdb, `users/${cleanUid}/settings/theme`), payload);
+      realtimeSettingsSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB theme settings save failed:', error);
+    }
+    try {
+      await update(ref(rtdb, `users/${cleanUid}/live_profile`), payload);
+      realtimeProfileSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB live profile theme mirror failed:', error);
+    }
+  }
+
+  if (!firestoreSettingsSaved && !firestoreProfileSaved && !realtimeSettingsSaved && !realtimeProfileSaved) {
+    throw errors[0] || new Error('تعذر حفظ الإعدادات على Firebase');
+  }
+
+  // Keep the local copy strictly as a cache after the server confirms a write.
+  try {
+    localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(cleanSettings));
+  } catch {}
 }
 
 export async function loadUserThemeSettings(uid: string): Promise<UserThemeSettings | null> {
-  if (!uid) return null;
-  if (db) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return null;
+
+  if (db && !isFirestoreQuotaExceeded) {
     try {
-      const snap = await getDoc(doc(db, 'users', uid, 'settings', 'theme'));
-      if (snap.exists()) {
-        return snap.data() as UserThemeSettings;
-      }
-    } catch {}
+      const snap = await getDoc(doc(db, 'users', cleanUid, 'settings', 'theme'));
+      if (snap.exists()) return snap.data() as UserThemeSettings;
+    } catch (error) {
+      console.warn('Firestore theme settings read failed:', error);
+    }
   }
+
+  if (rtdb) {
+    try {
+      const snap = await get(ref(rtdb, `users/${cleanUid}/settings/theme`));
+      const value = snap.val();
+      if (value && typeof value === 'object') {
+        const { updatedAt: _updatedAt, ...settings } = value;
+        try {
+          localStorage.setItem(`shat_masr_theme_settings_${cleanUid}`, JSON.stringify(settings));
+        } catch {}
+        return settings as UserThemeSettings;
+      }
+    } catch (error) {
+      console.warn('RTDB theme settings read failed:', error);
+    }
+  }
+
+  // Last-resort offline cache; it is never treated as a successful remote save.
   try {
-    const raw = localStorage.getItem(`shat_masr_theme_settings_${uid}`);
+    const raw = localStorage.getItem(`shat_masr_theme_settings_${cleanUid}`);
     return raw ? (JSON.parse(raw) as UserThemeSettings) : null;
   } catch {
     return null;
@@ -12243,42 +12350,41 @@ export async function setRoomBackgroundTheme(
   roomId: string,
   backgroundTheme: string
 ): Promise<void> {
-  if (!roomId) return;
-  const localKey = `room_bg_theme_${roomId}`;
+  const cleanRoomId = String(roomId || '').trim();
+  if (!cleanRoomId || cleanRoomId.includes('/')) {
+    throw new Error('معرّف الغرفة غير صالح');
+  }
+  if (!rtdb) {
+    throw new Error('قاعدة بيانات Firebase Realtime غير متاحة؛ لم يتم حفظ خلفية الغرفة');
+  }
+
   const normalized =
     typeof backgroundTheme === 'string' && backgroundTheme.trim() && backgroundTheme !== 'default'
       ? backgroundTheme.trim()
       : 'default';
+  const bgRef = ref(rtdb, `rooms_background/${cleanRoomId}`);
+
+  // Persist first. Broadcast and cache only after Firebase confirms the write.
+  if (normalized === 'default') {
+    await remove(bgRef);
+  } else {
+    await set(bgRef, {
+      backgroundTheme: normalized,
+      updatedAt: Date.now()
+    });
+  }
 
   try {
-    if (normalized === 'default') {
-      localStorage.removeItem(localKey);
-    } else {
-      localStorage.setItem(localKey, normalized);
-    }
+    if (normalized === 'default') localStorage.removeItem(`room_bg_theme_${cleanRoomId}`);
+    else localStorage.setItem(`room_bg_theme_${cleanRoomId}`, normalized);
   } catch {}
 
-  realtimeSocket.updateRoomBackground(roomId, normalized);
-
+  realtimeSocket.updateRoomBackground(cleanRoomId, normalized);
   liveChatBus?.postMessage({
     type: 'ROOM_BACKGROUND_UPDATE',
-    roomId,
+    roomId: cleanRoomId,
     backgroundTheme: normalized
   });
-
-  if (rtdb) {
-    try {
-      const bgRef = ref(rtdb, `rooms_background/${roomId}`);
-      if (normalized === 'default') {
-        await remove(bgRef);
-      } else {
-        await set(bgRef, {
-          backgroundTheme: normalized,
-          updatedAt: Date.now()
-        });
-      }
-    } catch {}
-  }
 }
 
 export function subscribeToRoomBackgroundTheme(
@@ -14341,57 +14447,62 @@ export async function setRoomLockState(
   isLocked: boolean,
   updatedBy?: string
 ): Promise<void> {
-  if (!roomId) return;
+  const cleanRoomId = String(roomId || '').trim();
+  if (!cleanRoomId || cleanRoomId.includes('/')) {
+    throw new Error('معرّف الغرفة غير صالح');
+  }
   const nextLocked = Boolean(isLocked);
-  const localKey = `room_lock_${roomId}`;
-
-  try {
-    if (nextLocked) {
-      localStorage.setItem(localKey, 'true');
-    } else {
-      localStorage.removeItem(localKey);
-    }
-  } catch {}
-
-  realtimeSocket.updateRoomLock(roomId, nextLocked);
-
-  liveChatBus?.postMessage({
-    type: 'ROOM_LOCK_UPDATE',
-    roomId,
-    isLocked: nextLocked
-  });
+  const payload = {
+    isLocked: nextLocked,
+    updatedBy: updatedBy || 'admin',
+    updatedAt: Date.now()
+  };
+  const errors: unknown[] = [];
+  let realtimeSaved = false;
+  let firestoreSaved = false;
 
   if (rtdb) {
     try {
-      const lockRef = ref(rtdb, `rooms_lock/${roomId}`);
-      if (nextLocked) {
-        await set(lockRef, {
-          isLocked: true,
-          updatedBy: updatedBy || 'admin',
-          updatedAt: Date.now()
-        });
-      } else {
-        await remove(lockRef);
-      }
-    } catch {}
-  }
-
-  if (db) {
-    try {
-      await setDoc(
-        doc(db, 'rooms', roomId),
-        {
-          roomId,
-          isLocked: nextLocked,
-          updatedBy: updatedBy || 'admin',
-          updatedAt: Date.now()
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `rooms/${roomId}`);
+      const lockRef = ref(rtdb, `rooms_lock/${cleanRoomId}`);
+      if (nextLocked) await set(lockRef, payload);
+      else await remove(lockRef);
+      realtimeSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('RTDB room lock save failed:', error);
     }
   }
+
+  if (db && !isFirestoreQuotaExceeded) {
+    try {
+      await setDoc(
+        doc(db, 'rooms', cleanRoomId),
+        { roomId: cleanRoomId, ...payload },
+        { merge: true }
+      );
+      firestoreSaved = true;
+    } catch (error) {
+      errors.push(error);
+      console.warn('Firestore room lock save failed:', error);
+    }
+  }
+
+  if (!realtimeSaved && !firestoreSaved) {
+    throw errors[0] || new Error('تعذر حفظ حالة قفل الغرفة على Firebase');
+  }
+
+  // Cache and notify other clients only after at least one server write succeeds.
+  try {
+    if (nextLocked) localStorage.setItem(`room_lock_${cleanRoomId}`, 'true');
+    else localStorage.removeItem(`room_lock_${cleanRoomId}`);
+  } catch {}
+
+  realtimeSocket.updateRoomLock(cleanRoomId, nextLocked);
+  liveChatBus?.postMessage({
+    type: 'ROOM_LOCK_UPDATE',
+    roomId: cleanRoomId,
+    isLocked: nextLocked
+  });
 }
 
 export function subscribeToRoomLockState(

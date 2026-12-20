@@ -70,16 +70,12 @@ export const NotificationBgSelector: React.FC<NotificationBgSelectorProps> = ({
     try {
       const targetId = previewPreset.id;
       sounds.playMessageSent();
-      saveNotificationBgPresetId(currentUser.id, targetId);
-      setHasCustomSaved(true);
-      setAppliedPresetId(targetId);
 
       const updatedUser: User = {
         ...currentUser,
         notificationBgPreset: targetId,
       };
-      onUpdateUser?.(updatedUser);
-      await syncUserProfileToFirebase(updatedUser).catch(() => {});
+      await syncUserProfileToFirebase(updatedUser);
       await saveUserThemeSettings(currentUser.id, {
         isDarkMode:
           typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
@@ -88,10 +84,17 @@ export const NotificationBgSelector: React.FC<NotificationBgSelectorProps> = ({
         muteJoinNotices: currentUser.muteJoinNotices,
         dataSaverMode: currentUser.dataSaverMode,
         notificationBgPreset: targetId,
-      }).catch(() => {});
+      });
 
+      saveNotificationBgPresetId(currentUser.id, targetId);
+      setHasCustomSaved(true);
+      setAppliedPresetId(targetId);
+      onUpdateUser?.(updatedUser);
       toast.success(`تم تطبيق خلفية "${previewPreset.name}" للإشعارات بنجاح ✨`);
       onApplied?.(targetId);
+    } catch (error) {
+      console.warn('Notification background save failed:', error);
+      toast.warning('تعذر حفظ خلفية الإشعارات على Firebase. لم يتم اعتماد التغيير.');
     } finally {
       setIsSaving(false);
     }
@@ -101,18 +104,12 @@ export const NotificationBgSelector: React.FC<NotificationBgSelectorProps> = ({
     if (isSaving) return;
     setIsSaving(true);
     try {
-      clearSavedNotificationBgPreset(currentUser.id);
       const autoId = getDefaultNotificationBgPresetIdForTime();
-      setHasCustomSaved(false);
-      setAppliedPresetId(autoId);
-      setPreviewPresetId(autoId);
-
       const updatedUser: User = {
         ...currentUser,
         notificationBgPreset: '',
       };
-      onUpdateUser?.(updatedUser);
-      await syncUserProfileToFirebase(updatedUser).catch(() => {});
+      await syncUserProfileToFirebase(updatedUser);
       await saveUserThemeSettings(currentUser.id, {
         isDarkMode:
           typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
@@ -121,9 +118,17 @@ export const NotificationBgSelector: React.FC<NotificationBgSelectorProps> = ({
         muteJoinNotices: currentUser.muteJoinNotices,
         dataSaverMode: currentUser.dataSaverMode,
         notificationBgPreset: '',
-      }).catch(() => {});
+      });
 
+      clearSavedNotificationBgPreset(currentUser.id);
+      setHasCustomSaved(false);
+      setAppliedPresetId(autoId);
+      setPreviewPresetId(autoId);
+      onUpdateUser?.(updatedUser);
       toast.info('تم التفعيل التلقائي لخلفيات الإشعارات حسب وقت النهار والليل ☀️🌙');
+    } catch (error) {
+      console.warn('Notification background reset failed:', error);
+      toast.warning('تعذر حفظ إعداد خلفية الإشعارات على Firebase. لم يتم اعتماد التغيير.');
     } finally {
       setIsSaving(false);
     }
