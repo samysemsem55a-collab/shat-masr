@@ -121,6 +121,7 @@ interface RoomActiveViewProps {
   onOpenUserProfile: (user: User) => void;
   onOpenPrivateChatWith?: (user: User) => void;
   onOpenMessagesDrawer?: () => void;
+  onOpenLudo?: () => void;
   unreadPrivateCount?: number;
   pendingFriendRequestsCount?: number;
   unreadNotificationsCount?: number;
@@ -799,6 +800,7 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
   onOpenUserProfile,
   onOpenPrivateChatWith,
   onOpenMessagesDrawer,
+  onOpenLudo,
   unreadPrivateCount = 0,
   pendingFriendRequestsCount = 0,
   unreadNotificationsCount = 0,
@@ -2721,6 +2723,18 @@ export const RoomActiveView: React.FC<RoomActiveViewProps> = ({
             <span>دعوة</span>
           </button>
 
+          {onOpenLudo && (
+            <button
+              type="button"
+              onClick={onOpenLudo}
+              className="public-room-ludo-button h-7.5 w-7.5 sm:h-8 sm:w-auto sm:px-2.5 rounded-xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-600 hover:brightness-110 border border-emerald-300/80 text-white text-[10.5px] font-black flex items-center justify-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+              title="العب لودو ضد الكمبيوتر أو مع أعضاء الشات"
+              aria-label="لعبة اللودو"
+            >
+              <Gamepad2 className="w-3.5 h-3.5 text-white" />
+              <span className="hidden md:inline">لودو</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsRoomGamesOpen(true)}
