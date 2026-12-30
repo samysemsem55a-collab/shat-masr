@@ -2066,6 +2066,69 @@ html.dark .owner-chat-text-shimmer {
 .chat-msg-row.chat-dark-bg .public-room-sender-name {
   text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.72) !important;
 }
+/* Header alignment fix: reserve the left dot ornament and keep both groups balanced. */
+.public-room-header {
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+.public-room-header .public-room-identity {
+  box-sizing: border-box !important;
+  flex: 0 1 52% !important;
+  max-width: 52% !important;
+  align-items: center !important;
+}
+.public-room-header .public-room-toolbar {
+  box-sizing: border-box !important;
+  flex: 0 1 48% !important;
+  max-width: 48% !important;
+  padding-left: 20px !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+}
+.public-room-header .public-room-title-wrap {
+  min-height: 46px !important;
+  justify-content: center !important;
+  border-radius: 16px !important;
+}
+.public-room-header .public-room-title-wrap > div {
+  min-width: 0 !important;
+}
+.public-room-header .public-room-toolbar > button,
+.public-room-header .public-room-toolbar > div > button {
+  flex: 0 0 32px !important;
+  width: 32px !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  border-radius: 11px !important;
+}
+.public-room-header .public-room-identity > button {
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  border-radius: 11px !important;
+}
+@media (max-width: 640px) {
+  .public-room-header .public-room-toolbar {
+    padding-left: 20px !important;
+    gap: 2px !important;
+  }
+  .public-room-header .public-room-toolbar > button,
+  .public-room-header .public-room-toolbar > div > button {
+    flex-basis: 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+  }
+  .public-room-header .public-room-title-wrap {
+    min-height: 44px !important;
+    max-width: 145px !important;
+    padding: 4px 6px !important;
+  }
+}
 @media (max-width: 640px) {
   .public-room-header {
     height: 68px !important;
