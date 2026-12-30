@@ -1772,7 +1772,12 @@ export async function sendFirestoreMessage(
     };
   }
 
-  // 4. Dual-write encrypted message to Firebase Realtime Database (`messages/{roomId}/{msgId}`)
+  // 4. Persist encrypted message to Realtime Database and track the durable write.
+  // A local optimistic message must never be reported as sent unless at least one
+  // remote Firebase store confirms the write.
+  let rtdbSucceeded = false;
+  let rtdbErr: unknown = null;
+  let firestoreSucceeded = false;
   if (rtdb) {
     const rtdbMsgPayload = JSON.parse(
       JSON.stringify({
@@ -1819,7 +1824,13 @@ export async function sendFirestoreMessage(
         createdAt: newMsg.createdAt,
       })
     );
-    set(ref(rtdb, `messages/${roomId}/${msgId}`), rtdbMsgPayload).catch(() => {});
+    try {
+      await set(ref(rtdb, `messages/${roomId}/${msgId}`), rtdbMsgPayload);
+      rtdbSucceeded = true;
+    } catch (err) {
+      rtdbErr = err;
+      console.warn('[Chat] Realtime Database message write failed:', err);
+    }
   }
 
   // 5. Persist encrypted message to Firestore `rooms/{roomId}/messages/{msgId}`
@@ -1873,10 +1884,16 @@ export async function sendFirestoreMessage(
         },
         { merge: true }
       );
+      firestoreSucceeded = true;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `rooms/${roomId}/messages/${msgId}`);
-      throw err;
+      if (!rtdbSucceeded) throw err;
+      console.warn('[Chat] Firestore message write failed; Realtime Database copy was saved:', err);
     }
+  }
+
+  if (!rtdbSucceeded && !firestoreSucceeded) {
+    throw rtdbErr || new Error('تعذر حفظ الرسالة في Firebase. تحقق من الاتصال والصلاحيات ثم أعد المحاولة.');
   }
 
   if (!isSystemMsg && !isPrivateMsg) {
