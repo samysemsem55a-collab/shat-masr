@@ -290,7 +290,7 @@ export interface Message {
   tempId?: string;
   clientId?: string;
   uploadProgress?: number;
-  status: 'sent' | 'delivered' | 'seen' | 'read' | 'pending_offline' | 'failed';
+  status: 'sent' | 'delivered' | 'seen' | 'read' | 'pending' | 'pending_offline' | 'failed';
   isHighlighted?: boolean;
   highlightColor?: 'sky' | 'amber' | 'rose' | 'emerald';
   likes?: number;
