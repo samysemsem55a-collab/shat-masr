@@ -6245,6 +6245,12 @@ export default function App() {
               onOpenUserProfile={(u) => setSelectedProfileUser(u)}
               onOpenPrivateChatWith={handleOpenPrivateChatWith}
               onOpenMessagesDrawer={openMessagesDrawer}
+              onOpenLudo={() => {
+                closeAllModals();
+                setActiveRoom(null);
+                setPendingLudoStartRequest({ type: 'bot', playerCount: 2, wager: 0 });
+                setIsLudoFullWindowOpen(true);
+              }}
               unreadPrivateCount={totalUnreadMessagesCount}
               pendingFriendRequestsCount={unreadFriendRequestsCount}
               unreadNotificationsCount={unreadNotificationsCount}
