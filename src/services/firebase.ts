@@ -1893,6 +1893,18 @@ export async function sendFirestoreMessage(
   }
 
   if (!rtdbSucceeded && !firestoreSucceeded) {
+    // Keep the local cache honest as well: optimistic messages must not survive
+    // a failed remote write with a misleading "sent" status.
+    try {
+      const saved = localStorage.getItem(localKey);
+      const list: Message[] = saved ? JSON.parse(saved) : [];
+      const failedList = list.map((item) =>
+        item.id === msgId || (item.tempId && item.tempId === tempId)
+          ? { ...item, status: 'failed' }
+          : item
+      );
+      localStorage.setItem(localKey, JSON.stringify(failedList.slice(-60)));
+    } catch {}
     throw rtdbErr || new Error('تعذر حفظ الرسالة في Firebase. تحقق من الاتصال والصلاحيات ثم أعد المحاولة.');
   }
 
