@@ -4270,7 +4270,8 @@ export default function App() {
         reactionUsers: {},
         createdAt: Date.now(),
         timestamp: Date.now(),
-        status: msgData.status || (typeof navigator !== 'undefined' && navigator.onLine === false ? 'pending_offline' : 'sent')
+        // A message is pending until Firebase confirms a durable remote write.
+        status: msgData.status || 'pending'
       };
 
       // Optimistically add to active messages so sender immediately sees their message
@@ -4311,7 +4312,7 @@ export default function App() {
       sendFirestoreMessage(activeRoom.id, newMsg)
         .then(() => {
           setActiveRoomMessages(prev =>
-            prev.map(m => (m.id === newMsg.id && m.status === 'pending_offline' ? { ...m, status: 'sent' } : m))
+            prev.map(m => (m.id === newMsg.id && (m.status === 'pending' || m.status === 'pending_offline') ? { ...m, status: 'sent' } : m))
           );
         })
         .catch(err => {
